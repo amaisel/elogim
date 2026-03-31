@@ -216,7 +216,14 @@ def api_ratings():
 
 
 def main():
+    import os
     init_db()
+
+    # Start background scheduler (only in the main process, not the reloader)
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
+        from elogim.tasks import start_scheduler
+        start_scheduler()
+
     app.run(debug=True, port=5050)
 
 

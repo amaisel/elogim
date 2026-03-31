@@ -1,0 +1,11 @@
+[project]
+name = "elogim"
+version = "0.1.0"
+description = "NFL Elo Game, Inspired by FiveThirtyEight"
+requires-python = ">=3.10"
+dependencies = [
+    "flask>=3.0",
+]
+
+[project.scripts]
+elogim = "elogim.app:main"

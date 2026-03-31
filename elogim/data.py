@@ -142,12 +142,14 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
         g = dict(row)
         home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["home_team"],)).fetchone()["elo"]
         away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["away_team"],)).fetchone()["elo"]
+        is_neutral = bool(g.get("neutral", 0))
         g["home_elo"] = round(home_elo)
         g["away_elo"] = round(away_elo)
-        g["home_prob"] = round(win_probability(home_elo, away_elo) * 100, 1)
-        g["away_prob"] = round((1 - win_probability(home_elo, away_elo)) * 100, 1)
-        g["spread"] = round(elo_spread(home_elo, away_elo), 1)
+        g["home_prob"] = round(win_probability(home_elo, away_elo, is_neutral) * 100, 1)
+        g["away_prob"] = round((1 - win_probability(home_elo, away_elo, is_neutral)) * 100, 1)
+        g["spread"] = round(elo_spread(home_elo, away_elo, is_neutral), 1)
         g["elo_pick"] = g["home_team"] if g["home_prob"] > 50 else g["away_team"]
+        g["is_neutral"] = is_neutral
 
         pick = db.execute("SELECT picked_team FROM picks WHERE game_id = ?", (g["id"],)).fetchone()
         g["user_pick"] = pick["picked_team"] if pick else None
@@ -211,10 +213,10 @@ def enter_score(db: sqlite3.Connection, game_id: int, home_score: int, away_scor
         (home_score, away_score, game_id),
     )
 
-    # Update Elo ratings
     home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
     away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]
-    new_home, new_away = update_ratings(home_elo, away_elo, home_score, away_score)
+    is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
+    new_home, new_away = update_ratings(home_elo, away_elo, home_score, away_score, is_neutral)
 
     db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
     db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))

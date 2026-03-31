@@ -21,15 +21,17 @@ def expected_score(rating_a: float, rating_b: float) -> float:
     return 1.0 / (1.0 + 10 ** ((rating_b - rating_a) / 400))
 
 
-def elo_spread(rating_home: float, rating_away: float) -> float:
+def elo_spread(rating_home: float, rating_away: float, neutral: bool = False) -> float:
     """Convert Elo difference to point spread (negative = home favored)."""
-    diff = rating_home + HOME_ADVANTAGE - rating_away
+    hfa = 0 if neutral else HOME_ADVANTAGE
+    diff = rating_home + hfa - rating_away
     return -diff / 25.0
 
 
-def win_probability(rating_home: float, rating_away: float) -> float:
+def win_probability(rating_home: float, rating_away: float, neutral: bool = False) -> float:
     """Home team win probability including home field advantage."""
-    return expected_score(rating_home + HOME_ADVANTAGE, rating_away)
+    hfa = 0 if neutral else HOME_ADVANTAGE
+    return expected_score(rating_home + hfa, rating_away)
 
 
 def margin_of_victory_multiplier(elo_diff: float, margin: int) -> float:
@@ -46,13 +48,13 @@ def update_ratings(
     rating_away: float,
     home_score: int,
     away_score: int,
+    neutral: bool = False,
 ) -> tuple[float, float]:
     """
     Update Elo ratings after a game.
 
     Returns (new_home_rating, new_away_rating).
     """
-    # Actual result: 1 = home win, 0 = home loss
     if home_score > away_score:
         result = 1.0
     elif home_score < away_score:
@@ -60,10 +62,10 @@ def update_ratings(
     else:
         result = 0.5
 
-    expected = win_probability(rating_home, rating_away)
+    hfa = 0 if neutral else HOME_ADVANTAGE
+    expected = win_probability(rating_home, rating_away, neutral)
 
-    # Margin of victory multiplier
-    elo_diff = abs(rating_home + HOME_ADVANTAGE - rating_away)
+    elo_diff = abs(rating_home + hfa - rating_away)
     margin = abs(home_score - away_score)
     mov_mult = margin_of_victory_multiplier(elo_diff, margin)
 

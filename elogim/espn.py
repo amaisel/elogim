@@ -80,11 +80,14 @@ def fetch_week(
 def sync_week(db, season: int, week: int, season_type: int = 2) -> dict:
     """
     Sync a week's games from ESPN into the database.
+    week uses our internal numbering (1-18 regular, 19-22 postseason).
     Inserts new games and updates scores for completed ones.
 
     Returns summary dict with counts of inserted, updated, completed games.
     """
-    espn_games = fetch_week(season, week, season_type)
+    # Convert internal week to ESPN week for postseason
+    espn_week = week if season_type == 2 else week - 18 if week > 18 else week
+    espn_games = fetch_week(season, espn_week, season_type)
     inserted = 0
     updated = 0
     completed = 0
@@ -146,7 +149,8 @@ def sync_scores(db, season: int, week: int, season_type: int = 2) -> int:
     Only updates scores and completion status for existing games.
     Returns count of newly completed games.
     """
-    espn_games = fetch_week(season, week, season_type)
+    espn_week = week if season_type == 2 else week - 18 if week > 18 else week
+    espn_games = fetch_week(season, espn_week, season_type)
     newly_completed = 0
 
     for g in espn_games:

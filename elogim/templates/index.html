@@ -41,7 +41,21 @@
         {% if weeks %}
         <div class="week-nav">
             {% for w in weeks %}
-            <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}">Wk {{ w }}</a>
+            <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}">
+                {%- if w <= 18 -%}
+                    Wk {{ w }}
+                {%- elif w == 19 -%}
+                    WC
+                {%- elif w == 20 -%}
+                    DIV
+                {%- elif w == 21 -%}
+                    CONF
+                {%- elif w == 22 -%}
+                    SB
+                {%- else -%}
+                    Wk {{ w }}
+                {%- endif -%}
+            </a>
             {% endfor %}
         </div>
         {% endif %}
@@ -50,15 +64,29 @@
             <!-- Games Column -->
             <div>
                 <div class="section-title">
-                    Week {{ week }} Matchups
+                    {% if week <= 18 %}
+                        Week {{ week }} Matchups
+                    {% elif week == 19 %}
+                        Wild Card Round
+                    {% elif week == 20 %}
+                        Divisional Round
+                    {% elif week == 21 %}
+                        Conference Championships
+                    {% elif week == 22 %}
+                        Super Bowl
+                    {% endif %}
                     <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
                 </div>
 
                 {% if games %}
                     {% for game in games %}
                     <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}">
-                        {% if game.kickoff_display %}
-                        <div class="game-kickoff">{{ game.kickoff_display }}{% if game.locked and not game.completed %} &middot; LOCKED{% endif %}</div>
+                        {% if game.kickoff_display or game.is_neutral %}
+                        <div class="game-kickoff">
+                            {{ game.kickoff_display or '' }}
+                            {% if game.is_neutral %} &middot; Neutral Site{% endif %}
+                            {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
+                        </div>
                         {% endif %}
                         <div class="game-matchup">
                             <!-- Away Team -->

@@ -117,25 +117,22 @@ def do_sync():
     season, week = get_current_season_week(g.db)
 
     try:
-        # Detect current NFL week from ESPN
         espn_season, espn_week, espn_st = get_current_nfl_week()
-        target_season = espn_season
-        target_week = espn_week
-        target_st = espn_st
 
-        result = sync_week(g.db, target_season, target_week, target_st)
+        # Map ESPN week to our internal numbering
+        # ESPN postseason (season_type=3): weeks 1-4 -> our weeks 19-22
+        internal_week = espn_week if espn_st == 2 else espn_week + 18
 
-        # Update Elo ratings for newly completed games
-        _update_elo_for_completed(g.db, target_season, target_week)
+        result = sync_week(g.db, espn_season, internal_week, espn_st)
+        _update_elo_for_completed(g.db, espn_season, internal_week)
 
-        # Update settings to match ESPN's current week
         g.db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",
-            (str(target_season),),
+            (str(espn_season),),
         )
         g.db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_week', ?)",
-            (str(target_week),),
+            (str(internal_week),),
         )
         g.db.commit()
 
@@ -180,8 +177,9 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
 
         from elogim.elo import update_ratings as elo_update
 
+        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
         new_home, new_away = elo_update(
-            home_elo, away_elo, game["home_score"], game["away_score"]
+            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
         )
 
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))

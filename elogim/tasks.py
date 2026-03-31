@@ -34,21 +34,21 @@ def poll_scores() -> None:
     try:
         season, week = get_current_season_week(db)
 
-        newly_completed = sync_scores(db, espn_season, espn_week, espn_st)
+        internal_week = espn_week if espn_st == 2 else espn_week + 18
+        newly_completed = sync_scores(db, espn_season, internal_week, espn_st)
 
         if newly_completed > 0:
-            log.info("Poll: %d games completed in week %d", newly_completed, espn_week)
-            _update_elo_for_week(db, espn_season, espn_week)
-            _maybe_advance_week(db, espn_season, espn_week)
+            log.info("Poll: %d games completed in week %d", newly_completed, internal_week)
+            _update_elo_for_week(db, espn_season, internal_week)
+            _maybe_advance_week(db, espn_season, internal_week)
 
-        # Keep our settings in sync with ESPN's current week
         db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",
             (str(espn_season),),
         )
         db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_week', ?)",
-            (str(espn_week),),
+            (str(internal_week),),
         )
         db.commit()
     except Exception:
@@ -74,8 +74,9 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
             "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
         ).fetchone()["elo"]
 
+        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
         new_home, new_away = update_ratings(
-            home_elo, away_elo, game["home_score"], game["away_score"]
+            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
         )
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))

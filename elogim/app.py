@@ -6,7 +6,6 @@ from elogim.data import (
     add_game,
     advance_week,
     enter_score,
-    generate_sample_schedule,
     get_current_season_week,
     get_db,
     get_scoreboard,
@@ -110,6 +109,87 @@ def submit_score():
     return redirect(url_for("index"))
 
 
+@app.route("/sync", methods=["POST"])
+def do_sync():
+    """Sync current week's games from ESPN and update Elo for completed games."""
+    from elogim.espn import sync_week, get_current_nfl_week
+
+    season, week = get_current_season_week(g.db)
+
+    try:
+        # Detect current NFL week from ESPN
+        espn_season, espn_week, espn_st = get_current_nfl_week()
+        target_season = espn_season
+        target_week = espn_week
+        target_st = espn_st
+
+        result = sync_week(g.db, target_season, target_week, target_st)
+
+        # Update Elo ratings for newly completed games
+        _update_elo_for_completed(g.db, target_season, target_week)
+
+        # Update settings to match ESPN's current week
+        g.db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",
+            (str(target_season),),
+        )
+        g.db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_week', ?)",
+            (str(target_week),),
+        )
+        g.db.commit()
+
+        return jsonify({"ok": True, **result})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/sync-week/<int:week>", methods=["POST"])
+def do_sync_week(week):
+    """Sync a specific week's games from ESPN."""
+    from elogim.espn import sync_week
+
+    season, _ = get_current_season_week(g.db)
+    season_type = 2 if week <= 18 else 3
+    espn_week = week if week <= 18 else week - 18
+
+    try:
+        result = sync_week(g.db, season, espn_week, season_type)
+        _update_elo_for_completed(g.db, season, week)
+        return jsonify({"ok": True, **result})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+def _update_elo_for_completed(db, season: int, week: int) -> None:
+    """Update Elo ratings for completed games that haven't been processed yet."""
+    games = db.execute(
+        """SELECT g.* FROM games g
+           WHERE g.season = ? AND g.week = ? AND g.completed = 1
+           AND g.home_score IS NOT NULL""",
+        (season, week),
+    ).fetchall()
+
+    for game in games:
+        home_elo = db.execute(
+            "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
+        ).fetchone()["elo"]
+        away_elo = db.execute(
+            "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
+        ).fetchone()["elo"]
+
+        from elogim.elo import update_ratings as elo_update
+
+        new_home, new_away = elo_update(
+            home_elo, away_elo, game["home_score"], game["away_score"]
+        )
+
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
+
+    db.commit()
+
+
 @app.route("/advance", methods=["POST"])
 def do_advance():
     try:
@@ -126,17 +206,6 @@ def do_add_game():
     away = request.form["away_team"]
     target_week = int(request.form.get("week", week))
     add_game(g.db, season, target_week, home, away)
-    return redirect(url_for("index"))
-
-
-@app.route("/generate-schedule", methods=["POST"])
-def do_generate_schedule():
-    season, _ = get_current_season_week(g.db)
-    existing = g.db.execute(
-        "SELECT COUNT(*) FROM games WHERE season = ?", (season,)
-    ).fetchone()[0]
-    if existing == 0:
-        generate_sample_schedule(g.db, season)
     return redirect(url_for("index"))
 
 

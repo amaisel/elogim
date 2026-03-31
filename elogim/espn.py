@@ -1,0 +1,185 @@
+"""ESPN API client for fetching NFL schedules and live scores."""
+
+from datetime import datetime
+
+import requests
+
+SCOREBOARD_URL = (
+    "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
+)
+
+# ESPN uses WSH; we use WAS
+ESPN_TEAM_MAP = {"WSH": "WAS"}
+IGNORED_TEAMS = {"AFC", "NFC"}
+
+
+def _map_team(abbr: str) -> str | None:
+    if abbr in IGNORED_TEAMS:
+        return None
+    return ESPN_TEAM_MAP.get(abbr, abbr)
+
+
+def fetch_week(
+    season: int, week: int, season_type: int = 2, timeout: int = 15
+) -> list[dict]:
+    """
+    Fetch games for a given NFL week from ESPN's scoreboard API.
+
+    Args:
+        season: NFL season year (e.g. 2025)
+        week: Week number (1-18 regular, 1-4 postseason)
+        season_type: 1=preseason, 2=regular, 3=postseason
+        timeout: Request timeout in seconds
+
+    Returns list of game dicts with keys:
+        espn_id, home_team, away_team, home_score, away_score,
+        kickoff, status, neutral, season_type
+    """
+    params = {"seasontype": season_type, "week": week, "dates": season}
+    resp = requests.get(SCOREBOARD_URL, params=params, timeout=timeout)
+    resp.raise_for_status()
+    data = resp.json()
+
+    games = []
+    for event in data.get("events", []):
+        comp = event["competitions"][0]
+        competitors = {
+            c["homeAway"]: c for c in comp["competitors"]
+        }
+
+        home_abbr = _map_team(competitors["home"]["team"]["abbreviation"])
+        away_abbr = _map_team(competitors["away"]["team"]["abbreviation"])
+        if home_abbr is None or away_abbr is None:
+            continue
+
+        status_name = event["status"]["type"]["name"]
+
+        home_score = None
+        away_score = None
+        if status_name != "STATUS_SCHEDULED":
+            home_score = int(competitors["home"].get("score", 0))
+            away_score = int(competitors["away"].get("score", 0))
+
+        games.append(
+            {
+                "espn_id": str(event["id"]),
+                "home_team": home_abbr,
+                "away_team": away_abbr,
+                "home_score": home_score,
+                "away_score": away_score,
+                "kickoff": event["date"],
+                "status": status_name,
+                "neutral": bool(comp.get("neutralSite", False)),
+                "season_type": season_type,
+            }
+        )
+
+    return games
+
+
+def sync_week(db, season: int, week: int, season_type: int = 2) -> dict:
+    """
+    Sync a week's games from ESPN into the database.
+    Inserts new games and updates scores for completed ones.
+
+    Returns summary dict with counts of inserted, updated, completed games.
+    """
+    espn_games = fetch_week(season, week, season_type)
+    inserted = 0
+    updated = 0
+    completed = 0
+
+    for g in espn_games:
+        existing = db.execute(
+            "SELECT id, completed FROM games WHERE espn_id = ?", (g["espn_id"],)
+        ).fetchone()
+
+        if existing is None:
+            db.execute(
+                """INSERT INTO games
+                   (season, week, home_team, away_team, home_score, away_score,
+                    completed, espn_id, kickoff, season_type, neutral)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    season,
+                    week,
+                    g["home_team"],
+                    g["away_team"],
+                    g["home_score"],
+                    g["away_score"],
+                    1 if g["status"] == "STATUS_FINAL" else 0,
+                    g["espn_id"],
+                    g["kickoff"],
+                    g["season_type"],
+                    1 if g["neutral"] else 0,
+                ),
+            )
+            inserted += 1
+            if g["status"] == "STATUS_FINAL":
+                completed += 1
+        else:
+            if not existing["completed"] and g["status"] == "STATUS_FINAL":
+                completed += 1
+
+            db.execute(
+                """UPDATE games
+                   SET home_score = ?, away_score = ?,
+                       completed = ?, kickoff = ?
+                   WHERE espn_id = ?""",
+                (
+                    g["home_score"],
+                    g["away_score"],
+                    1 if g["status"] == "STATUS_FINAL" else 0,
+                    g["kickoff"],
+                    g["espn_id"],
+                ),
+            )
+            updated += 1
+
+    db.commit()
+    return {"inserted": inserted, "updated": updated, "completed": completed}
+
+
+def sync_scores(db, season: int, week: int, season_type: int = 2) -> int:
+    """
+    Lightweight score-only sync for polling during game day.
+    Only updates scores and completion status for existing games.
+    Returns count of newly completed games.
+    """
+    espn_games = fetch_week(season, week, season_type)
+    newly_completed = 0
+
+    for g in espn_games:
+        existing = db.execute(
+            "SELECT id, completed FROM games WHERE espn_id = ?", (g["espn_id"],)
+        ).fetchone()
+        if existing is None or existing["completed"]:
+            continue
+
+        is_final = g["status"] == "STATUS_FINAL"
+        db.execute(
+            "UPDATE games SET home_score = ?, away_score = ?, completed = ? WHERE espn_id = ?",
+            (g["home_score"], g["away_score"], 1 if is_final else 0, g["espn_id"]),
+        )
+        if is_final:
+            newly_completed += 1
+
+    db.commit()
+    return newly_completed
+
+
+def get_current_nfl_week(timeout: int = 10) -> tuple[int, int, int]:
+    """
+    Query ESPN for the current NFL season, week, and season type.
+    Returns (season, week, season_type).
+    """
+    resp = requests.get(SCOREBOARD_URL, timeout=timeout)
+    resp.raise_for_status()
+    data = resp.json()
+    season_info = data.get("season", {})
+    week_info = data.get("week", {})
+    return (
+        season_info.get("year", datetime.now().year),
+        week_info.get("number", 1),
+        season_info.get("type", 2),
+    )

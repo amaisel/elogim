@@ -49,18 +49,24 @@
         <div class="main-grid">
             <!-- Games Column -->
             <div>
-                <div class="section-title">Week {{ week }} Matchups</div>
+                <div class="section-title">
+                    Week {{ week }} Matchups
+                    <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                </div>
 
                 {% if games %}
                     {% for game in games %}
-                    <div class="game-card {{ 'completed' if game.completed else '' }}">
+                    <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}">
+                        {% if game.kickoff_display %}
+                        <div class="game-kickoff">{{ game.kickoff_display }}{% if game.locked and not game.completed %} &middot; LOCKED{% endif %}</div>
+                        {% endif %}
                         <div class="game-matchup">
                             <!-- Away Team -->
                             <div class="team-side away
                                 {{ 'picked' if game.user_pick == game.away_team and not game.completed else '' }}
                                 {{ 'winner' if game.completed and game.away_score is not none and game.away_score > game.home_score else '' }}
                                 {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}"
-                                {% if not game.completed %}onclick="makePick({{ game.id }}, '{{ game.away_team }}')"{% endif %}>
+                                {% if not game.locked %}onclick="makePick({{ game.id }}, '{{ game.away_team }}')"{% endif %}>
                                 <div class="team-abbr">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 <div class="team-elo">{{ game.away_elo }} ELO</div>
@@ -90,7 +96,7 @@
                                 {{ 'picked' if game.user_pick == game.home_team and not game.completed else '' }}
                                 {{ 'winner' if game.completed and game.home_score is not none and game.home_score > game.away_score else '' }}
                                 {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}"
-                                {% if not game.completed %}onclick="makePick({{ game.id }}, '{{ game.home_team }}')"{% endif %}>
+                                {% if not game.locked %}onclick="makePick({{ game.id }}, '{{ game.home_team }}')"{% endif %}>
                                 <div class="team-abbr">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 <div class="team-elo">{{ game.home_elo }} ELO</div>
@@ -105,18 +111,20 @@
                                 {% if game.completed %}
                                     {% set winner = game.home_team if game.home_score > game.away_score else game.away_team %}
                                     <span class="pick-badge {{ 'correct' if game.user_pick == winner else 'wrong' }}">
-                                        Your pick: {{ game.user_pick }} {{ '✓' if game.user_pick == winner else '✗' }}
+                                        Your pick: {{ game.user_pick }} {{ '&#10003;' if game.user_pick == winner else '&#10007;' }}
                                     </span>
                                 {% else %}
                                     <span style="color: var(--accent);">Your pick: {{ game.user_pick }}</span>
                                 {% endif %}
+                            {% elif game.locked %}
+                                <span style="color: var(--text-muted);">Picks locked</span>
                             {% else %}
                                 <span>Click a team to pick</span>
                             {% endif %}
                         </div>
 
-                        <!-- Score Entry (for incomplete games) -->
-                        {% if not game.completed %}
+                        <!-- Score Entry (manual fallback, only for non-ESPN games) -->
+                        {% if not game.completed and not game.espn_id %}
                         <form class="score-entry" action="/score" method="POST">
                             <input type="hidden" name="game_id" value="{{ game.id }}">
                             <label>{{ game.away_team }}</label>
@@ -132,15 +140,13 @@
                 {% else %}
                     <div class="empty-state">
                         <p>No games scheduled for Week {{ week }}.</p>
-                        <form action="/generate-schedule" method="POST" style="display:inline">
-                            <button type="submit" class="btn btn-primary">Generate Sample Schedule</button>
-                        </form>
+                        <p>Click <strong>Sync ESPN</strong> to fetch the current schedule.</p>
                     </div>
                 {% endif %}
 
-                <!-- Advance Week -->
+                <!-- Week Actions -->
                 {% if games %}
-                <div style="margin-top: 16px; text-align: center;">
+                <div class="week-actions">
                     <form action="/advance" method="POST" style="display:inline">
                         <button type="submit" class="btn btn-secondary">Advance to Next Week</button>
                     </form>
@@ -192,7 +198,7 @@
                         </div>
                         <div class="action-row">
                             <label style="font-size:0.7rem; color:var(--text-muted)">Week:</label>
-                            <input type="number" name="week" value="{{ week }}" min="1" max="18"
+                            <input type="number" name="week" value="{{ week }}" min="1" max="22"
                                 style="width:50px; padding:4px 6px; background:var(--bg); border:1px solid var(--border);
                                 border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem; text-align:center;">
                             <button type="submit" class="btn btn-sm btn-primary">Add</button>
@@ -215,6 +221,27 @@
             } else {
                 const data = await res.json();
                 alert(data.error || 'Failed to submit pick');
+            }
+        }
+
+        async function syncWeek() {
+            const btn = document.getElementById('sync-btn');
+            btn.disabled = true;
+            btn.textContent = 'Syncing...';
+            try {
+                const res = await fetch('/sync', { method: 'POST' });
+                const data = await res.json();
+                if (res.ok) {
+                    location.reload();
+                } else {
+                    alert(data.error || 'Sync failed');
+                    btn.disabled = false;
+                    btn.textContent = 'Sync ESPN';
+                }
+            } catch (e) {
+                alert('Sync failed: ' + e.message);
+                btn.disabled = false;
+                btn.textContent = 'Sync ESPN';
             }
         }
     </script>

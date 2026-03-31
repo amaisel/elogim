@@ -1,7 +1,7 @@
 """NFL team data and schedule management using SQLite."""
 
-import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
@@ -70,7 +70,11 @@ def init_db() -> None:
             away_team TEXT NOT NULL REFERENCES teams(abbr),
             home_score INTEGER,
             away_score INTEGER,
-            completed INTEGER NOT NULL DEFAULT 0
+            completed INTEGER NOT NULL DEFAULT 0,
+            espn_id TEXT UNIQUE,
+            kickoff TEXT,
+            season_type INTEGER NOT NULL DEFAULT 2,
+            neutral INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS picks (
@@ -86,6 +90,17 @@ def init_db() -> None:
             value TEXT NOT NULL
         );
     """)
+
+    # Migrate: add columns if missing (for existing databases)
+    cols = {row[1] for row in db.execute("PRAGMA table_info(games)").fetchall()}
+    for col, defn in [
+        ("espn_id", "TEXT UNIQUE"),
+        ("kickoff", "TEXT"),
+        ("season_type", "INTEGER NOT NULL DEFAULT 2"),
+        ("neutral", "INTEGER NOT NULL DEFAULT 0"),
+    ]:
+        if col not in cols:
+            db.execute(f"ALTER TABLE games ADD COLUMN {col} {defn}")
 
     # Seed teams if empty
     existing = db.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
@@ -119,7 +134,7 @@ def get_team_ratings(db: sqlite3.Connection) -> list[dict]:
 
 def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]:
     rows = db.execute(
-        "SELECT * FROM games WHERE season = ? AND week = ? ORDER BY id",
+        "SELECT * FROM games WHERE season = ? AND week = ? ORDER BY kickoff, id",
         (season, week),
     ).fetchall()
     games = []
@@ -134,21 +149,48 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
         g["spread"] = round(elo_spread(home_elo, away_elo), 1)
         g["elo_pick"] = g["home_team"] if g["home_prob"] > 50 else g["away_team"]
 
-        # Get user pick
         pick = db.execute("SELECT picked_team FROM picks WHERE game_id = ?", (g["id"],)).fetchone()
         g["user_pick"] = pick["picked_team"] if pick else None
 
         g["home_name"] = NFL_TEAMS[g["home_team"]]["name"]
         g["away_name"] = NFL_TEAMS[g["away_team"]]["name"]
+        g["locked"] = is_game_locked(g)
+
+        # Format kickoff for display
+        if g.get("kickoff"):
+            try:
+                ko = datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
+                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p")
+            except (ValueError, TypeError):
+                g["kickoff_display"] = None
+        else:
+            g["kickoff_display"] = None
+
         games.append(g)
     return games
 
 
+def is_game_locked(game) -> bool:
+    """Check if a game is locked (past kickoff or completed)."""
+    if game["completed"]:
+        return True
+    kickoff = game["kickoff"] if "kickoff" in game.keys() else None
+    if kickoff:
+        try:
+            ko = datetime.fromisoformat(kickoff.replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) >= ko:
+                return True
+        except (ValueError, TypeError):
+            pass
+    return False
+
+
 def make_pick(db: sqlite3.Connection, game_id: int, team: str) -> None:
-    # Verify game exists and isn't completed
-    game = db.execute("SELECT * FROM games WHERE id = ? AND completed = 0", (game_id,)).fetchone()
+    game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
-        raise ValueError("Game not found or already completed")
+        raise ValueError("Game not found")
+    if is_game_locked(game):
+        raise ValueError("Game is locked (past kickoff or completed)")
     if team not in (game["home_team"], game["away_team"]):
         raise ValueError("Invalid team for this game")
 
@@ -219,7 +261,6 @@ def get_scoreboard(db: sqlite3.Connection, season: int) -> dict:
 
 def advance_week(db: sqlite3.Connection) -> None:
     season, week = get_current_season_week(db)
-    # Check all games in current week are completed
     incomplete = db.execute(
         "SELECT COUNT(*) FROM games WHERE season = ? AND week = ? AND completed = 0",
         (season, week),
@@ -227,16 +268,21 @@ def advance_week(db: sqlite3.Connection) -> None:
     if incomplete > 0:
         raise ValueError(f"Cannot advance: {incomplete} games still incomplete in week {week}")
 
-    if week >= 18:
-        # New season
+    # Check if there are games in the next week
+    next_week_games = db.execute(
+        "SELECT COUNT(*) FROM games WHERE season = ? AND week = ?",
+        (season, week + 1),
+    ).fetchone()[0]
+
+    if next_week_games > 0:
+        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(week + 1),))
+    else:
+        # No more weeks in this season — advance to next season
         db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
         db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
-        # Regress Elo ratings
         for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
             new_elo = regress_to_mean(team["elo"])
             db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
-    else:
-        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(week + 1),))
 
     db.commit()
 

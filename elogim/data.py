@@ -9,38 +9,38 @@ from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probabi
 DB_PATH = Path(__file__).parent / "elogim.db"
 
 NFL_TEAMS = {
-    "ARI": {"name": "Arizona Cardinals", "conference": "NFC", "division": "West"},
-    "ATL": {"name": "Atlanta Falcons", "conference": "NFC", "division": "South"},
-    "BAL": {"name": "Baltimore Ravens", "conference": "AFC", "division": "North"},
-    "BUF": {"name": "Buffalo Bills", "conference": "AFC", "division": "East"},
-    "CAR": {"name": "Carolina Panthers", "conference": "NFC", "division": "South"},
-    "CHI": {"name": "Chicago Bears", "conference": "NFC", "division": "North"},
-    "CIN": {"name": "Cincinnati Bengals", "conference": "AFC", "division": "North"},
-    "CLE": {"name": "Cleveland Browns", "conference": "AFC", "division": "North"},
-    "DAL": {"name": "Dallas Cowboys", "conference": "NFC", "division": "East"},
-    "DEN": {"name": "Denver Broncos", "conference": "AFC", "division": "West"},
-    "DET": {"name": "Detroit Lions", "conference": "NFC", "division": "North"},
-    "GB": {"name": "Green Bay Packers", "conference": "NFC", "division": "North"},
-    "HOU": {"name": "Houston Texans", "conference": "AFC", "division": "South"},
-    "IND": {"name": "Indianapolis Colts", "conference": "AFC", "division": "South"},
-    "JAX": {"name": "Jacksonville Jaguars", "conference": "AFC", "division": "South"},
-    "KC": {"name": "Kansas City Chiefs", "conference": "AFC", "division": "West"},
-    "LV": {"name": "Las Vegas Raiders", "conference": "AFC", "division": "West"},
-    "LAC": {"name": "Los Angeles Chargers", "conference": "AFC", "division": "West"},
-    "LAR": {"name": "Los Angeles Rams", "conference": "NFC", "division": "West"},
-    "MIA": {"name": "Miami Dolphins", "conference": "AFC", "division": "East"},
-    "MIN": {"name": "Minnesota Vikings", "conference": "NFC", "division": "North"},
-    "NE": {"name": "New England Patriots", "conference": "AFC", "division": "East"},
-    "NO": {"name": "New Orleans Saints", "conference": "NFC", "division": "South"},
-    "NYG": {"name": "New York Giants", "conference": "NFC", "division": "East"},
-    "NYJ": {"name": "New York Jets", "conference": "AFC", "division": "East"},
-    "PHI": {"name": "Philadelphia Eagles", "conference": "NFC", "division": "East"},
-    "PIT": {"name": "Pittsburgh Steelers", "conference": "AFC", "division": "North"},
-    "SF": {"name": "San Francisco 49ers", "conference": "NFC", "division": "West"},
-    "SEA": {"name": "Seattle Seahawks", "conference": "NFC", "division": "West"},
-    "TB": {"name": "Tampa Bay Buccaneers", "conference": "NFC", "division": "South"},
-    "TEN": {"name": "Tennessee Titans", "conference": "AFC", "division": "South"},
-    "WAS": {"name": "Washington Commanders", "conference": "NFC", "division": "East"},
+    "ARI": {"name": "Arizona Cardinals", "conference": "NFC", "division": "West", "color": "#97233F"},
+    "ATL": {"name": "Atlanta Falcons", "conference": "NFC", "division": "South", "color": "#A71930"},
+    "BAL": {"name": "Baltimore Ravens", "conference": "AFC", "division": "North", "color": "#241773"},
+    "BUF": {"name": "Buffalo Bills", "conference": "AFC", "division": "East", "color": "#00338D"},
+    "CAR": {"name": "Carolina Panthers", "conference": "NFC", "division": "South", "color": "#0085CA"},
+    "CHI": {"name": "Chicago Bears", "conference": "NFC", "division": "North", "color": "#0B162A"},
+    "CIN": {"name": "Cincinnati Bengals", "conference": "AFC", "division": "North", "color": "#FB4F14"},
+    "CLE": {"name": "Cleveland Browns", "conference": "AFC", "division": "North", "color": "#311D00"},
+    "DAL": {"name": "Dallas Cowboys", "conference": "NFC", "division": "East", "color": "#041E42"},
+    "DEN": {"name": "Denver Broncos", "conference": "AFC", "division": "West", "color": "#FB4F14"},
+    "DET": {"name": "Detroit Lions", "conference": "NFC", "division": "North", "color": "#0076B6"},
+    "GB": {"name": "Green Bay Packers", "conference": "NFC", "division": "North", "color": "#203731"},
+    "HOU": {"name": "Houston Texans", "conference": "AFC", "division": "South", "color": "#03202F"},
+    "IND": {"name": "Indianapolis Colts", "conference": "AFC", "division": "South", "color": "#002C5F"},
+    "JAX": {"name": "Jacksonville Jaguars", "conference": "AFC", "division": "South", "color": "#006778"},
+    "KC": {"name": "Kansas City Chiefs", "conference": "AFC", "division": "West", "color": "#E31837"},
+    "LV": {"name": "Las Vegas Raiders", "conference": "AFC", "division": "West", "color": "#000000"},
+    "LAC": {"name": "Los Angeles Chargers", "conference": "AFC", "division": "West", "color": "#0080C6"},
+    "LAR": {"name": "Los Angeles Rams", "conference": "NFC", "division": "West", "color": "#003594"},
+    "MIA": {"name": "Miami Dolphins", "conference": "AFC", "division": "East", "color": "#008E97"},
+    "MIN": {"name": "Minnesota Vikings", "conference": "NFC", "division": "North", "color": "#4F2683"},
+    "NE": {"name": "New England Patriots", "conference": "AFC", "division": "East", "color": "#002244"},
+    "NO": {"name": "New Orleans Saints", "conference": "NFC", "division": "South", "color": "#D3BC8D"},
+    "NYG": {"name": "New York Giants", "conference": "NFC", "division": "East", "color": "#0B2265"},
+    "NYJ": {"name": "New York Jets", "conference": "AFC", "division": "East", "color": "#125740"},
+    "PHI": {"name": "Philadelphia Eagles", "conference": "NFC", "division": "East", "color": "#004C54"},
+    "PIT": {"name": "Pittsburgh Steelers", "conference": "AFC", "division": "North", "color": "#FFB612"},
+    "SF": {"name": "San Francisco 49ers", "conference": "NFC", "division": "West", "color": "#AA0000"},
+    "SEA": {"name": "Seattle Seahawks", "conference": "NFC", "division": "West", "color": "#002244"},
+    "TB": {"name": "Tampa Bay Buccaneers", "conference": "NFC", "division": "South", "color": "#D50A0A"},
+    "TEN": {"name": "Tennessee Titans", "conference": "AFC", "division": "South", "color": "#0C2340"},
+    "WAS": {"name": "Washington Commanders", "conference": "NFC", "division": "East", "color": "#5A1414"},
 }
 
 
@@ -135,7 +135,7 @@ def init_db() -> None:
     # Set default season
     row = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()
     if not row:
-        db.execute("INSERT INTO settings (key, value) VALUES ('current_season', '2025')")
+        db.execute("INSERT INTO settings (key, value) VALUES ('current_season', '2026')")
         db.execute("INSERT INTO settings (key, value) VALUES ('current_week', '1')")
 
     db.commit()
@@ -178,6 +178,8 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
 
         g["home_name"] = NFL_TEAMS[g["home_team"]]["name"]
         g["away_name"] = NFL_TEAMS[g["away_team"]]["name"]
+        g["home_color"] = NFL_TEAMS[g["home_team"]].get("color", "#000000")
+        g["away_color"] = NFL_TEAMS[g["away_team"]].get("color", "#000000")
         g["locked"] = is_game_locked(g)
 
         if g.get("kickoff"):

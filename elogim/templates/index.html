@@ -105,11 +105,13 @@
                             <!-- Away Team -->
                             <div class="team-side away
                                 {{ 'winner' if game.completed and game.away_score is not none and game.away_score > game.home_score else '' }}
-                                {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}">
+                                {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}"
+                                style="--team-color: {{ game.away_color }};">
+                                <img class="team-logo" src="https://a.espncdn.com/i/teamlogos/nfl/500/{{ game.away_team | lower }}.png" alt="{{ game.away_team }} logo">
                                 <div class="team-abbr">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 <div class="team-elo">{{ game.away_elo }} ELO</div>
-                                <div class="team-prob">{{ game.away_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);">{{ game.away_prob }}%</div>
                             </div>
 
                             <!-- Center -->
@@ -133,11 +135,13 @@
                             <!-- Home Team -->
                             <div class="team-side
                                 {{ 'winner' if game.completed and game.home_score is not none and game.home_score > game.away_score else '' }}
-                                {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}">
+                                {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}"
+                                style="--team-color: {{ game.home_color }};">
+                                <img class="team-logo" src="https://a.espncdn.com/i/teamlogos/nfl/500/{{ game.home_team | lower }}.png" alt="{{ game.home_team }} logo">
                                 <div class="team-abbr">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 <div class="team-elo">{{ game.home_elo }} ELO</div>
-                                <div class="team-prob">{{ game.home_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);">{{ game.home_prob }}%</div>
                             </div>
                         </div>
 
@@ -145,15 +149,16 @@
                         {% if not game.locked %}
                         <div class="prob-slider-row" id="slider-row-{{ game.id }}">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" id="away-pct-{{ game.id }}">
+                            <span class="slider-pct away" id="away-pct-{{ game.id }}" style="color: {{ game.away_color }};">
                                 {{ ((1.0 - game.user_home_prob) * 100) | round | int if game.user_home_prob is not none else 50 }}%
                             </span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}"
                                 id="slider-{{ game.id }}"
+                                style="background: linear-gradient(to right, {{ game.away_color }}, var(--border) 50%, {{ game.home_color }});"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
-                            <span class="slider-pct home" id="home-pct-{{ game.id }}">
+                            <span class="slider-pct home" id="home-pct-{{ game.id }}" style="color: {{ game.home_color }};">
                                 {{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}%
                             </span>
                             <span class="slider-team">{{ game.home_team }}</span>
@@ -161,11 +166,11 @@
                         {% elif game.user_home_prob is not none %}
                         <div class="prob-slider-row">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away">{{ ((1.0 - game.user_home_prob) * 100) | round | int }}%</span>
+                            <span class="slider-pct away" style="color: {{ game.away_color }};">{{ ((1.0 - game.user_home_prob) * 100) | round | int }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ (game.user_home_prob * 100) | round | int }}" disabled
-                                style="opacity: 0.5; cursor: default;">
-                            <span class="slider-pct home">{{ (game.user_home_prob * 100) | round | int }}%</span>
+                                style="opacity: 0.5; cursor: default; background: linear-gradient(to right, {{ game.away_color }}, var(--border) 50%, {{ game.home_color }});">
+                            <span class="slider-pct home" style="color: {{ game.home_color }};">{{ (game.user_home_prob * 100) | round | int }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% endif %}

@@ -34,7 +34,12 @@ def poll_scores() -> None:
     try:
         season, week = get_current_season_week(db)
 
-        internal_week = espn_week if espn_st == 2 else espn_week + 18
+        if espn_st == 2:
+            internal_week = espn_week
+        elif espn_st == 3:
+            internal_week = espn_week + 18
+        else:
+            return  # offseason, nothing to poll
         newly_completed = sync_scores(db, espn_season, internal_week, espn_st)
 
         if newly_completed > 0:

@@ -56,6 +56,27 @@ header .subtitle {
     letter-spacing: 2px;
 }
 
+.season-selector {
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    margin-top: 10px;
+}
+
+.season-selector a {
+    padding: 3px 10px;
+    font-size: 0.7rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-muted);
+    text-decoration: none;
+    transition: all 0.15s;
+}
+
+.season-selector a:hover { background: var(--surface-hover); color: var(--text); }
+.season-selector a.active { background: var(--accent-dim); color: white; border-color: var(--accent); }
+
 /* Scoreboard Banner */
 .scoreboard-banner {
     display: flex;

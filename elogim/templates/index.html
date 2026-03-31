@@ -11,6 +11,13 @@
         <header>
             <h1>ELO<span>GIM</span></h1>
             <div class="subtitle">NFL Elo Prediction Game &middot; Inspired by FiveThirtyEight</div>
+            {% if seasons|default([])|length > 1 %}
+            <div class="season-selector">
+                {% for s in seasons %}
+                <a href="/season/{{ s }}" class="{{ 'active' if s == season else '' }}">{{ s }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
         </header>
 
         <!-- Scoreboard -->
@@ -87,6 +94,8 @@
                         Conference Championships
                     {% elif week == 22 %}
                         Super Bowl
+                    {% else %}
+                        Week {{ week }}
                     {% endif %}
                     <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
                 </div>
@@ -263,6 +272,14 @@
     </div>
 
     <script>
+        // Auto-refresh every 60s if there are active (non-completed, past kickoff) games
+        (function() {
+            const cards = document.querySelectorAll('.game-card:not(.completed)');
+            if (cards.length > 0) {
+                setTimeout(() => location.reload(), 60000);
+            }
+        })();
+
         async function makePick(gameId, team) {
             const res = await fetch('/api/pick', {
                 method: 'POST',

@@ -97,6 +97,14 @@ def init_db() -> None:
             spread REAL,
             PRIMARY KEY (model_name, game_id)
         );
+
+        CREATE TABLE IF NOT EXISTS elo_history (
+            team TEXT NOT NULL REFERENCES teams(abbr),
+            season INTEGER NOT NULL,
+            week INTEGER NOT NULL,
+            elo REAL NOT NULL,
+            PRIMARY KEY (team, season, week)
+        );
     """)
 
     # Migrate: add columns if missing (for existing databases)
@@ -308,6 +316,26 @@ def advance_week(db: sqlite3.Connection) -> None:
             db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
 
     db.commit()
+
+
+def snapshot_elo(db: sqlite3.Connection, season: int, week: int) -> None:
+    """Store a snapshot of all team Elo ratings for historical tracking."""
+    teams = db.execute("SELECT abbr, elo FROM teams").fetchall()
+    for team in teams:
+        db.execute(
+            """INSERT OR REPLACE INTO elo_history (team, season, week, elo)
+               VALUES (?, ?, ?, ?)""",
+            (team["abbr"], season, week, team["elo"]),
+        )
+    db.commit()
+
+
+def get_available_seasons(db: sqlite3.Connection) -> list[int]:
+    """Get all seasons that have games in the database."""
+    rows = db.execute(
+        "SELECT DISTINCT season FROM games ORDER BY season DESC"
+    ).fetchall()
+    return [row["season"] for row in rows]
 
 
 def add_game(db: sqlite3.Connection, season: int, week: int, home: str, away: str) -> int:

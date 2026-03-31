@@ -1,8 +1,15 @@
 """ESPN API client for fetching NFL schedules and live scores."""
 
+import logging
+import time
 from datetime import datetime
 
 import requests
+
+log = logging.getLogger(__name__)
+
+MAX_RETRIES = 3
+RETRY_DELAY = 2  # seconds
 
 SCOREBOARD_URL = (
     "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
@@ -17,6 +24,21 @@ def _map_team(abbr: str) -> str | None:
     if abbr in IGNORED_TEAMS:
         return None
     return ESPN_TEAM_MAP.get(abbr, abbr)
+
+
+def _fetch_with_retry(params: dict, timeout: int = 15) -> dict | None:
+    """Fetch from ESPN API with retry logic."""
+    for attempt in range(MAX_RETRIES):
+        try:
+            resp = requests.get(SCOREBOARD_URL, params=params, timeout=timeout)
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException as e:
+            log.warning("ESPN API attempt %d/%d failed: %s", attempt + 1, MAX_RETRIES, e)
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(RETRY_DELAY * (attempt + 1))
+    log.error("ESPN API failed after %d retries", MAX_RETRIES)
+    return None
 
 
 def fetch_week(
@@ -36,9 +58,9 @@ def fetch_week(
         kickoff, status, neutral, season_type
     """
     params = {"seasontype": season_type, "week": week, "dates": season}
-    resp = requests.get(SCOREBOARD_URL, params=params, timeout=timeout)
-    resp.raise_for_status()
-    data = resp.json()
+    data = _fetch_with_retry(params, timeout)
+    if data is None:
+        return []
 
     games = []
     for event in data.get("events", []):
@@ -177,9 +199,10 @@ def get_current_nfl_week(timeout: int = 10) -> tuple[int, int, int]:
     Query ESPN for the current NFL season, week, and season type.
     Returns (season, week, season_type).
     """
-    resp = requests.get(SCOREBOARD_URL, timeout=timeout)
-    resp.raise_for_status()
-    data = resp.json()
+    data = _fetch_with_retry({}, timeout)
+    if data is None:
+        log.warning("Could not reach ESPN; returning defaults")
+        return (datetime.now().year, 1, 2)
     season_info = data.get("season", {})
     week_info = data.get("week", {})
     return (

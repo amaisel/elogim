@@ -1,11 +1,14 @@
 """Flask application for the NFL Elo prediction game."""
 
+import logging
+
 from flask import Flask, g, jsonify, redirect, render_template, request, url_for
 
 from elogim.data import (
     add_game,
     advance_week,
     enter_score,
+    get_available_seasons,
     get_current_season_week,
     get_db,
     get_scoreboard,
@@ -13,7 +16,14 @@ from elogim.data import (
     get_week_games,
     init_db,
     make_pick,
+    snapshot_elo,
     NFL_TEAMS,
+)
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
 )
 
 app = Flask(__name__)
@@ -46,6 +56,7 @@ def index():
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
     weeks = [r["week"] for r in all_weeks]
+    seasons = get_available_seasons(g.db)
     return render_template(
         "index.html",
         season=season,
@@ -56,6 +67,7 @@ def index():
         model_accuracy=model_accuracy,
         model_names=[m.name for m in get_models()],
         weeks=weeks,
+        seasons=seasons,
         teams=NFL_TEAMS,
     )
 
@@ -73,6 +85,7 @@ def view_week(week):
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
     weeks = [r["week"] for r in all_weeks]
+    seasons = get_available_seasons(g.db)
     return render_template(
         "index.html",
         season=season,
@@ -84,6 +97,41 @@ def view_week(week):
         model_accuracy=model_accuracy,
         model_names=[m.name for m in get_models()],
         weeks=weeks,
+        seasons=seasons,
+        teams=NFL_TEAMS,
+    )
+
+
+@app.route("/season/<int:season_year>")
+def view_season(season_year):
+    """View a past season's data."""
+    from elogim.models import get_model_accuracy, get_models
+
+    all_weeks = g.db.execute(
+        "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season_year,)
+    ).fetchall()
+    weeks = [r["week"] for r in all_weeks]
+    week = weeks[0] if weeks else 1
+
+    games = get_week_games(g.db, season_year, week)
+    ratings = get_team_ratings(g.db)
+    scoreboard = get_scoreboard(g.db, season_year)
+    model_accuracy = get_model_accuracy(g.db, season_year)
+    seasons = get_available_seasons(g.db)
+
+    _, current_week = get_current_season_week(g.db)
+    return render_template(
+        "index.html",
+        season=season_year,
+        week=week,
+        current_week=current_week,
+        games=games,
+        ratings=ratings,
+        scoreboard=scoreboard,
+        model_accuracy=model_accuracy,
+        model_names=[m.name for m in get_models()],
+        weeks=weeks,
+        seasons=seasons,
         teams=NFL_TEAMS,
     )
 
@@ -132,12 +180,19 @@ def do_sync():
         espn_season, espn_week, espn_st = get_current_nfl_week()
 
         # Map ESPN week to our internal numbering
-        # ESPN postseason (season_type=3): weeks 1-4 -> our weeks 19-22
-        internal_week = espn_week if espn_st == 2 else espn_week + 18
+        if espn_st == 2:
+            internal_week = espn_week
+        elif espn_st == 3:
+            internal_week = espn_week + 18
+        else:
+            # Offseason / preseason: show week 1 of next season
+            internal_week = 1
+            espn_st = 2
 
         result = sync_week(g.db, espn_season, internal_week, espn_st)
         _store_model_predictions(g.db, espn_season, internal_week)
         _update_elo_for_completed(g.db, espn_season, internal_week)
+        snapshot_elo(g.db, espn_season, internal_week)
 
         g.db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",

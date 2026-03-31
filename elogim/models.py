@@ -176,7 +176,9 @@ def get_predictions(db, game_id: int) -> dict[str, dict]:
 
 
 def get_model_accuracy(db, season: int) -> dict[str, dict]:
-    """Get accuracy stats for each model for a season."""
+    """Get accuracy stats and 538-style Brier points for each model."""
+    from elogim.data import brier_points
+
     results = {}
     for model in _registry:
         preds = db.execute(
@@ -191,19 +193,20 @@ def get_model_accuracy(db, season: int) -> dict[str, dict]:
 
         correct = 0
         total = 0
-        brier_sum = 0.0
+        points = 0.0
         for p in preds:
             total += 1
             home_won = p["home_score"] > p["away_score"]
+            outcome = 1.0 if home_won else 0.0
             if (p["home_prob"] > 0.5) == home_won:
                 correct += 1
-            brier_sum += (p["home_prob"] - (1.0 if home_won else 0.0)) ** 2
+            points += brier_points(p["home_prob"], outcome)
 
         results[model.name] = {
             "correct": correct,
             "total": total,
             "pct": round(correct / total * 100, 1) if total > 0 else 0,
-            "brier": round(brier_sum / total, 4) if total > 0 else 0,
+            "points": round(points, 1),
         }
 
     return results

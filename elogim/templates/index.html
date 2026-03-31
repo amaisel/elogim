@@ -27,12 +27,12 @@
                 <div class="value neutral">{{ season }}</div>
             </div>
             <div class="score-item">
-                <div class="label">You</div>
+                <div class="label">Your Picks</div>
                 <div class="value user">{{ scoreboard.user_correct }}/{{ scoreboard.total_games }}</div>
             </div>
             <div class="score-item">
-                <div class="label">You %</div>
-                <div class="value user">{{ scoreboard.user_pct }}%</div>
+                <div class="label">Your Points</div>
+                <div class="value user">{{ scoreboard.user_points }}</div>
             </div>
             {% for mname in model_names|default([]) %}
             {% if mname in model_accuracy|default({}) %}
@@ -41,17 +41,8 @@
                 <div class="value elo">{{ model_accuracy[mname].correct }}/{{ model_accuracy[mname].total }}</div>
             </div>
             <div class="score-item">
-                <div class="label">{{ mname }} %</div>
-                <div class="value elo">{{ model_accuracy[mname].pct }}%</div>
-            </div>
-            {% else %}
-            <div class="score-item">
-                <div class="label">{{ mname }}</div>
-                <div class="value elo">{{ scoreboard.elo_correct }}/{{ scoreboard.total_games }}</div>
-            </div>
-            <div class="score-item">
-                <div class="label">{{ mname }} %</div>
-                <div class="value elo">{{ scoreboard.elo_pct }}%</div>
+                <div class="label">{{ mname }} Pts</div>
+                <div class="value elo">{{ model_accuracy[mname].points }}</div>
             </div>
             {% endif %}
             {% endfor %}
@@ -113,10 +104,8 @@
                         <div class="game-matchup">
                             <!-- Away Team -->
                             <div class="team-side away
-                                {{ 'picked' if game.user_pick == game.away_team and not game.completed else '' }}
                                 {{ 'winner' if game.completed and game.away_score is not none and game.away_score > game.home_score else '' }}
-                                {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}"
-                                {% if not game.locked %}onclick="makePick({{ game.id }}, '{{ game.away_team }}')"{% endif %}>
+                                {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}">
                                 <div class="team-abbr">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 <div class="team-elo">{{ game.away_elo }} ELO</div>
@@ -143,16 +132,43 @@
 
                             <!-- Home Team -->
                             <div class="team-side
-                                {{ 'picked' if game.user_pick == game.home_team and not game.completed else '' }}
                                 {{ 'winner' if game.completed and game.home_score is not none and game.home_score > game.away_score else '' }}
-                                {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}"
-                                {% if not game.locked %}onclick="makePick({{ game.id }}, '{{ game.home_team }}')"{% endif %}>
+                                {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}">
                                 <div class="team-abbr">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 <div class="team-elo">{{ game.home_elo }} ELO</div>
                                 <div class="team-prob">{{ game.home_prob }}%</div>
                             </div>
                         </div>
+
+                        <!-- Probability Slider -->
+                        {% if not game.locked %}
+                        <div class="prob-slider-row" id="slider-row-{{ game.id }}">
+                            <span class="slider-team">{{ game.away_team }}</span>
+                            <span class="slider-pct away" id="away-pct-{{ game.id }}">
+                                {{ ((1.0 - game.user_home_prob) * 100) | round | int if game.user_home_prob is not none else 50 }}%
+                            </span>
+                            <input type="range" min="0" max="100" step="1"
+                                value="{{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}"
+                                id="slider-{{ game.id }}"
+                                oninput="updateSliderDisplay({{ game.id }})"
+                                onchange="submitProb({{ game.id }})">
+                            <span class="slider-pct home" id="home-pct-{{ game.id }}">
+                                {{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}%
+                            </span>
+                            <span class="slider-team">{{ game.home_team }}</span>
+                        </div>
+                        {% elif game.user_home_prob is not none %}
+                        <div class="prob-slider-row">
+                            <span class="slider-team">{{ game.away_team }}</span>
+                            <span class="slider-pct away">{{ ((1.0 - game.user_home_prob) * 100) | round | int }}%</span>
+                            <input type="range" min="0" max="100" step="1"
+                                value="{{ (game.user_home_prob * 100) | round | int }}" disabled
+                                style="opacity: 0.5; cursor: default;">
+                            <span class="slider-pct home">{{ (game.user_home_prob * 100) | round | int }}%</span>
+                            <span class="slider-team">{{ game.home_team }}</span>
+                        </div>
+                        {% endif %}
 
                         <!-- Model Predictions -->
                         {% if game.model_predictions %}
@@ -169,19 +185,24 @@
                         <!-- Game Meta -->
                         <div class="game-meta">
                             <span class="elo-pick">Elo pick: {{ game.elo_pick }}</span>
-                            {% if game.user_pick %}
-                                {% if game.completed %}
-                                    {% set winner = game.home_team if game.home_score > game.away_score else game.away_team %}
+                            {% if game.completed and game.user_home_prob is not none %}
+                                {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
+                                {% set pts = 25.0 - 100.0 * (game.user_home_prob - outcome) ** 2 %}
+                                {% set winner = game.home_team if game.home_score > game.away_score else game.away_team %}
+                                <span>
                                     <span class="pick-badge {{ 'correct' if game.user_pick == winner else 'wrong' }}">
-                                        Your pick: {{ game.user_pick }} {{ '&#10003;' if game.user_pick == winner else '&#10007;' }}
+                                        {{ game.user_pick }} {{ '&#10003;' if game.user_pick == winner else '&#10007;' }}
                                     </span>
-                                {% else %}
-                                    <span style="color: var(--accent);">Your pick: {{ game.user_pick }}</span>
-                                {% endif %}
+                                    <span class="points-badge {{ 'positive' if pts > 0 else ('negative' if pts < 0 else 'zero') }}">
+                                        {{ '%+.1f' | format(pts) }} pts
+                                    </span>
+                                </span>
+                            {% elif game.user_pick and not game.completed %}
+                                <span style="color: var(--accent);">Your pick: {{ game.user_pick }} ({{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else '?' }}% home)</span>
                             {% elif game.locked %}
-                                <span style="color: var(--text-muted);">Picks locked</span>
+                                <span style="color: var(--text-muted);">No pick made</span>
                             {% else %}
-                                <span>Click a team to pick</span>
+                                <span>Use slider to set probability</span>
                             {% endif %}
                         </div>
 
@@ -272,7 +293,6 @@
     </div>
 
     <script>
-        // Auto-refresh every 60s if there are active (non-completed, past kickoff) games
         (function() {
             const cards = document.querySelectorAll('.game-card:not(.completed)');
             if (cards.length > 0) {
@@ -280,18 +300,30 @@
             }
         })();
 
-        async function makePick(gameId, team) {
-            const res = await fetch('/api/pick', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({game_id: gameId, team: team})
-            });
-            if (res.ok) {
-                location.reload();
-            } else {
-                const data = await res.json();
-                alert(data.error || 'Failed to submit pick');
-            }
+        function updateSliderDisplay(gameId) {
+            const slider = document.getElementById('slider-' + gameId);
+            const homeVal = parseInt(slider.value);
+            const awayVal = 100 - homeVal;
+            document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
+            document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
+        }
+
+        let pendingTimers = {};
+        async function submitProb(gameId) {
+            if (pendingTimers[gameId]) clearTimeout(pendingTimers[gameId]);
+            pendingTimers[gameId] = setTimeout(async () => {
+                const slider = document.getElementById('slider-' + gameId);
+                const homeProb = parseInt(slider.value) / 100.0;
+                const res = await fetch('/api/pick', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({game_id: gameId, home_prob: homeProb})
+                });
+                if (!res.ok) {
+                    const data = await res.json();
+                    alert(data.error || 'Failed to submit pick');
+                }
+            }, 300);
         }
 
         async function syncWeek() {

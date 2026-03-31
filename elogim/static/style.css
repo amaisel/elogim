@@ -172,15 +172,11 @@ header .subtitle {
 .team-side {
     display: flex;
     flex-direction: column;
-    cursor: pointer;
     padding: 10px;
     border-radius: 6px;
     border: 2px solid transparent;
     transition: all 0.15s;
 }
-
-.team-side:hover { background: var(--surface-hover); }
-.team-side.picked { border-color: var(--accent); background: rgba(79, 195, 247, 0.08); }
 .team-side.winner { border-color: var(--green); background: rgba(102, 187, 106, 0.08); }
 .team-side.loser { opacity: 0.5; }
 
@@ -453,6 +449,75 @@ select {
 .empty-state p {
     margin-bottom: 16px;
 }
+
+/* Probability Slider */
+.prob-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--border);
+}
+
+.prob-slider-row .slider-pct {
+    font-size: 0.8rem;
+    font-weight: 600;
+    min-width: 40px;
+    text-align: center;
+}
+
+.prob-slider-row .slider-pct.away { color: var(--accent); text-align: right; }
+.prob-slider-row .slider-pct.home { color: var(--accent); text-align: left; }
+
+.prob-slider-row input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(to right, var(--accent-dim), var(--border) 50%, var(--accent-dim));
+    outline: none;
+    cursor: pointer;
+}
+
+.prob-slider-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    cursor: pointer;
+    box-shadow: 0 0 4px rgba(79, 195, 247, 0.4);
+}
+
+.prob-slider-row input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg);
+    cursor: pointer;
+}
+
+.prob-slider-row .slider-team {
+    font-size: 0.6rem;
+    color: var(--text-muted);
+    letter-spacing: 0.5px;
+}
+
+.points-badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+}
+
+.points-badge.positive { color: var(--green); background: rgba(102, 187, 106, 0.15); }
+.points-badge.negative { color: var(--red); background: rgba(239, 83, 80, 0.15); }
+.points-badge.zero { color: var(--text-muted); background: rgba(136, 153, 170, 0.1); }
 
 /* Responsive */
 @media (max-width: 768px) {

@@ -81,7 +81,7 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             game_id INTEGER NOT NULL REFERENCES games(id),
             picked_team TEXT NOT NULL REFERENCES teams(abbr),
-            confidence INTEGER NOT NULL DEFAULT 1,
+            home_prob REAL NOT NULL DEFAULT 0.5,
             UNIQUE(game_id)
         );
 
@@ -117,6 +117,11 @@ def init_db() -> None:
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE games ADD COLUMN {col} {defn}")
+
+    # Migrate picks table: add home_prob if missing
+    pick_cols = {row[1] for row in db.execute("PRAGMA table_info(picks)").fetchall()}
+    if "home_prob" not in pick_cols:
+        db.execute("ALTER TABLE picks ADD COLUMN home_prob REAL NOT NULL DEFAULT 0.5")
 
     # Seed teams if empty
     existing = db.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
@@ -167,8 +172,9 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
         g["elo_pick"] = g["home_team"] if g["home_prob"] > 50 else g["away_team"]
         g["is_neutral"] = is_neutral
 
-        pick = db.execute("SELECT picked_team FROM picks WHERE game_id = ?", (g["id"],)).fetchone()
+        pick = db.execute("SELECT picked_team, home_prob FROM picks WHERE game_id = ?", (g["id"],)).fetchone()
         g["user_pick"] = pick["picked_team"] if pick else None
+        g["user_home_prob"] = pick["home_prob"] if pick else None
 
         g["home_name"] = NFL_TEAMS[g["home_team"]]["name"]
         g["away_name"] = NFL_TEAMS[g["away_team"]]["name"]
@@ -216,18 +222,24 @@ def is_game_locked(game) -> bool:
     return False
 
 
-def make_pick(db: sqlite3.Connection, game_id: int, team: str) -> None:
+def make_pick(db: sqlite3.Connection, game_id: int, home_prob: float) -> None:
+    """Record a probabilistic pick for a game.
+
+    Args:
+        home_prob: User's predicted probability that the home team wins (0.0-1.0).
+    """
     game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
         raise ValueError("Game not found")
     if is_game_locked(game):
         raise ValueError("Game is locked (past kickoff or completed)")
-    if team not in (game["home_team"], game["away_team"]):
-        raise ValueError("Invalid team for this game")
+    if not 0.0 <= home_prob <= 1.0:
+        raise ValueError("home_prob must be between 0.0 and 1.0")
 
+    picked_team = game["home_team"] if home_prob >= 0.5 else game["away_team"]
     db.execute(
-        "INSERT OR REPLACE INTO picks (game_id, picked_team) VALUES (?, ?)",
-        (game_id, team),
+        "INSERT OR REPLACE INTO picks (game_id, picked_team, home_prob) VALUES (?, ?, ?)",
+        (game_id, picked_team, home_prob),
     )
     db.commit()
 
@@ -252,41 +264,46 @@ def enter_score(db: sqlite3.Connection, game_id: int, home_score: int, away_scor
     db.commit()
 
 
+def brier_points(prob: float, outcome: float) -> float:
+    """538-style Brier points: 25 - 100*(prob - outcome)^2.
+
+    Returns a value between -75 (100% confident and wrong) and +25 (100%
+    confident and right).  A 50/50 pick scores 0.
+    """
+    return 25.0 - 100.0 * (prob - outcome) ** 2
+
+
 def get_scoreboard(db: sqlite3.Connection, season: int) -> dict:
-    """Get user vs Elo model accuracy for the season."""
+    """Get user vs Elo model scoring for the season using 538 Brier points."""
     games = db.execute(
-        "SELECT g.*, p.picked_team FROM games g LEFT JOIN picks p ON g.id = p.game_id "
+        "SELECT g.*, p.picked_team, p.home_prob AS user_home_prob "
+        "FROM games g LEFT JOIN picks p ON g.id = p.game_id "
         "WHERE g.season = ? AND g.completed = 1",
         (season,),
     ).fetchall()
 
+    user_points = 0.0
     user_correct = 0
-    elo_correct = 0
     total = 0
 
     for g in games:
         if g["home_score"] is None:
             continue
         total += 1
-        winner = g["home_team"] if g["home_score"] > g["away_score"] else g["away_team"]
+        home_won = g["home_score"] > g["away_score"]
+        outcome = 1.0 if home_won else 0.0
+        winner = g["home_team"] if home_won else g["away_team"]
 
-        # Elo pick (we need to reconstruct, but for simplicity use home_prob > 50)
-        # This is approximate - in production you'd store the pre-game Elo pick
-        home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["home_team"],)).fetchone()["elo"]
-        away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["away_team"],)).fetchone()["elo"]
-        elo_pick = g["home_team"] if win_probability(home_elo, away_elo) > 0.5 else g["away_team"]
-
-        if elo_pick == winner:
-            elo_correct += 1
-        if g["picked_team"] == winner:
-            user_correct += 1
+        if g["user_home_prob"] is not None:
+            user_points += brier_points(g["user_home_prob"], outcome)
+            if g["picked_team"] == winner:
+                user_correct += 1
 
     return {
         "total_games": total,
         "user_correct": user_correct,
-        "elo_correct": elo_correct,
+        "user_points": round(user_points, 1),
         "user_pct": round(user_correct / total * 100, 1) if total > 0 else 0,
-        "elo_pct": round(elo_correct / total * 100, 1) if total > 0 else 0,
     }
 
 

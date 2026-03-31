@@ -139,9 +139,9 @@ def view_season(season_year):
 @app.route("/pick", methods=["POST"])
 def submit_pick():
     game_id = int(request.form["game_id"])
-    team = request.form["team"]
+    home_prob = float(request.form["home_prob"])
     try:
-        make_pick(g.db, game_id, team)
+        make_pick(g.db, game_id, home_prob)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return redirect(url_for("index"))
@@ -151,7 +151,7 @@ def submit_pick():
 def api_pick():
     data = request.get_json()
     try:
-        make_pick(g.db, data["game_id"], data["team"])
+        make_pick(g.db, data["game_id"], float(data["home_prob"]))
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

@@ -22,6 +22,8 @@ app = Flask(__name__)
 @app.before_request
 def before_request():
     g.db = get_db()
+    from elogim.models import init_models
+    init_models(g.db)
 
 
 @app.teardown_appcontext
@@ -33,10 +35,13 @@ def close_db(exception):
 
 @app.route("/")
 def index():
+    from elogim.models import get_model_accuracy, get_models
+
     season, week = get_current_season_week(g.db)
     games = get_week_games(g.db, season, week)
     ratings = get_team_ratings(g.db)
     scoreboard = get_scoreboard(g.db, season)
+    model_accuracy = get_model_accuracy(g.db, season)
     all_weeks = g.db.execute(
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
@@ -48,6 +53,8 @@ def index():
         games=games,
         ratings=ratings,
         scoreboard=scoreboard,
+        model_accuracy=model_accuracy,
+        model_names=[m.name for m in get_models()],
         weeks=weeks,
         teams=NFL_TEAMS,
     )
@@ -55,10 +62,13 @@ def index():
 
 @app.route("/week/<int:week>")
 def view_week(week):
+    from elogim.models import get_model_accuracy, get_models
+
     season, current_week = get_current_season_week(g.db)
     games = get_week_games(g.db, season, week)
     ratings = get_team_ratings(g.db)
     scoreboard = get_scoreboard(g.db, season)
+    model_accuracy = get_model_accuracy(g.db, season)
     all_weeks = g.db.execute(
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
@@ -71,6 +81,8 @@ def view_week(week):
         games=games,
         ratings=ratings,
         scoreboard=scoreboard,
+        model_accuracy=model_accuracy,
+        model_names=[m.name for m in get_models()],
         weeks=weeks,
         teams=NFL_TEAMS,
     )
@@ -124,6 +136,7 @@ def do_sync():
         internal_week = espn_week if espn_st == 2 else espn_week + 18
 
         result = sync_week(g.db, espn_season, internal_week, espn_st)
+        _store_model_predictions(g.db, espn_season, internal_week)
         _update_elo_for_completed(g.db, espn_season, internal_week)
 
         g.db.execute(
@@ -156,6 +169,28 @@ def do_sync_week(week):
         return jsonify({"ok": True, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+def _store_model_predictions(db, season: int, week: int) -> None:
+    """Store predictions from all models for upcoming games in a week."""
+    from elogim.models import get_models, store_predictions
+
+    games = db.execute(
+        "SELECT * FROM games WHERE season = ? AND week = ? AND completed = 0",
+        (season, week),
+    ).fetchall()
+
+    for game in games:
+        existing = db.execute(
+            "SELECT COUNT(*) FROM model_predictions WHERE game_id = ?",
+            (game["id"],),
+        ).fetchone()[0]
+        if existing > 0:
+            continue
+
+        game_dict = dict(game)
+        game_dict["neutral"] = bool(game["neutral"])
+        store_predictions(db, game["id"], game_dict)
 
 
 def _update_elo_for_completed(db, season: int, week: int) -> None:

@@ -89,6 +89,14 @@ def init_db() -> None:
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS model_predictions (
+            model_name TEXT NOT NULL,
+            game_id INTEGER NOT NULL REFERENCES games(id),
+            home_prob REAL NOT NULL,
+            spread REAL,
+            PRIMARY KEY (model_name, game_id)
+        );
     """)
 
     # Migrate: add columns if missing (for existing databases)
@@ -158,7 +166,6 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
         g["away_name"] = NFL_TEAMS[g["away_team"]]["name"]
         g["locked"] = is_game_locked(g)
 
-        # Format kickoff for display
         if g.get("kickoff"):
             try:
                 ko = datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
@@ -167,6 +174,20 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
                 g["kickoff_display"] = None
         else:
             g["kickoff_display"] = None
+
+        # Load model predictions
+        preds = db.execute(
+            "SELECT model_name, home_prob, spread FROM model_predictions WHERE game_id = ?",
+            (g["id"],),
+        ).fetchall()
+        g["model_predictions"] = {
+            row["model_name"]: {
+                "home_prob": round(row["home_prob"] * 100, 1),
+                "away_prob": round((1 - row["home_prob"]) * 100, 1),
+                "spread": row["spread"],
+            }
+            for row in preds
+        }
 
         games.append(g)
     return games

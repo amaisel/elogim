@@ -366,6 +366,22 @@ select {
     color: var(--text);
 }
 
+/* Model predictions */
+.model-preds {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    padding: 6px 0;
+    border-top: 1px solid var(--border);
+    margin-top: 8px;
+}
+
+.model-pred {
+    font-size: 0.6rem;
+    color: var(--text-muted);
+    letter-spacing: 0.3px;
+}
+
 /* Kickoff time display */
 .game-kickoff {
     font-size: 0.65rem;

@@ -27,14 +27,27 @@
                 <div class="label">You %</div>
                 <div class="value user">{{ scoreboard.user_pct }}%</div>
             </div>
+            {% for mname in model_names|default([]) %}
+            {% if mname in model_accuracy|default({}) %}
             <div class="score-item">
-                <div class="label">Elo Model</div>
+                <div class="label">{{ mname }}</div>
+                <div class="value elo">{{ model_accuracy[mname].correct }}/{{ model_accuracy[mname].total }}</div>
+            </div>
+            <div class="score-item">
+                <div class="label">{{ mname }} %</div>
+                <div class="value elo">{{ model_accuracy[mname].pct }}%</div>
+            </div>
+            {% else %}
+            <div class="score-item">
+                <div class="label">{{ mname }}</div>
                 <div class="value elo">{{ scoreboard.elo_correct }}/{{ scoreboard.total_games }}</div>
             </div>
             <div class="score-item">
-                <div class="label">Elo %</div>
+                <div class="label">{{ mname }} %</div>
                 <div class="value elo">{{ scoreboard.elo_pct }}%</div>
             </div>
+            {% endif %}
+            {% endfor %}
         </div>
 
         <!-- Week Nav -->
@@ -131,6 +144,18 @@
                                 <div class="team-prob">{{ game.home_prob }}%</div>
                             </div>
                         </div>
+
+                        <!-- Model Predictions -->
+                        {% if game.model_predictions %}
+                        <div class="model-preds">
+                            {% for model_name, pred in game.model_predictions.items() %}
+                            <span class="model-pred">
+                                {{ model_name }}:
+                                {{ game.home_team }} {{ pred.home_prob }}%
+                            </span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
 
                         <!-- Game Meta -->
                         <div class="game-meta">

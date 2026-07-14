@@ -9,6 +9,12 @@
 <body>
     <div class="container">
         <header>
+            <div class="user-bar">
+                <span>Playing as <strong>{{ user.username }}</strong></span>
+                <form action="/logout" method="POST" style="display:inline">
+                    <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
+                </form>
+            </div>
             <h1>ELO<span>GIM</span></h1>
             <div class="subtitle">NFL Elo Prediction Game &middot; Inspired by FiveThirtyEight</div>
             {% if seasons|default([])|length > 1 %}
@@ -175,6 +181,18 @@
                         </div>
                         {% endif %}
 
+                        <!-- Everyone's picks (revealed once the game locks) -->
+                        {% if game.all_picks %}
+                        <div class="all-picks">
+                            {% for p in game.all_picks %}
+                            <span class="model-pred">
+                                {{ p.username }}: {{ p.picked_team }}
+                                ({{ (p.home_prob * 100) | round | int if p.picked_team == game.home_team else ((1 - p.home_prob) * 100) | round | int }}%)
+                            </span>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+
                         <!-- Model Predictions -->
                         {% if game.model_predictions %}
                         <div class="model-preds">
@@ -212,7 +230,7 @@
                         </div>
 
                         <!-- Score Entry (manual fallback, only for non-ESPN games) -->
-                        {% if not game.completed and not game.espn_id %}
+                        {% if is_admin and not game.completed and not game.espn_id %}
                         <form class="score-entry" action="/score" method="POST">
                             <input type="hidden" name="game_id" value="{{ game.id }}">
                             <label>{{ game.away_team }}</label>
@@ -233,7 +251,7 @@
                 {% endif %}
 
                 <!-- Week Actions -->
-                {% if games %}
+                {% if games and is_admin %}
                 <div class="week-actions">
                     <form action="/advance" method="POST" style="display:inline">
                         <button type="submit" class="btn btn-secondary">Advance to Next Week</button>
@@ -244,6 +262,28 @@
 
             <!-- Sidebar -->
             <div>
+                <div class="section-title">Leaderboard</div>
+                <table class="ratings-table leaderboard-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>W-L</th>
+                            <th>Pts</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for p in leaderboard %}
+                        <tr class="{{ 'me' if p.username == user.username else '' }}">
+                            <td class="rank-num">{{ loop.index }}</td>
+                            <td>{{ p.username }}</td>
+                            <td>{{ p.correct }}-{{ p.picks - p.correct }}</td>
+                            <td>{{ p.points }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+
                 <div class="section-title">Elo Power Rankings</div>
                 <table class="ratings-table">
                     <thead>
@@ -267,6 +307,7 @@
                     </tbody>
                 </table>
 
+                {% if is_admin %}
                 <!-- Add Game -->
                 <div class="actions-panel">
                     <h3>Add Game</h3>
@@ -293,6 +334,7 @@
                         </div>
                     </form>
                 </div>
+                {% endif %}
             </div>
         </div>
     </div>

@@ -1,5 +1,12 @@
-"""Tests for multi-user picks, scoring, and Elo idempotence."""
+"""Tests for multi-user picks, scoring, and Elo idempotence.
 
+Runs against SQLite by default. Set TEST_DATABASE_URL to a PostgreSQL URL
+to run the same suite against Postgres (as used on Render + Neon):
+
+    TEST_DATABASE_URL=postgresql://user:pass@localhost/elogim_test pytest
+"""
+
+import os
 import sqlite3
 
 import pytest
@@ -16,10 +23,23 @@ from elogim.data import (
     make_pick,
 )
 
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
+
+ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    monkeypatch.setattr(data, "DB_PATH", tmp_path / "test.db")
+    if TEST_DATABASE_URL:
+        monkeypatch.setattr(data, "DATABASE_URL", TEST_DATABASE_URL)
+        conn = get_db()
+        for table in ALL_TABLES:
+            conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+        conn.commit()
+        conn.close()
+    else:
+        monkeypatch.setattr(data, "DATABASE_URL", "")
+        monkeypatch.setattr(data, "DB_PATH", tmp_path / "test.db")
     init_db()
     conn = get_db()
     yield conn
@@ -27,12 +47,12 @@ def db(tmp_path, monkeypatch):
 
 
 def _add_game(db, season=2026, week=1, home="KC", away="BAL"):
-    cur = db.execute(
-        "INSERT INTO games (season, week, home_team, away_team) VALUES (?, ?, ?, ?)",
+    row = db.execute(
+        "INSERT INTO games (season, week, home_team, away_team) VALUES (?, ?, ?, ?) RETURNING id",
         (season, week, home, away),
-    )
+    ).fetchone()
     db.commit()
-    return cur.lastrowid
+    return row["id"]
 
 
 def test_get_or_create_user(db):
@@ -75,7 +95,7 @@ def test_repicking_replaces(db):
     gid = _add_game(db)
     make_pick(db, alice["id"], gid, 0.8)
     make_pick(db, alice["id"], gid, 0.2)
-    count = db.execute("SELECT COUNT(*) FROM picks").fetchone()[0]
+    count = db.execute("SELECT COUNT(*) AS c FROM picks").fetchone()["c"]
     assert count == 1
     games = get_week_games(db, 2026, 1, alice["id"])
     assert games[0]["user_pick"] == "BAL"
@@ -161,6 +181,7 @@ def test_enter_score_marks_elo_applied(db):
 
 def test_migration_from_single_user_db(tmp_path, monkeypatch):
     """An old single-user database upgrades cleanly, keeping picks as player1."""
+    monkeypatch.setattr(data, "DATABASE_URL", "")  # migration is SQLite-only
     path = tmp_path / "old.db"
     conn = sqlite3.connect(str(path))
     conn.executescript("""

@@ -29,6 +29,7 @@ from elogim.data import (
     get_week_games,
     init_db,
     make_pick,
+    set_setting,
     snapshot_elo,
     NFL_TEAMS,
 )
@@ -56,6 +57,20 @@ ADMIN_USERS = {
     u.strip().lower() for u in os.environ.get("ELOGIM_ADMIN_USERS", "").split(",") if u.strip()
 }
 
+# Optional token that lets an external cron (e.g. a GitHub Actions schedule)
+# hit POST /sync without a login: ?token=... or "Authorization: Bearer ...".
+SYNC_TOKEN = os.environ.get("ELOGIM_SYNC_TOKEN", "")
+
+
+def _has_sync_token() -> bool:
+    if not SYNC_TOKEN:
+        return False
+    supplied = request.args.get("token", "")
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        supplied = supplied or auth[len("Bearer "):]
+    return supplied == SYNC_TOKEN
+
 
 @app.before_request
 def before_request():
@@ -66,6 +81,10 @@ def before_request():
     init_models(g.db)
 
     g.user = None
+    g.is_admin = False
+    if request.endpoint == "do_sync" and _has_sync_token():
+        return
+
     user_id = session.get("user_id")
     if user_id is not None:
         g.user = get_user(g.db, user_id)
@@ -147,8 +166,49 @@ def _render_week(season: int, week: int | None = None):
     )
 
 
+def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
+    """Refresh scores inline if the background poller hasn't run recently.
+
+    On free hosting the app spins down when idle, taking the APScheduler
+    poller down with it. This catches the app up on the first visit after
+    a wake-up. Failures are swallowed — a stale scoreboard beats a 500.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from elogim.data import get_setting
+
+    last = get_setting(db, "last_score_sync")
+    now = datetime.now(timezone.utc)
+    if last:
+        try:
+            if now - datetime.fromisoformat(last) < timedelta(minutes=max_age_minutes):
+                return
+        except ValueError:
+            pass
+
+    # Timestamp before syncing so concurrent requests don't stampede ESPN
+    set_setting(db, "last_score_sync", now.isoformat())
+    db.commit()
+
+    try:
+        from elogim.espn import get_current_nfl_week, sync_scores
+
+        espn_season, espn_week, espn_st = get_current_nfl_week()
+        if espn_st == 2:
+            internal_week = espn_week
+        elif espn_st == 3:
+            internal_week = espn_week + 18
+        else:
+            return  # offseason
+        sync_scores(db, espn_season, internal_week, espn_st)
+        _update_elo_for_completed(db, espn_season, internal_week)
+    except Exception:
+        log.exception("Stale-sync on page load failed")
+
+
 @app.route("/")
 def index():
+    _sync_if_stale(g.db)
     season, week = get_current_season_week(g.db)
     return _render_week(season, week)
 
@@ -225,14 +285,11 @@ def do_sync():
         _update_elo_for_completed(g.db, espn_season, internal_week)
         snapshot_elo(g.db, espn_season, internal_week)
 
-        g.db.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",
-            (str(espn_season),),
-        )
-        g.db.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_week', ?)",
-            (str(internal_week),),
-        )
+        from datetime import datetime, timezone
+
+        set_setting(g.db, "current_season", str(espn_season))
+        set_setting(g.db, "current_week", str(internal_week))
+        set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         g.db.commit()
 
         return jsonify({"ok": True, **result})
@@ -268,9 +325,9 @@ def _store_model_predictions(db, season: int, week: int) -> None:
 
     for game in games:
         existing = db.execute(
-            "SELECT COUNT(*) FROM model_predictions WHERE game_id = ?",
+            "SELECT COUNT(*) AS c FROM model_predictions WHERE game_id = ?",
             (game["id"],),
-        ).fetchone()[0]
+        ).fetchone()["c"]
         if existing > 0:
             continue
 

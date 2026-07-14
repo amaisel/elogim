@@ -152,9 +152,12 @@ def store_predictions(db, game_id: int, game: dict) -> None:
         prob = model.predict(game)
         spread = -(prob - 0.5) * 800 / 25  # approximate spread from probability
         db.execute(
-            """INSERT OR REPLACE INTO model_predictions
+            """INSERT INTO model_predictions
                (model_name, game_id, home_prob, spread)
-               VALUES (?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (model_name, game_id)
+               DO UPDATE SET home_prob = excluded.home_prob,
+                             spread = excluded.spread""",
             (model.name, game_id, prob, round(spread, 1)),
         )
     db.commit()

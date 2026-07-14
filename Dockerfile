@@ -6,9 +6,10 @@ COPY pyproject.toml README.md ./
 COPY elogim ./elogim
 COPY wsgi.py ./
 
-RUN pip install --no-cache-dir . gunicorn
+RUN pip install --no-cache-dir .[postgres,deploy]
 
 # SQLite lives on a mounted volume in production
+# (ignored when DATABASE_URL points at Postgres)
 ENV ELOGIM_DB=/data/elogim.db
 VOLUME /data
 

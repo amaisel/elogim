@@ -20,9 +20,10 @@ to pull the current week's schedule.
 
 ## Deploy and share
 
-See [DEPLOY.md](DEPLOY.md) — one small container + a SQLite volume. Players
-sign in with just a username (optionally gated by a shared invite code),
-and everyone's picks and season points are tracked on the leaderboard.
+See [DEPLOY.md](DEPLOY.md) — the recommended path is **$0/month** on
+Render's free tier with a free Neon Postgres database. Players sign in
+with just a username (optionally gated by a shared invite code), and
+everyone's picks and season points are tracked on the leaderboard.
 
 ## Tests
 

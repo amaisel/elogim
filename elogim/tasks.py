@@ -45,7 +45,6 @@ def poll_scores() -> None:
         if newly_completed > 0:
             log.info("Poll: %d games completed in week %d", newly_completed, internal_week)
             _update_elo_for_week(db, espn_season, internal_week)
-            _maybe_advance_week(db, espn_season, internal_week)
 
         db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', ?)",
@@ -63,11 +62,11 @@ def poll_scores() -> None:
 
 
 def _update_elo_for_week(db, season: int, week: int) -> None:
-    """Update Elo ratings for all completed games in a week."""
+    """Update Elo ratings for completed games not yet applied to team ratings."""
     games = db.execute(
         """SELECT * FROM games
            WHERE season = ? AND week = ? AND completed = 1
-           AND home_score IS NOT NULL""",
+           AND home_score IS NOT NULL AND elo_applied = 0""",
         (season, week),
     ).fetchall()
 
@@ -85,23 +84,9 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
         )
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
+        db.execute("UPDATE games SET elo_applied = 1 WHERE id = ?", (game["id"],))
 
     db.commit()
-
-
-def _maybe_advance_week(db, season: int, week: int) -> None:
-    """Auto-advance to next week when all games in the current week are final."""
-    incomplete = db.execute(
-        "SELECT COUNT(*) FROM games WHERE season = ? AND week = ? AND completed = 0",
-        (season, week),
-    ).fetchone()[0]
-    total = db.execute(
-        "SELECT COUNT(*) FROM games WHERE season = ? AND week = ?",
-        (season, week),
-    ).fetchone()[0]
-
-    if total > 0 and incomplete == 0:
-        log.info("All %d games complete for week %d — auto-advancing", total, week)
 
 
 def start_scheduler() -> None:

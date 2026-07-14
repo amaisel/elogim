@@ -9,5 +9,19 @@ dependencies = [
     "apscheduler>=3.10",
 ]
 
+[project.optional-dependencies]
+deploy = ["gunicorn>=21"]
+test = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["elogim*"]
+
+[tool.setuptools.package-data]
+elogim = ["templates/*.html", "static/*.css"]
+
 [project.scripts]
 elogim = "elogim.app:main"

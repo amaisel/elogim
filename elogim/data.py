@@ -1,12 +1,16 @@
 """NFL team data and schedule management using SQLite."""
 
+import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
 
-DB_PATH = Path(__file__).parent / "elogim.db"
+DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$")
 
 NFL_TEAMS = {
     "ARI": {"name": "Arizona Cardinals", "conference": "NFC", "division": "West", "color": "#97233F"},
@@ -77,12 +81,19 @@ def init_db() -> None:
             neutral INTEGER NOT NULL DEFAULT 0
         );
 
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
         CREATE TABLE IF NOT EXISTS picks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
             game_id INTEGER NOT NULL REFERENCES games(id),
             picked_team TEXT NOT NULL REFERENCES teams(abbr),
             home_prob REAL NOT NULL DEFAULT 0.5,
-            UNIQUE(game_id)
+            UNIQUE(user_id, game_id)
         );
 
         CREATE TABLE IF NOT EXISTS settings (
@@ -110,18 +121,54 @@ def init_db() -> None:
     # Migrate: add columns if missing (for existing databases)
     cols = {row[1] for row in db.execute("PRAGMA table_info(games)").fetchall()}
     for col, defn in [
-        ("espn_id", "TEXT UNIQUE"),
+        ("espn_id", "TEXT"),
         ("kickoff", "TEXT"),
         ("season_type", "INTEGER NOT NULL DEFAULT 2"),
         ("neutral", "INTEGER NOT NULL DEFAULT 0"),
+        ("elo_applied", "INTEGER NOT NULL DEFAULT 0"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE games ADD COLUMN {col} {defn}")
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_games_espn_id ON games(espn_id) WHERE espn_id IS NOT NULL"
+    )
 
     # Migrate picks table: add home_prob if missing
     pick_cols = {row[1] for row in db.execute("PRAGMA table_info(picks)").fetchall()}
     if "home_prob" not in pick_cols:
         db.execute("ALTER TABLE picks ADD COLUMN home_prob REAL NOT NULL DEFAULT 0.5")
+
+    # Migrate picks table from single-user (UNIQUE(game_id)) to multi-user.
+    # SQLite can't alter constraints, so rebuild the table; any existing picks
+    # are assigned to a "player1" user so local data survives the upgrade.
+    if "user_id" not in pick_cols and pick_cols:
+        old_picks = db.execute("SELECT game_id, picked_team, home_prob FROM picks").fetchall()
+        db.execute("DROP TABLE picks")
+        db.execute("""
+            CREATE TABLE picks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                game_id INTEGER NOT NULL REFERENCES games(id),
+                picked_team TEXT NOT NULL REFERENCES teams(abbr),
+                home_prob REAL NOT NULL DEFAULT 0.5,
+                UNIQUE(user_id, game_id)
+            )
+        """)
+        if old_picks:
+            db.execute("INSERT OR IGNORE INTO users (username) VALUES ('player1')")
+            legacy_id = db.execute(
+                "SELECT id FROM users WHERE username = 'player1'"
+            ).fetchone()["id"]
+            for p in old_picks:
+                db.execute(
+                    "INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
+                    (legacy_id, p["game_id"], p["picked_team"], p["home_prob"]),
+                )
+
+    # Games completed before the elo_applied column existed have already had
+    # their Elo applied — mark them so sync doesn't re-apply.
+    if "elo_applied" not in cols and cols:
+        db.execute("UPDATE games SET elo_applied = 1 WHERE completed = 1")
 
     # Seed teams if empty
     existing = db.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
@@ -142,6 +189,26 @@ def init_db() -> None:
     db.close()
 
 
+def get_or_create_user(db: sqlite3.Connection, username: str) -> dict:
+    """Look up a user by name (case-insensitive), creating them if new."""
+    username = username.strip()
+    if not USERNAME_RE.match(username):
+        raise ValueError(
+            "Username must be 1-24 characters: letters, numbers, spaces, . _ -"
+        )
+    row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    if row is None:
+        db.execute("INSERT INTO users (username) VALUES (?)", (username,))
+        db.commit()
+        row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    return dict(row)
+
+
+def get_user(db: sqlite3.Connection, user_id: int) -> dict | None:
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def get_current_season_week(db: sqlite3.Connection) -> tuple[int, int]:
     season = int(db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"])
     week = int(db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"])
@@ -153,7 +220,9 @@ def get_team_ratings(db: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]:
+def get_week_games(
+    db: sqlite3.Connection, season: int, week: int, user_id: int | None = None
+) -> list[dict]:
     rows = db.execute(
         "SELECT * FROM games WHERE season = ? AND week = ? ORDER BY kickoff, id",
         (season, week),
@@ -172,9 +241,26 @@ def get_week_games(db: sqlite3.Connection, season: int, week: int) -> list[dict]
         g["elo_pick"] = g["home_team"] if g["home_prob"] > 50 else g["away_team"]
         g["is_neutral"] = is_neutral
 
-        pick = db.execute("SELECT picked_team, home_prob FROM picks WHERE game_id = ?", (g["id"],)).fetchone()
+        pick = None
+        if user_id is not None:
+            pick = db.execute(
+                "SELECT picked_team, home_prob FROM picks WHERE game_id = ? AND user_id = ?",
+                (g["id"], user_id),
+            ).fetchone()
         g["user_pick"] = pick["picked_team"] if pick else None
         g["user_home_prob"] = pick["home_prob"] if pick else None
+
+        # Once a game is locked, everyone's picks are public
+        if is_game_locked(row):
+            others = db.execute(
+                """SELECT u.username, p.picked_team, p.home_prob
+                   FROM picks p JOIN users u ON p.user_id = u.id
+                   WHERE p.game_id = ? ORDER BY u.username COLLATE NOCASE""",
+                (g["id"],),
+            ).fetchall()
+            g["all_picks"] = [dict(o) for o in others]
+        else:
+            g["all_picks"] = []
 
         g["home_name"] = NFL_TEAMS[g["home_team"]]["name"]
         g["away_name"] = NFL_TEAMS[g["away_team"]]["name"]
@@ -224,8 +310,8 @@ def is_game_locked(game) -> bool:
     return False
 
 
-def make_pick(db: sqlite3.Connection, game_id: int, home_prob: float) -> None:
-    """Record a probabilistic pick for a game.
+def make_pick(db: sqlite3.Connection, user_id: int, game_id: int, home_prob: float) -> None:
+    """Record a probabilistic pick for a game by a specific user.
 
     Args:
         home_prob: User's predicted probability that the home team wins (0.0-1.0).
@@ -237,11 +323,13 @@ def make_pick(db: sqlite3.Connection, game_id: int, home_prob: float) -> None:
         raise ValueError("Game is locked (past kickoff or completed)")
     if not 0.0 <= home_prob <= 1.0:
         raise ValueError("home_prob must be between 0.0 and 1.0")
+    if get_user(db, user_id) is None:
+        raise ValueError("User not found")
 
     picked_team = game["home_team"] if home_prob >= 0.5 else game["away_team"]
     db.execute(
-        "INSERT OR REPLACE INTO picks (game_id, picked_team, home_prob) VALUES (?, ?, ?)",
-        (game_id, picked_team, home_prob),
+        "INSERT OR REPLACE INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
+        (user_id, game_id, picked_team, home_prob),
     )
     db.commit()
 
@@ -252,7 +340,7 @@ def enter_score(db: sqlite3.Connection, game_id: int, home_score: int, away_scor
         raise ValueError("Game not found")
 
     db.execute(
-        "UPDATE games SET home_score = ?, away_score = ?, completed = 1 WHERE id = ?",
+        "UPDATE games SET home_score = ?, away_score = ?, completed = 1, elo_applied = 1 WHERE id = ?",
         (home_score, away_score, game_id),
     )
 
@@ -275,13 +363,13 @@ def brier_points(prob: float, outcome: float) -> float:
     return 25.0 - 100.0 * (prob - outcome) ** 2
 
 
-def get_scoreboard(db: sqlite3.Connection, season: int) -> dict:
-    """Get user vs Elo model scoring for the season using 538 Brier points."""
+def get_scoreboard(db: sqlite3.Connection, season: int, user_id: int | None = None) -> dict:
+    """Get a user's scoring for the season using 538 Brier points."""
     games = db.execute(
         "SELECT g.*, p.picked_team, p.home_prob AS user_home_prob "
-        "FROM games g LEFT JOIN picks p ON g.id = p.game_id "
+        "FROM games g LEFT JOIN picks p ON g.id = p.game_id AND p.user_id = ? "
         "WHERE g.season = ? AND g.completed = 1",
-        (season,),
+        (user_id, season),
     ).fetchall()
 
     user_points = 0.0
@@ -307,6 +395,38 @@ def get_scoreboard(db: sqlite3.Connection, season: int) -> dict:
         "user_points": round(user_points, 1),
         "user_pct": round(user_correct / total * 100, 1) if total > 0 else 0,
     }
+
+
+def get_leaderboard(db: sqlite3.Connection, season: int) -> list[dict]:
+    """Rank all users by 538 Brier points for a season."""
+    rows = db.execute(
+        """SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score
+           FROM users u
+           LEFT JOIN picks p ON p.user_id = u.id
+           LEFT JOIN games g ON g.id = p.game_id
+               AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL""",
+        (season,),
+    ).fetchall()
+
+    stats: dict[int, dict] = {}
+    for r in rows:
+        s = stats.setdefault(
+            r["id"],
+            {"username": r["username"], "points": 0.0, "correct": 0, "picks": 0},
+        )
+        if r["home_score"] is None:
+            continue
+        home_won = r["home_score"] > r["away_score"]
+        outcome = 1.0 if home_won else 0.0
+        s["picks"] += 1
+        s["points"] += brier_points(r["home_prob"], outcome)
+        if (r["home_prob"] >= 0.5) == home_won:
+            s["correct"] += 1
+
+    board = sorted(stats.values(), key=lambda s: (-s["points"], s["username"].lower()))
+    for s in board:
+        s["points"] = round(s["points"], 1)
+    return board
 
 
 def advance_week(db: sqlite3.Connection) -> None:

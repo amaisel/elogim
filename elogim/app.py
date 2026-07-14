@@ -1,8 +1,18 @@
 """Flask application for the NFL Elo prediction game."""
 
 import logging
+import os
 
-from flask import Flask, g, jsonify, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 from elogim.data import (
     add_game,
@@ -11,8 +21,11 @@ from elogim.data import (
     get_available_seasons,
     get_current_season_week,
     get_db,
+    get_leaderboard,
+    get_or_create_user,
     get_scoreboard,
     get_team_ratings,
+    get_user,
     get_week_games,
     init_db,
     make_pick,
@@ -26,14 +39,42 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 
+log = logging.getLogger(__name__)
+
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY")
+if not app.secret_key:
+    app.secret_key = "dev-only-insecure-key"
+    log.warning("SECRET_KEY not set — using an insecure dev key. Set it in production!")
+
+# Optional shared invite code so only friends & family can sign up
+INVITE_CODE = os.environ.get("ELOGIM_INVITE_CODE", "")
+
+# Optional comma-separated list of usernames allowed to use admin actions
+# (advance week, add game, manual scores). Empty = everyone (local play).
+ADMIN_USERS = {
+    u.strip().lower() for u in os.environ.get("ELOGIM_ADMIN_USERS", "").split(",") if u.strip()
+}
 
 
 @app.before_request
 def before_request():
+    if request.endpoint in ("login", "static", "health"):
+        return
     g.db = get_db()
     from elogim.models import init_models
     init_models(g.db)
+
+    g.user = None
+    user_id = session.get("user_id")
+    if user_id is not None:
+        g.user = get_user(g.db, user_id)
+    if g.user is None:
+        session.pop("user_id", None)
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Not logged in"}), 401
+        return redirect(url_for("login"))
+    g.is_admin = not ADMIN_USERS or g.user["username"].lower() in ADMIN_USERS
 
 
 @app.teardown_appcontext
@@ -43,97 +84,85 @@ def close_db(exception):
         db.close()
 
 
-@app.route("/")
-def index():
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        code = request.form.get("invite_code", "").strip()
+        if INVITE_CODE and code != INVITE_CODE:
+            error = "Wrong invite code."
+        else:
+            db = get_db()
+            try:
+                user = get_or_create_user(db, username)
+                session["user_id"] = user["id"]
+                session.permanent = True
+                return redirect(url_for("index"))
+            except ValueError as e:
+                error = str(e)
+            finally:
+                db.close()
+    return render_template("login.html", error=error, needs_code=bool(INVITE_CODE))
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.pop("user_id", None)
+    return redirect(url_for("login"))
+
+
+@app.route("/health")
+def health():
+    return jsonify({"ok": True})
+
+
+def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
 
-    season, week = get_current_season_week(g.db)
-    games = get_week_games(g.db, season, week)
-    ratings = get_team_ratings(g.db)
-    scoreboard = get_scoreboard(g.db, season)
-    model_accuracy = get_model_accuracy(g.db, season)
+    _, current_week = get_current_season_week(g.db)
     all_weeks = g.db.execute(
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
     weeks = [r["week"] for r in all_weeks]
-    seasons = get_available_seasons(g.db)
-    return render_template(
-        "index.html",
-        season=season,
-        week=week,
-        games=games,
-        ratings=ratings,
-        scoreboard=scoreboard,
-        model_accuracy=model_accuracy,
-        model_names=[m.name for m in get_models()],
-        weeks=weeks,
-        seasons=seasons,
-        teams=NFL_TEAMS,
-    )
+    if week is None:
+        week = weeks[0] if weeks else 1
 
-
-@app.route("/week/<int:week>")
-def view_week(week):
-    from elogim.models import get_model_accuracy, get_models
-
-    season, current_week = get_current_season_week(g.db)
-    games = get_week_games(g.db, season, week)
-    ratings = get_team_ratings(g.db)
-    scoreboard = get_scoreboard(g.db, season)
-    model_accuracy = get_model_accuracy(g.db, season)
-    all_weeks = g.db.execute(
-        "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
-    ).fetchall()
-    weeks = [r["week"] for r in all_weeks]
-    seasons = get_available_seasons(g.db)
     return render_template(
         "index.html",
         season=season,
         week=week,
         current_week=current_week,
-        games=games,
-        ratings=ratings,
-        scoreboard=scoreboard,
-        model_accuracy=model_accuracy,
+        games=get_week_games(g.db, season, week, g.user["id"]),
+        ratings=get_team_ratings(g.db),
+        scoreboard=get_scoreboard(g.db, season, g.user["id"]),
+        leaderboard=get_leaderboard(g.db, season),
+        model_accuracy=get_model_accuracy(g.db, season),
         model_names=[m.name for m in get_models()],
         weeks=weeks,
-        seasons=seasons,
+        seasons=get_available_seasons(g.db),
         teams=NFL_TEAMS,
+        user=g.user,
+        is_admin=g.is_admin,
     )
+
+
+@app.route("/")
+def index():
+    season, week = get_current_season_week(g.db)
+    return _render_week(season, week)
+
+
+@app.route("/week/<int:week>")
+def view_week(week):
+    season, _ = get_current_season_week(g.db)
+    return _render_week(season, week)
 
 
 @app.route("/season/<int:season_year>")
 def view_season(season_year):
     """View a past season's data."""
-    from elogim.models import get_model_accuracy, get_models
-
-    all_weeks = g.db.execute(
-        "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season_year,)
-    ).fetchall()
-    weeks = [r["week"] for r in all_weeks]
-    week = weeks[0] if weeks else 1
-
-    games = get_week_games(g.db, season_year, week)
-    ratings = get_team_ratings(g.db)
-    scoreboard = get_scoreboard(g.db, season_year)
-    model_accuracy = get_model_accuracy(g.db, season_year)
-    seasons = get_available_seasons(g.db)
-
-    _, current_week = get_current_season_week(g.db)
-    return render_template(
-        "index.html",
-        season=season_year,
-        week=week,
-        current_week=current_week,
-        games=games,
-        ratings=ratings,
-        scoreboard=scoreboard,
-        model_accuracy=model_accuracy,
-        model_names=[m.name for m in get_models()],
-        weeks=weeks,
-        seasons=seasons,
-        teams=NFL_TEAMS,
-    )
+    return _render_week(season_year)
 
 
 @app.route("/pick", methods=["POST"])
@@ -141,7 +170,7 @@ def submit_pick():
     game_id = int(request.form["game_id"])
     home_prob = float(request.form["home_prob"])
     try:
-        make_pick(g.db, game_id, home_prob)
+        make_pick(g.db, g.user["id"], game_id, home_prob)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return redirect(url_for("index"))
@@ -151,7 +180,7 @@ def submit_pick():
 def api_pick():
     data = request.get_json()
     try:
-        make_pick(g.db, data["game_id"], float(data["home_prob"]))
+        make_pick(g.db, g.user["id"], data["game_id"], float(data["home_prob"]))
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -159,6 +188,8 @@ def api_pick():
 
 @app.route("/score", methods=["POST"])
 def submit_score():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
     game_id = int(request.form["game_id"])
     home_score = int(request.form["home_score"])
     away_score = int(request.form["away_score"])
@@ -253,7 +284,7 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
     games = db.execute(
         """SELECT g.* FROM games g
            WHERE g.season = ? AND g.week = ? AND g.completed = 1
-           AND g.home_score IS NOT NULL""",
+           AND g.home_score IS NOT NULL AND g.elo_applied = 0""",
         (season, week),
     ).fetchall()
 
@@ -274,12 +305,15 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
 
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
         db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
+        db.execute("UPDATE games SET elo_applied = 1 WHERE id = ?", (game["id"],))
 
     db.commit()
 
 
 @app.route("/advance", methods=["POST"])
 def do_advance():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
     try:
         advance_week(g.db)
     except ValueError as e:
@@ -289,6 +323,8 @@ def do_advance():
 
 @app.route("/add-game", methods=["POST"])
 def do_add_game():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
     season, week = get_current_season_week(g.db)
     home = request.form["home_team"]
     away = request.form["away_team"]
@@ -304,7 +340,6 @@ def api_ratings():
 
 
 def main():
-    import os
     init_db()
 
     # Start background scheduler (only in the main process, not the reloader)
@@ -312,7 +347,9 @@ def main():
         from elogim.tasks import start_scheduler
         start_scheduler()
 
-    app.run(debug=True, port=5050)
+    debug = os.environ.get("ELOGIM_DEBUG", "1") == "1"
+    port = int(os.environ.get("PORT", 5050))
+    app.run(debug=debug, host=os.environ.get("ELOGIM_HOST", "127.0.0.1"), port=port)
 
 
 if __name__ == "__main__":

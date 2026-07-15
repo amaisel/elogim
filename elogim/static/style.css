@@ -536,3 +536,75 @@ select {
         flex-wrap: wrap;
     }
 }
+
+/* User bar */
+.user-bar {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+/* Login page */
+.login-container { max-width: 460px; }
+
+.login-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 28px;
+    margin-top: 32px;
+    text-align: center;
+}
+
+.login-card h2 { margin-bottom: 8px; }
+
+.login-hint {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    margin-bottom: 18px;
+}
+
+.login-card form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.login-card input {
+    padding: 10px 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 0.9rem;
+}
+
+.login-error {
+    color: var(--red);
+    font-size: 0.8rem;
+    margin-bottom: 12px;
+}
+
+/* Leaderboard */
+.leaderboard-table { margin-bottom: 24px; }
+
+.leaderboard-table tr.me td {
+    color: var(--accent);
+    font-weight: 700;
+}
+
+/* Everyone's picks on locked games */
+.all-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}

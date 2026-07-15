@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ELOGIM - Sign In</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container login-container">
+        <header>
+            <h1>ELO<span>GIM</span></h1>
+            <div class="subtitle">NFL Elo Prediction Game &middot; Inspired by FiveThirtyEight</div>
+        </header>
+
+        <div class="login-card">
+            <h2>Who's picking?</h2>
+            <p class="login-hint">Enter your name to sign in. First time? Your name becomes your account.</p>
+            {% if error %}
+            <div class="login-error">{{ error }}</div>
+            {% endif %}
+            <form method="POST" action="/login">
+                <input type="text" name="username" placeholder="Your name" maxlength="24"
+                       autofocus autocomplete="username" required>
+                {% if needs_code %}
+                <input type="text" name="invite_code" placeholder="Invite code" required>
+                {% endif %}
+                <button type="submit" class="btn btn-primary">Let's Go</button>
+            </form>
+        </div>
+    </div>
+</body>
+</html>

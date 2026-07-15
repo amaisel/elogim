@@ -1,0 +1,12 @@
+.git
+.claude
+__pycache__
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+og/
+tests/
+PLAN.md
+DEPLOY.md
+seed_2026.py

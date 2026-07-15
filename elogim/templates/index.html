@@ -4,26 +4,32 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ELOGIM - NFL Elo Game</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏈</text></svg>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
     <div class="container">
-        <header>
-            <div class="user-bar">
+        <header class="topbar">
+            <div class="brand">
+                <h1>ELO<span>GIM</span></h1>
+                <div class="subtitle">NFL Elo Prediction Game</div>
+            </div>
+            <div class="topbar-right">
+                {% if seasons|default([])|length > 1 %}
+                <div class="season-selector">
+                    {% for s in seasons %}
+                    <a href="/season/{{ s }}" class="{{ 'active' if s == season else '' }}">{{ s }}</a>
+                    {% endfor %}
+                </div>
+                {% endif %}
                 <span>Playing as <strong>{{ user.username }}</strong></span>
                 <form action="/logout" method="POST" style="display:inline">
                     <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
                 </form>
             </div>
-            <h1>ELO<span>GIM</span></h1>
-            <div class="subtitle">NFL Elo Prediction Game &middot; Inspired by FiveThirtyEight</div>
-            {% if seasons|default([])|length > 1 %}
-            <div class="season-selector">
-                {% for s in seasons %}
-                <a href="/season/{{ s }}" class="{{ 'active' if s == season else '' }}">{{ s }}</a>
-                {% endfor %}
-            </div>
-            {% endif %}
         </header>
 
         <!-- Scoreboard -->
@@ -99,7 +105,8 @@
 
                 {% if games %}
                     {% for game in games %}
-                    <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}">
+                    <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}"
+                        style="--away-color: {{ game.away_color }}; --home-color: {{ game.home_color }};">
                         {% if game.kickoff_display or game.is_neutral %}
                         <div class="game-kickoff">
                             {{ game.kickoff_display or '' }}
@@ -152,31 +159,29 @@
                         </div>
 
                         <!-- Probability Slider -->
+                        {% set home_pct = (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 %}
                         {% if not game.locked %}
                         <div class="prob-slider-row" id="slider-row-{{ game.id }}">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" id="away-pct-{{ game.id }}" style="color: {{ game.away_color }};">
-                                {{ ((1.0 - game.user_home_prob) * 100) | round | int if game.user_home_prob is not none else 50 }}%
-                            </span>
+                            <span class="slider-pct away" id="away-pct-{{ game.id }}" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
-                                value="{{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}"
+                                value="{{ home_pct }}"
                                 id="slider-{{ game.id }}"
-                                style="background: linear-gradient(to right, {{ game.away_color }}, var(--border) 50%, {{ game.home_color }});"
+                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%);"
+                                aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
-                            <span class="slider-pct home" id="home-pct-{{ game.id }}" style="color: {{ game.home_color }};">
-                                {{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 }}%
-                            </span>
+                            <span class="slider-pct home" id="home-pct-{{ game.id }}" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% elif game.user_home_prob is not none %}
                         <div class="prob-slider-row">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" style="color: {{ game.away_color }};">{{ ((1.0 - game.user_home_prob) * 100) | round | int }}%</span>
+                            <span class="slider-pct away" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
-                                value="{{ (game.user_home_prob * 100) | round | int }}" disabled
-                                style="opacity: 0.5; cursor: default; background: linear-gradient(to right, {{ game.away_color }}, var(--border) 50%, {{ game.home_color }});">
-                            <span class="slider-pct home" style="color: {{ game.home_color }};">{{ (game.user_home_prob * 100) | round | int }}%</span>
+                                value="{{ home_pct }}" disabled
+                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%);">
+                            <span class="slider-pct home" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% endif %}
@@ -358,12 +363,27 @@
             }
         })();
 
+        let toastTimer = null;
+        function showToast(message, isError) {
+            let el = document.getElementById('toast');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'toast';
+                document.body.appendChild(el);
+            }
+            el.textContent = message;
+            el.classList.toggle('error', !!isError);
+            requestAnimationFrame(() => el.classList.add('show'));
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+        }
+
         function updateSliderDisplay(gameId) {
             const slider = document.getElementById('slider-' + gameId);
             const homeVal = parseInt(slider.value);
             const awayVal = 100 - homeVal;
-            document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
             document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
+            document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
         }
 
         let pendingTimers = {};
@@ -372,14 +392,20 @@
             pendingTimers[gameId] = setTimeout(async () => {
                 const slider = document.getElementById('slider-' + gameId);
                 const homeProb = parseInt(slider.value) / 100.0;
-                const res = await fetch('/api/pick', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({game_id: gameId, home_prob: homeProb})
-                });
-                if (!res.ok) {
-                    const data = await res.json();
-                    alert(data.error || 'Failed to submit pick');
+                try {
+                    const res = await fetch('/api/pick', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({game_id: gameId, home_prob: homeProb})
+                    });
+                    if (res.ok) {
+                        showToast('Pick saved');
+                    } else {
+                        const data = await res.json();
+                        showToast(data.error || 'Failed to save pick', true);
+                    }
+                } catch (e) {
+                    showToast('Failed to save pick', true);
                 }
             }, 300);
         }
@@ -394,12 +420,12 @@
                 if (res.ok) {
                     location.reload();
                 } else {
-                    alert(data.error || 'Sync failed');
+                    showToast(data.error || 'Sync failed', true);
                     btn.disabled = false;
                     btn.textContent = 'Sync ESPN';
                 }
             } catch (e) {
-                alert('Sync failed: ' + e.message);
+                showToast('Sync failed: ' + e.message, true);
                 btn.disabled = false;
                 btn.textContent = 'Sync ESPN';
             }

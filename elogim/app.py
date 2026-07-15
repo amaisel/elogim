@@ -22,6 +22,7 @@ from elogim.data import (
     get_current_season_week,
     get_db,
     get_leaderboard,
+    clear_user_pin,
     get_or_create_user,
     get_scoreboard,
     get_team_ratings,
@@ -30,6 +31,8 @@ from elogim.data import (
     init_db,
     make_pick,
     set_setting,
+    set_user_pin,
+    verify_user_pin,
     snapshot_elo,
     NFL_TEAMS,
 )
@@ -109,12 +112,18 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         code = request.form.get("invite_code", "").strip()
+        pin = request.form.get("pin", "")
         if INVITE_CODE and code != INVITE_CODE:
             error = "Wrong invite code."
         else:
             db = get_db()
             try:
                 user = get_or_create_user(db, username)
+                if not user.get("pin_hash"):
+                    # New (or pre-PIN) name: this sign-in claims it.
+                    set_user_pin(db, user["id"], pin)
+                elif not verify_user_pin(user, pin):
+                    raise ValueError("Wrong PIN for this name.")
                 session["user_id"] = user["id"]
                 session.permanent = True
                 return redirect(url_for("index"))
@@ -387,6 +396,16 @@ def do_add_game():
     away = request.form["away_team"]
     target_week = int(request.form.get("week", week))
     add_game(g.db, season, target_week, home, away)
+    return redirect(url_for("index"))
+
+
+@app.route("/reset-pin", methods=["POST"])
+def do_reset_pin():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+    username = request.form.get("username", "").strip()
+    if not clear_user_pin(g.db, username):
+        return jsonify({"error": "No such user"}), 404
     return redirect(url_for("index"))
 
 

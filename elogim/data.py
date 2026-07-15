@@ -129,7 +129,8 @@ def _schema_statements() -> list[str]:
         f"""CREATE TABLE IF NOT EXISTS users (
             id {id_pk},
             username {username_col},
-            created_at TEXT NOT NULL DEFAULT {now_default}
+            created_at TEXT NOT NULL DEFAULT {now_default},
+            pin_hash TEXT
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -222,13 +223,19 @@ def _migrate_sqlite(db) -> None:
     if "elo_applied" not in cols and cols:
         db.execute("UPDATE games SET elo_applied = 1 WHERE completed = 1")
 
+    user_cols = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+    if user_cols and "pin_hash" not in user_cols:
+        db.execute("ALTER TABLE users ADD COLUMN pin_hash TEXT")
+
 
 def init_db() -> None:
     db = get_db()
     for stmt in _schema_statements():
         db.execute(stmt)
 
-    if not is_postgres():
+    if is_postgres():
+        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT")
+    else:
         _migrate_sqlite(db)
 
     # Seed teams if empty
@@ -266,6 +273,36 @@ def get_or_create_user(db, username: str) -> dict:
         ).fetchone()
         db.commit()
     return dict(row)
+
+
+def set_user_pin(db, user_id: int, pin: str) -> None:
+    """Hash and store a user's PIN (4-64 characters, any kind)."""
+    from werkzeug.security import generate_password_hash
+
+    if not 4 <= len(pin) <= 64:
+        raise ValueError("PIN must be 4-64 characters.")
+    db.execute(
+        "UPDATE users SET pin_hash = ? WHERE id = ?",
+        (generate_password_hash(pin), user_id),
+    )
+    db.commit()
+
+
+def verify_user_pin(user: dict, pin: str) -> bool:
+    from werkzeug.security import check_password_hash
+
+    return bool(user.get("pin_hash")) and check_password_hash(user["pin_hash"], pin)
+
+
+def clear_user_pin(db, username: str) -> bool:
+    """Remove a user's PIN so they can claim a new one. Returns False if
+    no such user exists."""
+    row = db.execute(
+        "UPDATE users SET pin_hash = NULL WHERE LOWER(username) = LOWER(?) RETURNING id",
+        (username,),
+    ).fetchone()
+    db.commit()
+    return row is not None
 
 
 def get_user(db, user_id: int) -> dict | None:

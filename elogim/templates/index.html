@@ -334,6 +334,17 @@
                         </div>
                     </form>
                 </div>
+                <div class="actions-panel">
+                    <h3>Reset a PIN</h3>
+                    <form action="/reset-pin" method="POST">
+                        <div class="action-row">
+                            <input type="text" name="username" placeholder="Username" maxlength="24" required
+                                style="padding:4px 6px; background:var(--bg); border:1px solid var(--border);
+                                border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem;">
+                            <button type="submit" class="btn btn-sm btn-secondary">Reset</button>
+                        </div>
+                    </form>
+                </div>
                 {% endif %}
             </div>
         </div>

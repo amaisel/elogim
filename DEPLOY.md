@@ -108,9 +108,10 @@ instead. Put a TLS proxy (Caddy, nginx) in front for HTTPS.
 
 1. Open the site, sign in with your username (listed in `ELOGIM_ADMIN_USERS`).
 2. Click **Sync ESPN** to pull the current week's real schedule.
-3. Share the URL + invite code. Everyone signs in with just a name — no
-   passwords — and their picks and scores are tracked separately on the
-   leaderboard.
+3. Share the URL + invite code. Everyone signs in with a name plus a PIN
+   they choose on first sign-in (this locks the name to them); picks and
+   scores are tracked separately on the leaderboard. Admins can clear a
+   forgotten PIN from the sidebar's "Reset a PIN" panel.
 
 ## Backups
 

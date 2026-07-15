@@ -1,0 +1,25 @@
+# Render Blueprint — deploys elogim on the free tier.
+# Pair with a free external Postgres (e.g. Neon) via DATABASE_URL;
+# Render's free web services have no persistent disk, so SQLite
+# would be wiped on every restart.
+services:
+  - type: web
+    name: elogim
+    runtime: python
+    plan: free
+    buildCommand: pip install .[postgres,deploy]
+    startCommand: gunicorn -w 1 --threads 8 -b 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ELOGIM_SYNC_TOKEN
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false # paste your Neon connection string in the dashboard
+      - key: ELOGIM_INVITE_CODE
+        sync: false # shared code your friends use to sign in
+      - key: ELOGIM_ADMIN_USERS
+        sync: false # comma-separated usernames with admin controls

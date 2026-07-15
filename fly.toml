@@ -1,0 +1,35 @@
+# Fly.io app config for elogim.
+# See DEPLOY.md for setup steps.
+
+app = "elogim"
+primary_region = "ewr"
+
+[build]
+
+[env]
+  ELOGIM_DB = "/data/elogim.db"
+
+[[mounts]]
+  source = "elogim_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Keep one machine always running so the score poller keeps polling
+  # and pick locks fire on time.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.checks]
+    [http_service.checks.health]
+      grace_period = "10s"
+      interval = "30s"
+      method = "GET"
+      timeout = "5s"
+      path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

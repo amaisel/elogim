@@ -4,7 +4,8 @@ One-time bootstrap: replay NFL history to compute current Elo ratings.
 1. Replay 1920-2020 from the 538 CSV (og/data/nfl_games.csv)
 2. Fetch 2021-2025 schedules from nflverse
 3. Replay those seasons through our Elo engine
-4. Write final ratings into the SQLite teams table
+4. Apply between-season mean reversion into the upcoming season
+5. Write final ratings into the teams table (SQLite or Postgres)
 """
 
 import csv
@@ -183,11 +184,23 @@ def run_backfill() -> dict[str, float]:
 
 
 def backfill_db() -> None:
-    """Run backfill and write results into the SQLite database."""
+    """Run backfill and write results into the database (SQLite or Postgres).
+
+    The replayed ratings are end-of-last-season values. A bootstrapped DB
+    starts directly in the new season, so advance_week's season-boundary
+    reversion never fires for the rollover — apply it here instead.
+    """
     from elogim.data import get_db, init_db
 
     init_db()
     ratings = run_backfill()
+
+    for team in ratings:
+        ratings[team] = regress_to_mean(ratings[team])
+
+    print("\nAfter between-season reversion (ratings for the upcoming season):")
+    for team, elo in sorted(ratings.items(), key=lambda x: -x[1])[:5]:
+        print(f"  {team}: {elo:.0f}")
 
     db = get_db()
     for team, elo in ratings.items():

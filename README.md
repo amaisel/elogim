@@ -1,6 +1,7 @@
-# elogim
+# N4L — National Forecasting League
 
-NFL Elo Game, Inspired by FiveThirtyEight.
+*Inspired by FiveThirtyEight's NFL forecasting game. Repo and Python package
+are named `elogim`; **N4L** is the name the app wears.*
 
 Pick every NFL game each week by sliding a win-probability slider. Score
 538-style Brier points (+25 max for a confident correct pick, -75 for a
@@ -31,3 +32,16 @@ everyone's picks and season points are tracked on the leaderboard.
 pip install pytest
 pytest tests/
 ```
+
+## Attribution and scope
+
+N4L is a private, free game among friends. It is **not affiliated with,
+endorsed by, or sponsored by** the NFL, any NFL club, FiveThirtyEight, or
+ESPN. Team names appear nominatively; club logos are deliberately not used.
+
+Historical data and the Elo methodology come from FiveThirtyEight (MIT, notice
+retained at [`og/LICENSE`](og/LICENSE)); recent seasons come from nflverse;
+live scores come from ESPN. Full details, including one unresolved licensing
+question, are in [NOTICE.md](NOTICE.md).
+
+This project itself is MIT licensed — see [LICENSE](LICENSE).

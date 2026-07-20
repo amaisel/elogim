@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ELOGIM - NFL Elo Game</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏈</text></svg>">
+    <title>N4L - National Forecasting League</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2216%22 fill=%22%23111417%22/><text x=%2250%22 y=%2258%22 font-family=%22Helvetica,Arial,sans-serif%22 font-size=%2266%22 font-weight=%22700%22 text-anchor=%22middle%22 dominant-baseline=%22middle%22 fill=%22%23ffffff%22>N<tspan fill=%22%23ce3a2f%22>4</tspan></text></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
@@ -14,8 +14,8 @@
     <div class="container">
         <header class="topbar">
             <div class="brand">
-                <h1>ELO<span>GIM</span></h1>
-                <div class="subtitle">NFL Elo Prediction Game</div>
+                <h1>N<span>4</span>L</h1>
+                <div class="subtitle">National Forecasting League</div>
             </div>
             <div class="topbar-right">
                 {% if seasons|default([])|length > 1 %}
@@ -120,8 +120,7 @@
                                 {{ 'winner' if game.completed and game.away_score is not none and game.away_score > game.home_score else '' }}
                                 {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}"
                                 style="--team-color: {{ game.away_color }};">
-                                <img class="team-logo" src="https://a.espncdn.com/i/teamlogos/nfl/500/{{ game.away_team | lower }}.png" alt="{{ game.away_team }} logo">
-                                <div class="team-abbr">{{ game.away_team }}</div>
+                                <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 <div class="team-elo">{{ game.away_elo }} ELO</div>
                                 <div class="team-prob" style="color: var(--team-color);">{{ game.away_prob }}%</div>
@@ -150,8 +149,7 @@
                                 {{ 'winner' if game.completed and game.home_score is not none and game.home_score > game.away_score else '' }}
                                 {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}"
                                 style="--team-color: {{ game.home_color }};">
-                                <img class="team-logo" src="https://a.espncdn.com/i/teamlogos/nfl/500/{{ game.home_team | lower }}.png" alt="{{ game.home_team }} logo">
-                                <div class="team-abbr">{{ game.home_team }}</div>
+                                <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 <div class="team-elo">{{ game.home_elo }} ELO</div>
                                 <div class="team-prob" style="color: var(--team-color);">{{ game.home_prob }}%</div>

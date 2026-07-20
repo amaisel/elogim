@@ -67,7 +67,7 @@ header.topbar {
     line-height: 1;
 }
 
-.brand h1 span { color: var(--text-faint); font-weight: 500; }
+.brand h1 span { color: var(--red); font-weight: 700; }
 
 .brand .subtitle {
     color: var(--text-muted);
@@ -248,11 +248,25 @@ header.topbar {
     transition: border-color 0.2s, background 0.2s, opacity 0.2s;
 }
 
-.team-logo {
-    width: 52px;
-    height: 52px;
-    object-fit: contain;
+/* Team color crest, carrying the abbreviation. Mixing the team color toward
+   --ink for the text and toward --surface for the fill keeps contrast readable
+   across all 32 palettes, including the light golds and yellows. */
+.team-crest {
+    width: 56px;
+    height: 56px;
     margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 2px solid var(--team-color, var(--ink));
+    background: color-mix(in srgb, var(--team-color, var(--ink)) 12%, var(--surface));
+    color: color-mix(in srgb, var(--team-color, var(--ink)) 45%, var(--ink));
+    font-family: var(--display);
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: 1px;
+    line-height: 1;
 }
 
 .team-side.winner {
@@ -261,16 +275,15 @@ header.topbar {
 }
 .team-side.loser { opacity: 0.45; filter: grayscale(0.5); }
 
-.team-abbr {
+.team-name {
     font-family: var(--display);
-    font-size: 1.45rem;
-    font-weight: 700;
-    letter-spacing: 1.5px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.5px;
     line-height: 1.15;
+    text-transform: uppercase;
     color: var(--ink);
 }
-
-.team-name { font-size: 0.66rem; color: var(--text-muted); }
 
 .team-elo {
     font-size: 0.66rem;
@@ -684,7 +697,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
     header.topbar { justify-content: center; text-align: center; }
     .scoreboard-banner { flex-wrap: nowrap; }
     .score-item { padding: 10px 12px; min-width: 84px; }
-    .team-logo { width: 42px; height: 42px; }
+    .team-crest { width: 46px; height: 46px; font-size: 1rem; }
     .prob-slider-row .slider-team { display: none; }
 }
 

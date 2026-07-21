@@ -517,9 +517,10 @@ def get_scoreboard(db, season: int, user_id: int | None = None) -> dict:
 
 
 def get_leaderboard(db, season: int) -> list[dict]:
-    """Rank all users by 538 Brier points for a season."""
+    """Rank all users by 538 Brier points for a season, tagged with each
+    player's rank movement since the most recently completed week."""
     rows = db.execute(
-        """SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score
+        """SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
            FROM users u
            LEFT JOIN picks p ON p.user_id = u.id
            LEFT JOIN games g ON g.id = p.game_id
@@ -527,24 +528,41 @@ def get_leaderboard(db, season: int) -> list[dict]:
         (season,),
     ).fetchall()
 
-    stats: dict[int, dict] = {}
-    for r in rows:
-        s = stats.setdefault(
-            r["id"],
-            {"username": r["username"], "points": 0.0, "correct": 0, "picks": 0},
-        )
-        if r["home_score"] is None:
-            continue
-        home_won = r["home_score"] > r["away_score"]
-        outcome = 1.0 if home_won else 0.0
-        s["picks"] += 1
-        s["points"] += brier_points(r["home_prob"], outcome)
-        if (r["home_prob"] >= 0.5) == home_won:
-            s["correct"] += 1
+    def build(rows_subset):
+        stats: dict[int, dict] = {}
+        for r in rows_subset:
+            s = stats.setdefault(
+                r["id"],
+                {"username": r["username"], "points": 0.0, "correct": 0, "picks": 0},
+            )
+            if r["home_score"] is None:
+                continue
+            home_won = r["home_score"] > r["away_score"]
+            outcome = 1.0 if home_won else 0.0
+            s["picks"] += 1
+            s["points"] += brier_points(r["home_prob"], outcome)
+            if (r["home_prob"] >= 0.5) == home_won:
+                s["correct"] += 1
+        return sorted(stats.values(), key=lambda s: (-s["points"], s["username"].lower()))
 
-    board = sorted(stats.values(), key=lambda s: (-s["points"], s["username"].lower()))
+    board = build(rows)
     for s in board:
         s["points"] = round(s["points"], 1)
+
+    weeks_played = {r["week"] for r in rows if r["week"] is not None}
+    latest_week = max(weeks_played) if weeks_played else None
+    prior_weeks_exist = bool(weeks_played - {latest_week}) if latest_week is not None else False
+
+    if prior_weeks_exist:
+        prior_rows = [r for r in rows if r["week"] is None or r["week"] < latest_week]
+        prior_rank = {s["username"]: i + 1 for i, s in enumerate(build(prior_rows))}
+        for i, s in enumerate(board):
+            prev = prior_rank.get(s["username"])
+            s["rank_delta"] = (prev - (i + 1)) if prev is not None else None
+    else:
+        for s in board:
+            s["rank_delta"] = None
+
     return board
 
 

@@ -169,7 +169,7 @@
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}"
                                 id="slider-{{ game.id }}"
-                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%);"
+                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;"
                                 aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
@@ -182,7 +182,7 @@
                             <span class="slider-pct away" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}" disabled
-                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%);">
+                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;">
                             <span class="slider-pct home" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
@@ -241,7 +241,7 @@
                                 {% set winner = game.home_team if game.home_score > game.away_score else game.away_team %}
                                 <span>
                                     <span class="pick-badge {{ 'correct' if game.user_pick == winner else 'wrong' }}">
-                                        {{ game.user_pick }} {{ '&#10003;' if game.user_pick == winner else '&#10007;' }}
+                                        {{ game.user_pick }} {{ '✓' if game.user_pick == winner else '✗' }}
                                     </span>
                                     <span class="points-badge {{ 'positive' if pts > 0 else ('negative' if pts < 0 else 'zero') }}">
                                         {{ '%+.1f' | format(pts) }} pts
@@ -304,7 +304,18 @@
                         {% for p in leaderboard %}
                         <tr class="{{ 'me' if p.username == user.username else '' }}">
                             <td class="rank-num">{{ loop.index }}</td>
-                            <td>{{ p.username }}</td>
+                            <td>
+                                {{ p.username }}
+                                {% if p.rank_delta is not none %}
+                                    {% if p.rank_delta > 0 %}
+                                        <span class="rank-delta up" title="Up {{ p.rank_delta }} since last week">&#9650;{{ p.rank_delta }}</span>
+                                    {% elif p.rank_delta < 0 %}
+                                        <span class="rank-delta down" title="Down {{ -p.rank_delta }} since last week">&#9660;{{ -p.rank_delta }}</span>
+                                    {% else %}
+                                        <span class="rank-delta flat" title="No change since last week">&ndash;</span>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
                             <td>{{ p.correct }}-{{ p.picks - p.correct }}</td>
                             <td>{{ p.points }}</td>
                         </tr>
@@ -409,6 +420,7 @@
             const slider = document.getElementById('slider-' + gameId);
             const homeVal = parseInt(slider.value);
             const awayVal = 100 - homeVal;
+            slider.style.setProperty('--thumb-mix', homeVal + '%');
             document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
             document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
 

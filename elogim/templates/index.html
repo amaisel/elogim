@@ -60,6 +60,19 @@
             {% endfor %}
         </div>
 
+        <details class="scoring-info">
+            <summary>How scoring works</summary>
+            <p>
+                Each pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong> points,
+                where <em>probability</em> is how confident you were in the team that actually won, and <em>outcome</em>
+                is 1 if they won or 0 if they lost. A coin-flip 50% pick always scores <strong>0</strong>. Going all-in
+                at 100% on the winner tops out at <strong>+25</strong> &mdash; but going all-in on the loser costs
+                <strong>&minus;75</strong>. Because the penalty is squared, overconfidence is punished far harder than
+                it's rewarded: pushing your slider toward 100% only adds a little upside near the top, while being
+                wrong at that same confidence gets increasingly expensive.
+            </p>
+        </details>
+
         <!-- Week Nav -->
         {% if weeks %}
         <div class="week-nav">
@@ -123,7 +136,7 @@
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 <div class="team-elo">{{ game.away_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);">{{ game.away_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.away_prob }}%</div>
                             </div>
 
                             <!-- Center -->
@@ -132,15 +145,6 @@
                                     <div class="game-score">{{ game.away_score }} - {{ game.home_score }}</div>
                                 {% else %}
                                     <div>@</div>
-                                    <div class="spread">
-                                        {% if game.spread > 0 %}
-                                            {{ game.away_team }} -{{ game.spread }}
-                                        {% elif game.spread < 0 %}
-                                            {{ game.home_team }} {{ game.spread }}
-                                        {% else %}
-                                            EVEN
-                                        {% endif %}
-                                    </div>
                                 {% endif %}
                             </div>
 
@@ -152,7 +156,7 @@
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 <div class="team-elo">{{ game.home_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);">{{ game.home_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.home_prob }}%</div>
                             </div>
                         </div>
 
@@ -184,6 +188,21 @@
                         </div>
                         {% endif %}
 
+                        <!-- Points at stake (538-style): what this pick is worth under either outcome -->
+                        {% if not game.completed and (not game.locked or game.user_home_prob is not none) %}
+                        {% set p = home_pct / 100.0 %}
+                        {% set pts_away_wins = 25.0 - 100.0 * p ** 2 %}
+                        {% set pts_home_wins = 25.0 - 100.0 * (1 - p) ** 2 %}
+                        <div class="stakes-row">
+                            <span class="stakes-item away">
+                                {{ game.away_team }} wins: <strong id="stakes-away-{{ game.id }}">{{ '%+.1f' | format(pts_away_wins) }}</strong>
+                            </span>
+                            <span class="stakes-item home">
+                                {{ game.home_team }} wins: <strong id="stakes-home-{{ game.id }}">{{ '%+.1f' | format(pts_home_wins) }}</strong>
+                            </span>
+                        </div>
+                        {% endif %}
+
                         <!-- Everyone's picks (revealed once the game locks) -->
                         {% if game.all_picks %}
                         <div class="all-picks">
@@ -210,7 +229,12 @@
 
                         <!-- Game Meta -->
                         <div class="game-meta">
-                            <span class="elo-pick">Elo pick: {{ game.elo_pick }}</span>
+                            {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
+                            {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
+                            <span class="elo-pick">
+                                Elo Estimate: {{ game.elo_pick }} {{ elo_conf }}%
+                                {% if elo_spread_abs > 0 %}<span class="elo-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
+                            </span>
                             {% if game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
                                 {% set pts = 25.0 - 100.0 * (game.user_home_prob - outcome) ** 2 %}
@@ -224,7 +248,8 @@
                                     </span>
                                 </span>
                             {% elif game.user_pick and not game.completed %}
-                                <span style="color: var(--accent);">Your pick: {{ game.user_pick }} ({{ (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else '?' }}% home)</span>
+                                {% set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) %}
+                                <span class="your-pick">Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%</span>
                             {% elif game.locked %}
                                 <span style="color: var(--text-muted);">No pick made</span>
                             {% else %}
@@ -376,12 +401,22 @@
             toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
         }
 
+        function fmtPts(pts) {
+            return (pts >= 0 ? '+' : '') + pts.toFixed(1);
+        }
+
         function updateSliderDisplay(gameId) {
             const slider = document.getElementById('slider-' + gameId);
             const homeVal = parseInt(slider.value);
             const awayVal = 100 - homeVal;
             document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
             document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
+
+            const homeProb = homeVal / 100;
+            const stakesAway = document.getElementById('stakes-away-' + gameId);
+            const stakesHome = document.getElementById('stakes-home-' + gameId);
+            if (stakesAway) stakesAway.textContent = fmtPts(25 - 100 * Math.pow(homeProb, 2));
+            if (stakesHome) stakesHome.textContent = fmtPts(25 - 100 * Math.pow(1 - homeProb, 2));
         }
 
         let pendingTimers = {};

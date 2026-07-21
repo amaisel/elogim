@@ -139,6 +139,40 @@ header.topbar {
 .score-item .value.elo { color: var(--gold); }
 .score-item .value.neutral { color: var(--text-muted); }
 
+/* ── Scoring explainer ───────────────────────────────── */
+.scoring-info {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
+    padding: 10px 16px;
+    margin-bottom: 20px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.scoring-info summary {
+    cursor: pointer;
+    font-family: var(--display);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    font-size: 0.78rem;
+    color: var(--text);
+    list-style: none;
+}
+
+.scoring-info summary::-webkit-details-marker { display: none; }
+.scoring-info summary::after { content: ' \25BE'; }
+.scoring-info[open] summary::after { content: ' \25B4'; }
+
+.scoring-info p {
+    margin-top: 8px;
+    line-height: 1.55;
+}
+
+.scoring-info strong { color: var(--text); }
+
 /* ── Layout ──────────────────────────────────────────── */
 .main-grid {
     display: grid;
@@ -297,17 +331,20 @@ header.topbar {
     margin-top: 1px;
 }
 
+.prob-tag {
+    font-family: var(--body);
+    font-size: 0.55rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    margin-right: 3px;
+}
+
 .game-vs {
     font-size: 0.7rem;
     color: var(--text-faint);
     text-align: center;
-}
-
-.game-vs .spread {
-    font-size: 0.72rem;
-    color: var(--gold);
-    font-weight: 600;
-    white-space: nowrap;
 }
 
 .game-score {
@@ -330,7 +367,9 @@ header.topbar {
     color: var(--text-muted);
 }
 
-.elo-pick { color: var(--gold); }
+.elo-pick { color: var(--gold); font-weight: 600; }
+.elo-pick .elo-spread { color: var(--text-faint); font-weight: 500; margin-left: 2px; }
+.your-pick { color: var(--ink); font-weight: 600; }
 
 .pick-badge {
     font-family: var(--mono);
@@ -427,6 +466,23 @@ header.topbar {
 .prob-slider-row input[type="range"]:focus-visible {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 25%, transparent);
 }
+
+.stakes-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+}
+
+.stakes-row strong {
+    font-family: var(--mono);
+    font-weight: 600;
+}
+
+.stakes-row .away { color: var(--away-color, var(--text-muted)); }
+.stakes-row .home { color: var(--home-color, var(--text-muted)); }
 
 /* ── Model predictions & everyone's picks ────────────── */
 .model-preds, .all-picks {

@@ -6,7 +6,7 @@
     --ink: #111417;
     --text: #1c2126;
     --text-muted: #5c6570;
-    --text-faint: #8b939c;
+    --text-faint: #6b7480;
     --green: #0b7a3e;
     --red: #ce3a2f;
     --gold: #96690a;
@@ -121,7 +121,7 @@ header.topbar {
 .score-item + .score-item { border-left: 1px solid var(--border); }
 
 .score-item .label {
-    font-size: 0.62rem;
+    font-size: 0.7rem;
     font-weight: 600;
     color: var(--text-faint);
     text-transform: uppercase;
@@ -256,7 +256,7 @@ header.topbar {
 .game-card.completed:hover, .game-card.locked:hover { transform: none; box-shadow: var(--shadow-card); }
 
 .game-kickoff {
-    font-size: 0.66rem;
+    font-size: 0.72rem;
     color: var(--text-faint);
     text-align: center;
     margin-bottom: 10px;
@@ -320,20 +320,20 @@ header.topbar {
 }
 
 .team-elo {
-    font-size: 0.66rem;
+    font-size: 0.78rem;
     color: var(--text-faint);
     margin-top: 3px;
 }
 
 .team-prob {
-    font-size: 0.88rem;
+    font-size: 0.95rem;
     font-weight: 600;
     margin-top: 1px;
 }
 
 .prob-tag {
     font-family: var(--body);
-    font-size: 0.55rem;
+    font-size: 0.64rem;
     font-weight: 700;
     letter-spacing: 0.5px;
     text-transform: uppercase;
@@ -342,7 +342,7 @@ header.topbar {
 }
 
 .game-vs {
-    font-size: 0.7rem;
+    font-size: 0.76rem;
     color: var(--text-faint);
     text-align: center;
 }
@@ -363,7 +363,7 @@ header.topbar {
     margin-top: 10px;
     padding-top: 9px;
     border-top: 1px solid var(--border);
-    font-size: 0.7rem;
+    font-size: 0.76rem;
     color: var(--text-muted);
 }
 
@@ -373,7 +373,7 @@ header.topbar {
 
 .pick-badge {
     font-family: var(--mono);
-    font-size: 0.66rem;
+    font-size: 0.72rem;
     padding: 2px 7px;
     border-radius: 4px;
     font-weight: 600;
@@ -383,7 +383,7 @@ header.topbar {
 .pick-badge.wrong { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
 
 .points-badge {
-    font-size: 0.74rem;
+    font-size: 0.8rem;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 4px;
@@ -438,13 +438,15 @@ header.topbar {
     opacity: 0.55;
 }
 
+/* Thumb fill blends the two team colors by how far the pick leans,
+   so the puck itself visibly shows who you're favoring as you drag. */
 .prob-slider-row input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 12px;
     height: 24px;
     border-radius: 6px;
-    background: #fff;
+    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
     border: 2px solid var(--ink);
     cursor: ew-resize;
     box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
@@ -457,7 +459,7 @@ header.topbar {
     width: 8px;
     height: 20px;
     border-radius: 6px;
-    background: #fff;
+    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
     border: 2px solid var(--ink);
     cursor: ew-resize;
     box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
@@ -472,7 +474,7 @@ header.topbar {
     justify-content: space-between;
     gap: 10px;
     margin-top: 8px;
-    font-size: 0.7rem;
+    font-size: 0.76rem;
     color: var(--text-muted);
 }
 
@@ -496,7 +498,7 @@ header.topbar {
 }
 
 .model-pred {
-    font-size: 0.64rem;
+    font-size: 0.7rem;
     color: var(--text-muted);
     letter-spacing: 0.2px;
 }
@@ -531,7 +533,7 @@ header.topbar {
 
 .btn-secondary:hover { border-color: var(--text-faint); color: var(--text); }
 
-.btn-sm { padding: 3px 10px; font-size: 0.68rem; }
+.btn-sm { padding: 3px 10px; font-size: 0.74rem; }
 
 .btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
     outline: 2px solid var(--ink);
@@ -555,7 +557,7 @@ header.topbar {
     padding: 8px 10px;
     color: var(--text-faint);
     font-family: var(--body);
-    font-size: 0.62rem;
+    font-size: 0.7rem;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 1.2px;
@@ -566,7 +568,7 @@ header.topbar {
 .ratings-table td {
     padding: 6px 10px;
     border-bottom: 1px solid var(--border);
-    font-size: 0.74rem;
+    font-size: 0.8rem;
 }
 
 .ratings-table tr:last-child td { border-bottom: none; }
@@ -592,7 +594,19 @@ header.topbar {
     vertical-align: middle;
 }
 
-.rank-num { color: var(--text-faint); font-size: 0.66rem; }
+.rank-num { color: var(--text-faint); font-size: 0.72rem; }
+
+.rank-delta {
+    display: inline-block;
+    margin-left: 4px;
+    font-family: var(--mono);
+    font-size: 0.64rem;
+    font-weight: 600;
+}
+
+.rank-delta.up { color: var(--green); }
+.rank-delta.down { color: var(--red); }
+.rank-delta.flat { color: var(--text-faint); }
 
 /* ── Admin panels ────────────────────────────────────── */
 .actions-panel {
@@ -634,7 +648,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 
 .action-row input[type="number"] { width: 56px; text-align: center; font-family: var(--mono); }
 
-.action-row label { font-size: 0.7rem; color: var(--text-muted); }
+.action-row label { font-size: 0.76rem; color: var(--text-muted); }
 
 /* ── Score entry ─────────────────────────────────────── */
 .score-entry {
@@ -658,7 +672,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
     text-align: center;
 }
 
-.score-entry label { font-size: 0.7rem; color: var(--text-muted); }
+.score-entry label { font-size: 0.76rem; color: var(--text-muted); }
 
 /* ── Misc ────────────────────────────────────────────── */
 .week-actions { margin-top: 16px; text-align: center; }
@@ -698,7 +712,23 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 #toast.error { background: var(--red); }
 
 /* ── Login ───────────────────────────────────────────── */
-.login-container { max-width: 440px; }
+body.login-page {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* Faint yard-line texture so the empty canvas around the card
+       reads as a deliberate field, not dead space. */
+    background-image: repeating-linear-gradient(
+        to bottom,
+        rgba(17, 20, 23, 0.035) 0,
+        rgba(17, 20, 23, 0.035) 1px,
+        transparent 1px,
+        transparent 64px
+    );
+}
+
+.login-container { max-width: 440px; padding-bottom: 0; }
 
 .login-container header.topbar { justify-content: center; }
 
@@ -706,7 +736,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--shadow-lift);
     padding: 32px 28px;
     margin-top: 40px;
     text-align: center;
@@ -723,7 +753,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 
 .login-hint {
     color: var(--text-muted);
-    font-size: 0.78rem;
+    font-size: 0.85rem;
     margin-bottom: 20px;
 }
 

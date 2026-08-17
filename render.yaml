@@ -19,7 +19,5 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false # paste your Neon connection string in the dashboard
-      - key: ELOGIM_INVITE_CODE
-        sync: false # shared code your friends use to sign in
       - key: ELOGIM_ADMIN_USERS
         sync: false # comma-separated usernames with admin controls

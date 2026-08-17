@@ -506,7 +506,7 @@ from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR
 Add this helper just above `get_scoreboard`:
 
 ```python
-def _phase_clause(phase: str, alias: str = "g") -> str:
+def phase_clause(phase: str, alias: str = "g") -> str:
     """SQL fragment restricting games to one scoring phase.
 
     Preseason (season_type 1) scores on its own board; the regular board
@@ -525,7 +525,7 @@ def get_scoreboard(db, season: int, user_id: int | None = None, phase: str = PHA
     games = db.execute(
         "SELECT g.*, p.picked_team, p.home_prob AS user_home_prob "
         "FROM games g LEFT JOIN picks p ON g.id = p.game_id AND p.user_id = ? "
-        f"WHERE g.season = ? AND g.completed = 1 {_phase_clause(phase)}",
+        f"WHERE g.season = ? AND g.completed = 1 {phase_clause(phase)}",
         (user_id, season),
     ).fetchall()
 ```
@@ -544,7 +544,7 @@ def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
            LEFT JOIN picks p ON p.user_id = u.id
            LEFT JOIN games g ON g.id = p.game_id
                AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL
-               {_phase_clause(phase)}""",
+               {phase_clause(phase)}""",
         (season,),
     ).fetchall()
 ```
@@ -557,7 +557,7 @@ In `elogim/models.py`, change `get_model_accuracy`:
 def get_model_accuracy(db, season: int, phase: str = None) -> dict[str, dict]:
     """Get accuracy stats and 538-style Brier points for each model, scoped
     to one phase of the season (preseason scores separately)."""
-    from elogim.data import brier_points, _phase_clause
+    from elogim.data import brier_points, phase_clause
     from elogim.weeks import PHASE_REGULAR
 
     if phase is None:
@@ -572,7 +572,7 @@ def get_model_accuracy(db, season: int, phase: str = None) -> dict[str, dict]:
                JOIN games g ON mp.game_id = g.id
                WHERE mp.model_name = ? AND g.season = ? AND g.completed = 1
                AND g.home_score IS NOT NULL
-               {_phase_clause(phase)}""",
+               {phase_clause(phase)}""",
             (model.name, season),
         ).fetchall()
 ```
@@ -1512,13 +1512,21 @@ In `elogim/app.py`, update the import block from `elogim.data` — remove `clear
 
 Delete the `INVITE_CODE` definition (line 55) and its comment.
 
+Add the session lifetime as app-level configuration, directly below the `app.secret_key` block near line 52 (it is configuration, not something to set per-request):
+
+```python
+# Family devices stay signed in — the 4-digit code is the only gate, and
+# re-entering it on every visit is exactly the friction this replaces.
+app.permanent_session_lifetime = timedelta(days=365)
+```
+
+and add `from datetime import timedelta` to the imports at the top of `app.py`.
+
 Replace the `login` route (lines 109-134):
 
 ```python
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    from datetime import timedelta
-
     error = None
     db = get_db()
     try:
@@ -1529,7 +1537,6 @@ def login():
                 user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
                 session.permanent = True
-                app.permanent_session_lifetime = timedelta(days=365)
                 return redirect(url_for("index"))
             except ValueError as e:
                 error = str(e)
@@ -1933,4 +1940,4 @@ rm -f /tmp/preseason-check.db /tmp/preseason-check.db-wal /tmp/preseason-check.d
 - **The branch is `preseason-and-magic-links`.** The name predates the design change to a shared link plus code; it is only a branch name and does not need renaming.
 - **Do not run `seed_2026.py` against Postgres.** It uses SQLite-only `INSERT OR REPLACE`. Real data comes from the Sync ESPN flow.
 - **`ELOGIM_ADMIN_USERS` is unset in tests**, so `g.is_admin` is true for every user (`app.py:99`). That is why the admin-route tests can sign in as `alice` and immediately add players.
-- **Preseason weeks are negative**, so any new query that scopes by season must also scope by `season_type` or it will silently mix phases. Task 3's `_phase_clause` is the shared helper for this.
+- **Preseason weeks are negative**, so any new query that scopes by season must also scope by `season_type` or it will silently mix phases. Task 3's `phase_clause` is the shared helper for this.

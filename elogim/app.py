@@ -147,6 +147,7 @@ def health():
 
 def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
+    from elogim.weeks import PHASE_PRESEASON, phase_for, week_label, week_title
 
     _, current_week = get_current_season_week(g.db)
     all_weeks = g.db.execute(
@@ -154,18 +155,24 @@ def _render_week(season: int, week: int | None = None):
     ).fetchall()
     weeks = [r["week"] for r in all_weeks]
     if week is None:
-        week = weeks[0] if weeks else 1
+        week = current_week if current_week in weeks else (weeks[0] if weeks else 1)
+
+    phase = phase_for(week)
 
     return render_template(
         "index.html",
         season=season,
         week=week,
         current_week=current_week,
+        phase=phase,
+        is_preseason=phase == PHASE_PRESEASON,
+        week_label=week_label,
+        week_title=week_title,
         games=get_week_games(g.db, season, week, g.user["id"]),
         ratings=get_team_ratings(g.db),
-        scoreboard=get_scoreboard(g.db, season, g.user["id"]),
-        leaderboard=get_leaderboard(g.db, season),
-        model_accuracy=get_model_accuracy(g.db, season),
+        scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
+        leaderboard=get_leaderboard(g.db, season, phase=phase),
+        model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         weeks=weeks,
         seasons=get_available_seasons(g.db),

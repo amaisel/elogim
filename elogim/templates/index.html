@@ -78,19 +78,7 @@
         <div class="week-nav">
             {% for w in weeks %}
             <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}">
-                {%- if w <= 18 -%}
-                    Wk {{ w }}
-                {%- elif w == 19 -%}
-                    WC
-                {%- elif w == 20 -%}
-                    DIV
-                {%- elif w == 21 -%}
-                    CONF
-                {%- elif w == 22 -%}
-                    SB
-                {%- else -%}
-                    Wk {{ w }}
-                {%- endif -%}
+                {{ week_label(w) }}
             </a>
             {% endfor %}
         </div>
@@ -100,19 +88,7 @@
             <!-- Games Column -->
             <div>
                 <div class="section-title">
-                    {% if week <= 18 %}
-                        Week {{ week }} Matchups
-                    {% elif week == 19 %}
-                        Wild Card Round
-                    {% elif week == 20 %}
-                        Divisional Round
-                    {% elif week == 21 %}
-                        Conference Championships
-                    {% elif week == 22 %}
-                        Super Bowl
-                    {% else %}
-                        Week {{ week }}
-                    {% endif %}
+                    {{ week_title(week) }}
                     <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
                 </div>
 
@@ -290,7 +266,14 @@
 
             <!-- Sidebar -->
             <div>
-                <div class="section-title">Leaderboard</div>
+                <div class="section-title">
+                    {{ "Preseason Leaderboard" if is_preseason else "Leaderboard" }}
+                </div>
+                {% if is_preseason %}
+                <p class="login-hint">Preseason picks score here only — they don't
+                   carry into the regular season, and preseason results never move
+                   team Elo ratings.</p>
+                {% endif %}
                 <table class="ratings-table leaderboard-table">
                     <thead>
                         <tr>
@@ -366,7 +349,7 @@
                         </div>
                         <div class="action-row">
                             <label style="font-size:0.7rem; color:var(--text-muted)">Week:</label>
-                            <input type="number" name="week" value="{{ week }}" min="1" max="22"
+                            <input type="number" name="week" value="{{ week }}" min="-4" max="23"
                                 style="width:50px; padding:4px 6px; background:var(--bg); border:1px solid var(--border);
                                 border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem; text-align:center;">
                             <button type="submit" class="btn btn-sm btn-primary">Add</button>

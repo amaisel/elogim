@@ -1,0 +1,83 @@
+"""Conversion between ESPN's week numbering and our internal numbering.
+
+ESPN splits the calendar into season types: 1 = preseason (weeks 1-4, where
+week 1 is the Hall of Fame game), 2 = regular season (weeks 1-18), and
+3 = postseason (weeks 1-5, where week 4 is the Pro Bowl and 5 is the
+Super Bowl).
+
+We flatten those into a single ordered integer so games sort chronologically
+with a plain ORDER BY week:
+
+    -4        Hall of Fame game
+    -3 .. -1  Preseason weeks 1-3
+     0        never used
+     1 .. 18  Regular season
+    19 .. 23  Wild Card, Divisional, Conference, Pro Bowl, Super Bowl
+"""
+
+PRESEASON_OFFSET = 5
+POSTSEASON_OFFSET = 18
+
+PHASE_PRESEASON = "preseason"
+PHASE_REGULAR = "regular"
+
+_LABELS = {-4: "HOF", 19: "WC", 20: "DIV", 21: "CONF", 22: "PB", 23: "SB"}
+
+_TITLES = {
+    -4: "Hall of Fame Game",
+    19: "Wild Card Round",
+    20: "Divisional Round",
+    21: "Conference Championships",
+    22: "Pro Bowl",
+    23: "Super Bowl",
+}
+
+
+def espn_to_internal(espn_week: int, season_type: int) -> int:
+    """Map an ESPN (week, season_type) pair to our internal week number."""
+    if season_type == 1:
+        return espn_week - PRESEASON_OFFSET
+    if season_type == 3:
+        return espn_week + POSTSEASON_OFFSET
+    return espn_week
+
+
+def internal_to_espn(week: int) -> tuple[int, int]:
+    """Inverse of espn_to_internal. Returns (espn_week, season_type)."""
+    if week < 0:
+        return (week + PRESEASON_OFFSET, 1)
+    if week > POSTSEASON_OFFSET:
+        return (week - POSTSEASON_OFFSET, 3)
+    return (week, 2)
+
+
+def season_type_for(week: int) -> int:
+    """The ESPN season type an internal week belongs to."""
+    return internal_to_espn(week)[1]
+
+
+def is_preseason(week: int) -> bool:
+    return week < 0
+
+
+def phase_for(week: int) -> str:
+    """Which scoring phase an internal week belongs to."""
+    return PHASE_PRESEASON if is_preseason(week) else PHASE_REGULAR
+
+
+def week_label(week: int) -> str:
+    """Short label for the week navigation."""
+    if week in _LABELS:
+        return _LABELS[week]
+    if week < 0:
+        return f"PRE {week + 4}"
+    return str(week)
+
+
+def week_title(week: int) -> str:
+    """Long label for the games section heading."""
+    if week in _TITLES:
+        return _TITLES[week]
+    if week < 0:
+        return f"Preseason Week {week + 4}"
+    return f"Week {week} Matchups"

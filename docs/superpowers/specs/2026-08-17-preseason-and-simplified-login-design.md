@@ -64,10 +64,23 @@ is needed. Add a `season_type != 1` guard to the three places that mutate `teams
 
 ### Scoring split
 
-`get_scoreboard` and `get_leaderboard` take a `phase` argument that filters on the
-same column: `season_type = 1` for the preseason board, `season_type >= 2` for the
-regular board. The page renders whichever phase the displayed week belongs to, with a
-label making clear that preseason points do not carry into the season.
+Preseason games carry the same `season` value (2026) as the regular season, so **every
+query that scopes by season alone will absorb them**. An audit on 2026-08-17 found three:
+
+- `data.py::get_scoreboard` (line 490)
+- `data.py::get_leaderboard` (line 527)
+- `models.py::get_model_accuracy` (line 192) — renders the models' season record at
+  `index.html:50-57`; `_store_model_predictions` runs on every synced week, so preseason
+  games do get predictions written and would otherwise pollute the model's displayed score
+
+All three take a `phase` argument filtering on `games.season_type`: `= 1` for the
+preseason board, `>= 2` for the regular board. The page renders whichever phase the
+displayed week belongs to, labelled so it is clear preseason points do not carry into
+the season.
+
+Verified as not needing changes: `backfill.py` replays nflverse 2021–2025 and never reads
+the `games` table; `snapshot_elo` writes `elo_history` rows at negative weeks, but nothing
+reads that table; `get_available_seasons` listing 2026 off preseason games is intended.
 
 ## Part 2 — Simplified login
 
@@ -175,9 +188,15 @@ Bowl, 23 → Super Bowl. The `add-game` form's `max="22"` becomes `max="23"`, an
   for non-admins.
 - `tests/test_multiuser.py` — repoint its login helper at the name + code form.
 - New coverage: preseason week mapping round-trips (internal ↔ ESPN, both directions);
-  a completed preseason game leaves `teams.elo` unchanged; preseason and regular
-  leaderboards score independently; `advance_week` refuses to roll over from preseason
-  and from an unsynced mid-season week, and does roll over after the Super Bowl.
+  a completed preseason game leaves `teams.elo` unchanged; `advance_week` refuses to roll
+  over from preseason and from an unsynced mid-season week, and does roll over after the
+  Super Bowl.
+- **Isolation regression test** — the one that matters most. Seed a season containing both
+  a completed preseason game and a completed regular game, with a pick and a model
+  prediction on each, then assert that `get_scoreboard`, `get_leaderboard`, and
+  `get_model_accuracy` each return regular-season-only totals, and that `teams.elo`
+  reflects only the regular game. This is the test that would have caught the
+  `get_model_accuracy` omission.
 
 ## Out of scope
 

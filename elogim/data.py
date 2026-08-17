@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
+from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR
 
 DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 
@@ -489,12 +490,23 @@ def brier_points(prob: float, outcome: float) -> float:
     return 25.0 - 100.0 * (prob - outcome) ** 2
 
 
-def get_scoreboard(db, season: int, user_id: int | None = None) -> dict:
-    """Get a user's scoring for the season using 538 Brier points."""
+def phase_clause(phase: str, alias: str = "g") -> str:
+    """SQL fragment restricting games to one scoring phase.
+
+    Preseason (season_type 1) scores on its own board; the regular board
+    covers the regular season and playoffs together.
+    """
+    if phase == PHASE_PRESEASON:
+        return f"AND {alias}.season_type = 1"
+    return f"AND {alias}.season_type >= 2"
+
+
+def get_scoreboard(db, season: int, user_id: int | None = None, phase: str = PHASE_REGULAR) -> dict:
+    """Get a user's scoring for one phase of a season using 538 Brier points."""
     games = db.execute(
         "SELECT g.*, p.picked_team, p.home_prob AS user_home_prob "
         "FROM games g LEFT JOIN picks p ON g.id = p.game_id AND p.user_id = ? "
-        "WHERE g.season = ? AND g.completed = 1",
+        f"WHERE g.season = ? AND g.completed = 1 {phase_clause(phase)}",
         (user_id, season),
     ).fetchall()
 
@@ -523,15 +535,16 @@ def get_scoreboard(db, season: int, user_id: int | None = None) -> dict:
     }
 
 
-def get_leaderboard(db, season: int) -> list[dict]:
-    """Rank all users by 538 Brier points for a season, tagged with each
-    player's rank movement since the most recently completed week."""
+def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
+    """Rank all users by 538 Brier points for one phase of a season, tagged
+    with each player's rank movement since the most recently completed week."""
     rows = db.execute(
-        """SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
+        f"""SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
            FROM users u
            LEFT JOIN picks p ON p.user_id = u.id
            LEFT JOIN games g ON g.id = p.game_id
-               AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL""",
+               AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL
+               {phase_clause(phase)}""",
         (season,),
     ).fetchall()
 

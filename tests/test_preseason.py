@@ -65,3 +65,74 @@ def test_preseason_game_is_marked_completed(db):
     row = db.execute("SELECT completed, home_score FROM games WHERE id = ?", (gid,)).fetchone()
     assert row["completed"] == 1
     assert row["home_score"] == 31
+
+
+from elogim.data import get_leaderboard, get_or_create_user, get_scoreboard, make_pick
+from elogim.models import get_model_accuracy
+from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR
+
+
+def _completed_game(db, week, season_type, home_score, away_score, season=2026):
+    gid = _add_game(db, season=season, week=week, season_type=season_type)
+    db.execute(
+        "UPDATE games SET home_score = ?, away_score = ?, completed = 1 WHERE id = ?",
+        (home_score, away_score, gid),
+    )
+    db.commit()
+    return gid
+
+
+def test_scoreboard_and_leaderboard_ignore_preseason(db):
+    alice = get_or_create_user(db, "alice")
+
+    # One preseason game and one regular game, both picked confidently and
+    # both won by the home team.
+    pre = _completed_game(db, week=-2, season_type=1, home_score=31, away_score=3)
+    reg = _completed_game(db, week=1, season_type=2, home_score=24, away_score=17)
+    for gid in (pre, reg):
+        db.execute(
+            "INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
+            (alice["id"], gid, "KC", 0.9),
+        )
+    db.commit()
+
+    regular = get_scoreboard(db, 2026, alice["id"], phase=PHASE_REGULAR)
+    preseason = get_scoreboard(db, 2026, alice["id"], phase=PHASE_PRESEASON)
+
+    assert regular["total_games"] == 1
+    assert preseason["total_games"] == 1
+
+    reg_board = get_leaderboard(db, 2026, phase=PHASE_REGULAR)
+    pre_board = get_leaderboard(db, 2026, phase=PHASE_PRESEASON)
+    assert reg_board[0]["picks"] == 1
+    assert pre_board[0]["picks"] == 1
+    # Same pick on both, so identical points — but counted separately, not summed.
+    assert reg_board[0]["points"] == pre_board[0]["points"]
+
+
+def test_scoreboard_defaults_to_regular_season(db):
+    alice = get_or_create_user(db, "alice")
+    _completed_game(db, week=-2, season_type=1, home_score=31, away_score=3)
+    board = get_scoreboard(db, 2026, alice["id"])
+    assert board["total_games"] == 0
+
+
+def test_model_accuracy_ignores_preseason(db):
+    from elogim.models import init_models
+
+    init_models(db)
+    pre = _completed_game(db, week=-2, season_type=1, home_score=31, away_score=3)
+    reg = _completed_game(db, week=1, season_type=2, home_score=24, away_score=17)
+    for gid in (pre, reg):
+        db.execute(
+            """INSERT INTO model_predictions (model_name, game_id, home_prob, spread)
+               VALUES (?, ?, ?, ?)""",
+            ("538 Elo", gid, 0.6, -3.0),
+        )
+    db.commit()
+
+    regular = get_model_accuracy(db, 2026, phase=PHASE_REGULAR)
+    preseason = get_model_accuracy(db, 2026, phase=PHASE_PRESEASON)
+    # The registered model's display name is "538 Elo" (models.py:71).
+    assert regular["538 Elo"]["total"] == 1
+    assert preseason["538 Elo"]["total"] == 1

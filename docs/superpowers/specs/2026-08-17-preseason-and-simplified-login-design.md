@@ -1,4 +1,4 @@
-# Preseason live test + magic-link login
+# Preseason live test + simplified login
 
 **Date:** 2026-08-17
 **Status:** Approved design, not yet implemented
@@ -69,74 +69,69 @@ same column: `season_type = 1` for the preseason board, `season_type >= 2` for t
 regular board. The page renders whichever phase the displayed week belongs to, with a
 label making clear that preseason points do not carry into the season.
 
-## Part 2 — Magic-link login
+## Part 2 — Simplified login
 
-Replaces name + PIN + invite code. The PIN was added to prevent impersonation
-(commit `392d195`); a per-user secret link preserves attributable picks while removing
-everything there is to type or forget.
+Replaces name + PIN + invite code with **one shared link and a 4-digit code**. The
+existing hashed-PIN mechanism is kept; what goes away is the invite-code field, the
+free-text name entry, and self-signup.
 
-### Identity
+### One link
 
-`users` gains `login_token TEXT UNIQUE`, minted with `secrets.token_urlsafe(16)`.
-Existing users get one backfilled at startup so no picks or leaderboard history are
-lost.
+The shared link is just the app URL. `ELOGIM_INVITE_CODE` and the invite-code form
+field are removed — the 4-digit code is the only gate.
 
-Deleted: `pin_hash` column, `set_user_pin` / `verify_user_pin` / `clear_user_pin`,
-routes `/login` and `/reset-pin`, `templates/login.html`, and the
-`ELOGIM_INVITE_CODE` env var.
+### Login flow
 
-### Routes
+Signed-out visitors get a login page that lists **existing players as tappable name
+buttons** (no free-text name field), followed by a 4-digit code input using
+`inputmode="numeric"` and `maxlength="4"` so phones show the number pad.
 
-- `GET /j/<token>` — resolves the user, sets `session["user_id"]`, marks the session
-  permanent (`PERMANENT_SESSION_LIFETIME` = 365 days), then **redirects to `/`** so the
-  token does not linger in the address bar, browser history, or a screenshot.
-  A `Referrer-Policy: no-referrer` header prevents outbound leakage.
-- No login form exists. A visitor with neither session nor token gets a static
-  "You need an invite link" page, HTTP 403. With nothing to type, nobody can typo
-  themselves into a phantom account.
+`POST /login` takes the selected name and the code. Unknown names are rejected —
+`get_or_create_user` is no longer called from the login path, so **nobody can typo
+themselves into a phantom account**. On success the session is set permanent with
+`PERMANENT_SESSION_LIFETIME` = 365 days, so a device stays signed in.
 
-`before_request` drops its `login` exemption and gains one for the join route and the
-no-invite page.
+### Code storage
+
+`pin_hash` and werkzeug hashing are kept as-is. The only change to `set_user_pin` is
+the validation rule: exactly 4 digits (`^\d{4}$`) instead of the current 4–64 characters.
+
+Codes are hashed, therefore **not viewable** — including by the admin. A forgotten code
+is resolved by re-setting it from the Players panel and telling the person, not by
+looking it up. Nothing readable ever sits in the database or in a Neon backup.
+
+### Brute-force throttling
+
+A 4-digit code on a public URL is only 10,000 combinations, so `users` gains
+`failed_attempts INTEGER NOT NULL DEFAULT 0` and `locked_until TEXT`.
+
+- A wrong code increments `failed_attempts`.
+- At 10 failures the name is locked for 15 minutes; login refuses with a "too many
+  tries" message rather than checking the code.
+- A successful sign-in resets the counter.
+- The admin panel has an Unlock button to clear a lockout immediately.
 
 ### Admin "Players" panel
 
 On the main page, gated by the existing `g.is_admin`:
 
-- Add a player by name → account created → full link displayed with a Copy button
-- Roster list with per-person Copy, **QR code**, and **Rotate** (rotate invalidates the
-  old link, for when a link reaches someone it shouldn't)
+- **Add player** — name + 4-digit code, creates the account
+- **Roster list** — per player: a "Set code" box (for resets) and an Unlock button
 
-The QR makes in-person setup trivial: the admin screen shows the code, a family member
-points a phone camera at it, done — no texting required.
+Player creation happens only here. `/reset-pin` is replaced by a set-code route.
 
-### Second-device access
+### Second device
 
-The session cookie is per-device, so device 2 needs the link again. A 22-character
-token cannot reasonably be retyped, so:
-
-- Signed-in users get a **"Sign in on another device"** item showing their own link with
-  a Copy button and a QR code.
-- If someone is signed in nowhere and lost their link, the admin re-sends from the
-  Players panel.
-
-Device pairing codes were considered and deliberately deferred — they are the only way
-to make a lost link fully self-service, but they are the largest chunk of new surface in
-this plan and not worth it for a six-person, two-week test.
-
-QR rendering uses the `qrcode` package's SVG factory (no Pillow / image dependencies).
-
-### Bootstrap
-
-`python -m elogim.invite "Alex"` prints the sign-in URL, creating the account if new or
-printing the existing link if not. This is how the first admin gets in after deploy and
-the recovery hatch if that link is ever lost.
+No friction: the link is the same for everyone, so signing in on a laptop is "open the
+site, tap your name, type four digits." This is why per-person magic links, QR codes,
+and device pairing codes are all unnecessary — an earlier draft of this design carried
+them to solve a problem this approach does not have.
 
 ### Accepted risk
 
-A magic link is a bearer credential: whoever holds it *is* that user, with no second
-factor. For a family pick'em that is the correct trade — it is exactly what makes the
-flow zero-friction — and Rotate is the remedy. This pattern should not be reused for
-anything with real stakes.
+Any family member who knows another's 4-digit code can sign in as them. Throttling stops
+outsiders walking the code space; it does not stop someone who watched you type. For a
+family pick'em that is the right trade.
 
 ## Part 3 — `advance_week` correctness
 
@@ -173,11 +168,12 @@ Bowl, 23 → Super Bowl. The `add-game` form's `max="22"` becomes `max="23"`, an
 
 ## Testing
 
-- `tests/test_auth.py` is entirely PIN-based; rewrite against tokens — join with a valid
-  token, reject an unknown token, confirm rotate invalidates the old link, confirm an
-  anonymous request gets 403 rather than a login form.
-- `tests/test_multiuser.py` logs in through the PIN form; repoint its helper at
-  `/j/<token>`.
+- `tests/test_auth.py` — rewrite for the new rules: valid name + 4-digit code signs in;
+  an unknown name is rejected without creating an account; a non-4-digit code is refused
+  at set time; 10 wrong codes locks the name for 15 minutes; a correct code after a
+  successful sign-in resets the counter; admin set-code and unlock work and are refused
+  for non-admins.
+- `tests/test_multiuser.py` — repoint its login helper at the name + code form.
 - New coverage: preseason week mapping round-trips (internal ↔ ESPN, both directions);
   a completed preseason game leaves `teams.elo` unchanged; preseason and regular
   leaderboards score independently; `advance_week` refuses to roll over from preseason
@@ -185,6 +181,7 @@ Bowl, 23 → Super Bowl. The `add-game` form's `max="22"` becomes `max="23"`, an
 
 ## Out of scope
 
-- Device pairing codes (see above)
+- Per-person magic links, QR codes, device pairing codes — considered and dropped in
+  favour of the shared link + code
 - Any change to the Elo model, backfill, or the prediction models
-- Email or SMS delivery of links — links are copied and sent by the admin manually
+- Self-signup: the roster is admin-managed

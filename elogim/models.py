@@ -178,19 +178,25 @@ def get_predictions(db, game_id: int) -> dict[str, dict]:
     }
 
 
-def get_model_accuracy(db, season: int) -> dict[str, dict]:
-    """Get accuracy stats and 538-style Brier points for each model."""
-    from elogim.data import brier_points
+def get_model_accuracy(db, season: int, phase: str = None) -> dict[str, dict]:
+    """Get accuracy stats and 538-style Brier points for each model, scoped
+    to one phase of the season (preseason scores separately)."""
+    from elogim.data import brier_points, phase_clause
+    from elogim.weeks import PHASE_REGULAR
+
+    if phase is None:
+        phase = PHASE_REGULAR
 
     results = {}
     for model in _registry:
         preds = db.execute(
-            """SELECT mp.home_prob, g.home_team, g.away_team,
+            f"""SELECT mp.home_prob, g.home_team, g.away_team,
                       g.home_score, g.away_score
                FROM model_predictions mp
                JOIN games g ON mp.game_id = g.id
                WHERE mp.model_name = ? AND g.season = ? AND g.completed = 1
-               AND g.home_score IS NOT NULL""",
+               AND g.home_score IS NOT NULL
+               {phase_clause(phase)}""",
             (model.name, season),
         ).fetchall()
 

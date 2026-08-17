@@ -463,6 +463,13 @@ def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
         (home_score, away_score, game_id),
     )
 
+    # Preseason results are noise (starters barely play) and must never move
+    # team ratings. Record the score, skip the Elo update.
+    season_type = game["season_type"] if "season_type" in game.keys() else 2
+    if season_type == 1:
+        db.commit()
+        return
+
     home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
     away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]
     is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False

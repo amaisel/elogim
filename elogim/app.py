@@ -201,14 +201,12 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
 
     try:
         from elogim.espn import get_current_nfl_week, sync_scores
+        from elogim.weeks import espn_to_internal
 
         espn_season, espn_week, espn_st = get_current_nfl_week()
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
+        if espn_st not in (1, 2, 3):
             return  # offseason
+        internal_week = espn_to_internal(espn_week, espn_st)
         sync_scores(db, espn_season, internal_week, espn_st)
         _update_elo_for_completed(db, espn_season, internal_week)
     except Exception:
@@ -273,21 +271,16 @@ def submit_score():
 def do_sync():
     """Sync current week's games from ESPN and update Elo for completed games."""
     from elogim.espn import sync_week, get_current_nfl_week
+    from elogim.weeks import espn_to_internal
 
     season, week = get_current_season_week(g.db)
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
-
-        # Map ESPN week to our internal numbering
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
-            # Offseason / preseason: show week 1 of next season
-            internal_week = 1
-            espn_st = 2
+        if espn_st not in (1, 2, 3):
+            # True offseason — nothing live to sync.
+            return jsonify({"ok": True, "inserted": 0, "updated": 0, "completed": 0})
+        internal_week = espn_to_internal(espn_week, espn_st)
 
         result = sync_week(g.db, espn_season, internal_week, espn_st)
         _store_model_predictions(g.db, espn_season, internal_week)
@@ -310,10 +303,10 @@ def do_sync():
 def do_sync_week(week):
     """Sync a specific week's games from ESPN."""
     from elogim.espn import sync_week
+    from elogim.weeks import internal_to_espn
 
     season, _ = get_current_season_week(g.db)
-    season_type = 2 if week <= 18 else 3
-    espn_week = week if week <= 18 else week - 18
+    espn_week, season_type = internal_to_espn(week)
 
     try:
         result = sync_week(g.db, season, espn_week, season_type)

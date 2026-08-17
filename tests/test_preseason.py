@@ -136,3 +136,40 @@ def test_model_accuracy_ignores_preseason(db):
     # The registered model's display name is "538 Elo" (models.py:71).
     assert regular["538 Elo"]["total"] == 1
     assert preseason["538 Elo"]["total"] == 1
+
+
+def test_sync_week_stores_preseason_games(db, monkeypatch):
+    """A preseason internal week must fetch ESPN seasontype=1 and store the
+    games with season_type = 1."""
+    import elogim.espn as espn
+
+    captured = {}
+
+    def fake_fetch(season, week, season_type=2, timeout=15):
+        captured["season"] = season
+        captured["week"] = week
+        captured["season_type"] = season_type
+        return [
+            {
+                "espn_id": "401700001",
+                "home_team": "KC",
+                "away_team": "BAL",
+                "home_score": None,
+                "away_score": None,
+                "kickoff": "2026-08-21T00:00Z",
+                "status": "STATUS_SCHEDULED",
+                "neutral": False,
+                "season_type": season_type,
+            }
+        ]
+
+    monkeypatch.setattr(espn, "fetch_week", fake_fetch)
+    result = espn.sync_week(db, 2026, -2, season_type=1)
+
+    assert captured["week"] == 3       # internal -2 -> ESPN preseason week 3
+    assert captured["season_type"] == 1
+    assert result["inserted"] == 1
+
+    row = db.execute("SELECT week, season_type FROM games WHERE espn_id = ?", ("401700001",)).fetchone()
+    assert row["week"] == -2
+    assert row["season_type"] == 1

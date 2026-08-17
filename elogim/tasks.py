@@ -34,12 +34,11 @@ def poll_scores() -> None:
     try:
         season, week = get_current_season_week(db)
 
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
+        from elogim.weeks import espn_to_internal
+
+        if espn_st not in (1, 2, 3):
             return  # offseason, nothing to poll
+        internal_week = espn_to_internal(espn_week, espn_st)
         newly_completed = sync_scores(db, espn_season, internal_week, espn_st)
 
         if newly_completed > 0:

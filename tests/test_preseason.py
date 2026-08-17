@@ -173,3 +173,54 @@ def test_sync_week_stores_preseason_games(db, monkeypatch):
     row = db.execute("SELECT week, season_type FROM games WHERE espn_id = ?", ("401700001",)).fetchone()
     assert row["week"] == -2
     assert row["season_type"] == 1
+
+
+def test_sync_week_route_stores_preseason_at_negative_week(db, monkeypatch):
+    """Regression test: POST /sync-week/<week> must store the game at the
+    NEGATIVE internal week, not the positive ESPN week it converts to.
+
+    do_sync_week previously converted the internal week to an ESPN week
+    (internal_to_espn) and then passed that already-converted value to
+    espn.sync_week as its "week" argument. sync_week takes an INTERNAL week
+    and inserts it verbatim into games.week, so the route was storing
+    preseason (and postseason) games under the wrong week number.
+    """
+    import elogim.espn as espn
+    from elogim.app import app
+    from elogim.data import get_or_create_user
+
+    def fake_fetch(season, week, season_type=2, timeout=15):
+        assert week == 3          # internal -2 -> ESPN preseason week 3
+        assert season_type == 1
+        return [
+            {
+                "espn_id": "401700002",
+                "home_team": "KC",
+                "away_team": "BAL",
+                "home_score": None,
+                "away_score": None,
+                "kickoff": "2026-08-21T00:00Z",
+                "status": "STATUS_SCHEDULED",
+                "neutral": False,
+                "season_type": season_type,
+            }
+        ]
+
+    monkeypatch.setattr(espn, "fetch_week", fake_fetch)
+
+    alice = get_or_create_user(db, "alice")
+
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as sess:
+            sess["user_id"] = alice["id"]
+        resp = client.post("/sync-week/-2")
+
+    assert resp.status_code == 200
+    assert resp.get_json()["inserted"] == 1
+
+    row = db.execute(
+        "SELECT week, season_type FROM games WHERE espn_id = ?", ("401700002",)
+    ).fetchone()
+    assert row["week"] == -2
+    assert row["season_type"] == 1

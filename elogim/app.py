@@ -220,7 +220,7 @@ def index():
     return _render_week(season, week)
 
 
-@app.route("/week/<int:week>")
+@app.route("/week/<int(signed=True):week>")
 def view_week(week):
     season, _ = get_current_season_week(g.db)
     return _render_week(season, week)
@@ -299,17 +299,17 @@ def do_sync():
         return jsonify({"error": str(e)}), 500
 
 
-@app.route("/sync-week/<int:week>", methods=["POST"])
+@app.route("/sync-week/<int(signed=True):week>", methods=["POST"])
 def do_sync_week(week):
     """Sync a specific week's games from ESPN."""
     from elogim.espn import sync_week
     from elogim.weeks import internal_to_espn
 
     season, _ = get_current_season_week(g.db)
-    espn_week, season_type = internal_to_espn(week)
+    _, season_type = internal_to_espn(week)
 
     try:
-        result = sync_week(g.db, season, espn_week, season_type)
+        result = sync_week(g.db, season, week, season_type)
         _update_elo_for_completed(g.db, season, week)
         return jsonify({"ok": True, **result})
     except Exception as e:

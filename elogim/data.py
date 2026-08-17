@@ -3,7 +3,7 @@
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
@@ -16,6 +16,12 @@ DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$")
+
+# Sign-in codes are exactly 4 digits, stored only as a werkzeug hash.
+CODE_RE = re.compile(r"^\d{4}$")
+
+MAX_FAILED_ATTEMPTS = 10
+LOCKOUT_MINUTES = 15
 
 
 def is_postgres() -> bool:
@@ -131,7 +137,9 @@ def _schema_statements() -> list[str]:
             id {id_pk},
             username {username_col},
             created_at TEXT NOT NULL DEFAULT {now_default},
-            pin_hash TEXT
+            pin_hash TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0,
+            locked_until TEXT
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -225,8 +233,16 @@ def _migrate_sqlite(db) -> None:
         db.execute("UPDATE games SET elo_applied = 1 WHERE completed = 1")
 
     user_cols = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
-    if user_cols and "pin_hash" not in user_cols:
-        db.execute("ALTER TABLE users ADD COLUMN pin_hash TEXT")
+    if user_cols:
+        for col, defn in [
+            ("pin_hash", "TEXT"),
+            # SQLite backfills existing rows with the DEFAULT, so they land on
+            # 0 rather than NULL.
+            ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("locked_until", "TEXT"),
+        ]:
+            if col not in user_cols:
+                db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
 
 
 def init_db() -> None:
@@ -236,6 +252,12 @@ def init_db() -> None:
 
     if is_postgres():
         db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT")
+        # Postgres fills existing rows with the DEFAULT when adding a NOT NULL
+        # column, so live accounts end up at 0 attempts rather than NULL.
+        db.execute(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
     else:
         _migrate_sqlite(db)
 
@@ -274,6 +296,157 @@ def get_or_create_user(db, username: str) -> dict:
         ).fetchone()
         db.commit()
     return dict(row)
+
+
+def _col(row, key, default=None):
+    """Read a column from either a sqlite3.Row or a dict.
+
+    sqlite3.Row has no .get(), so anything that may be handed a raw row must
+    go through here rather than assuming a dict."""
+    if row is None:
+        return default
+    try:
+        keys = row.keys()
+    except AttributeError:
+        return default
+    return row[key] if key in keys else default
+
+
+def set_user_code(db, user_id: int, code: str) -> None:
+    """Hash and store a player's 4-digit code, clearing any lockout."""
+    from werkzeug.security import generate_password_hash
+
+    if not CODE_RE.match(code or ""):
+        raise ValueError("Code must be exactly 4 digits.")
+    db.execute(
+        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL
+           WHERE id = ?""",
+        (generate_password_hash(code), user_id),
+    )
+    db.commit()
+
+
+def verify_user_code(user, code: str) -> bool:
+    from werkzeug.security import check_password_hash
+
+    stored = _col(user, "pin_hash")
+    return bool(stored) and check_password_hash(stored, code or "")
+
+
+def create_player(db, username: str, code: str) -> dict:
+    """Create a roster entry. Raises ValueError on a bad name, a bad code,
+    or a name that already exists."""
+    from werkzeug.security import generate_password_hash
+
+    username = (username or "").strip()
+    if not USERNAME_RE.match(username):
+        raise ValueError("Name must be 1-24 characters: letters, numbers, spaces, . _ -")
+    if not CODE_RE.match(code or ""):
+        raise ValueError("Code must be exactly 4 digits.")
+
+    existing = db.execute(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
+    ).fetchone()
+    if existing is not None:
+        raise ValueError(f"{username} is already on the roster.")
+
+    # Name and code go in together: a half-created player with a NULL pin_hash
+    # would be a roster entry nobody can sign in as, holding the name hostage.
+    row = db.execute(
+        "INSERT INTO users (username, pin_hash) VALUES (?, ?) RETURNING *",
+        (username, generate_password_hash(code)),
+    ).fetchone()
+    db.commit()
+    return dict(row)
+
+
+def _is_locked(user) -> bool:
+    """True while a player is inside their lockout window.
+
+    Tolerates NULL, malformed and offset-less values: the stored column is
+    plain TEXT, so it must never be able to raise."""
+    locked_until = _col(user, "locked_until")
+    if not locked_until:
+        return False
+    if isinstance(locked_until, datetime):
+        until = locked_until
+    else:
+        try:
+            until = datetime.fromisoformat(str(locked_until))
+        except (ValueError, TypeError):
+            return False
+    if until.tzinfo is None:
+        # Everything we write is UTC; assume that for anything else too, so
+        # the comparison below stays timezone-aware on both engines.
+        until = until.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) < until
+
+
+def list_players(db) -> list[dict]:
+    """The roster, for the sign-in name picker and the admin panel."""
+    rows = db.execute(
+        "SELECT id, username, failed_attempts, locked_until FROM users ORDER BY LOWER(username)"
+    ).fetchall()
+    return [
+        {"id": r["id"], "username": r["username"], "locked": _is_locked(r)}
+        for r in rows
+    ]
+
+
+def authenticate(db, username: str, code: str) -> dict:
+    """Verify a roster name and 4-digit code.
+
+    Never creates accounts — an unknown name is an error, so nobody can typo
+    themselves onto the roster. Raises ValueError on any failure.
+    """
+    row = db.execute(
+        "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", ((username or "").strip(),)
+    ).fetchone()
+    if row is None:
+        raise ValueError("That name isn't on the roster.")
+    user = dict(row)
+
+    if _is_locked(user):
+        raise ValueError(f"Too many wrong codes. Try again in {LOCKOUT_MINUTES} minutes.")
+
+    if not verify_user_code(user, code):
+        attempts = (user.get("failed_attempts") or 0) + 1
+        locked_until = None
+        if attempts >= MAX_FAILED_ATTEMPTS:
+            locked_until = (
+                datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+            ).isoformat()
+        db.execute(
+            "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?",
+            (attempts, locked_until, user["id"]),
+        )
+        db.commit()
+        raise ValueError("Wrong code.")
+
+    db.execute(
+        "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+        (user["id"],),
+    )
+    db.commit()
+    user["failed_attempts"] = 0
+    user["locked_until"] = None
+    return user
+
+
+def unlock_user(db, username: str) -> bool:
+    """Clear a lockout. Returns False if no such player exists."""
+    row = db.execute(
+        """UPDATE users SET failed_attempts = 0, locked_until = NULL
+           WHERE LOWER(username) = LOWER(?) RETURNING id""",
+        ((username or "").strip(),),
+    ).fetchone()
+    db.commit()
+    return row is not None
+
+
+# --- legacy PIN helpers -------------------------------------------------
+# Still imported by the login/reset routes in app.py; those move to the
+# roster helpers above in the next task, at which point these go away.
 
 
 def set_user_pin(db, user_id: int, pin: str) -> None:

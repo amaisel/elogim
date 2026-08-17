@@ -20,22 +20,36 @@
         </header>
 
         <div class="login-card">
-            <h2>Who's picking?</h2>
-            <p class="login-hint">Enter your name to sign in. First time? Your name becomes your account,
-               and the PIN you enter locks it to you.</p>
             {% if error %}
             <div class="login-error">{{ error }}</div>
             {% endif %}
+
+            {% if selected %}
+            <h2>Hi, {{ selected }}</h2>
+            <p class="login-hint">Enter your 4-digit code.</p>
             <form method="POST" action="/login">
-                <input type="text" name="username" placeholder="Your name" maxlength="24"
-                       autofocus autocomplete="username" required>
-                <input type="password" name="pin" placeholder="PIN (4+ characters)" maxlength="64"
-                       autocomplete="current-password" required>
-                {% if needs_code %}
-                <input type="text" name="invite_code" placeholder="Invite code" required>
-                {% endif %}
+                <input type="hidden" name="username" value="{{ selected }}">
+                <input type="password" name="code" inputmode="numeric" pattern="[0-9]{4}"
+                       maxlength="4" placeholder="････" autocomplete="current-password"
+                       autofocus required>
                 <button type="submit" class="btn btn-primary">Let's Go</button>
             </form>
+            <p class="login-hint"><a href="/login">Not {{ selected }}?</a></p>
+            {% elif players %}
+            <h2>Who's picking?</h2>
+            <p class="login-hint">Tap your name.</p>
+            <div class="player-picker">
+                {% for p in players %}
+                <a class="btn btn-secondary" href="/login?name={{ p.username|urlencode }}">
+                    {{ p.username }}
+                </a>
+                {% endfor %}
+            </div>
+            {% else %}
+            <h2>No players yet</h2>
+            <p class="login-hint">Nobody's on the roster. Add the first player with
+               <code>python -m elogim.roster "Your Name" 1234</code>, then reload.</p>
+            {% endif %}
         </div>
     </div>
 </body>

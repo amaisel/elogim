@@ -409,6 +409,19 @@ def authenticate(db, username: str, code: str) -> dict:
     if _is_locked(user):
         raise ValueError(f"Too many wrong codes. Try again in {LOCKOUT_MINUTES} minutes.")
 
+    if _col(user, "locked_until") is not None:
+        # A stale lock: the window has passed (or the stored value is garbage).
+        # Clear the counter too, so the player gets a full fresh allowance —
+        # leaving it at the cap would let one typo re-lock them immediately,
+        # every time, which is the opposite of a 15-minute lockout.
+        db.execute(
+            "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+            (user["id"],),
+        )
+        db.commit()
+        user["failed_attempts"] = 0
+        user["locked_until"] = None
+
     if not verify_user_code(user, code):
         attempts = (user.get("failed_attempts") or 0) + 1
         locked_until = None
@@ -439,41 +452,6 @@ def unlock_user(db, username: str) -> bool:
         """UPDATE users SET failed_attempts = 0, locked_until = NULL
            WHERE LOWER(username) = LOWER(?) RETURNING id""",
         ((username or "").strip(),),
-    ).fetchone()
-    db.commit()
-    return row is not None
-
-
-# --- legacy PIN helpers -------------------------------------------------
-# Still imported by the login/reset routes in app.py; those move to the
-# roster helpers above in the next task, at which point these go away.
-
-
-def set_user_pin(db, user_id: int, pin: str) -> None:
-    """Hash and store a user's PIN (4-64 characters, any kind)."""
-    from werkzeug.security import generate_password_hash
-
-    if not 4 <= len(pin) <= 64:
-        raise ValueError("PIN must be 4-64 characters.")
-    db.execute(
-        "UPDATE users SET pin_hash = ? WHERE id = ?",
-        (generate_password_hash(pin), user_id),
-    )
-    db.commit()
-
-
-def verify_user_pin(user: dict, pin: str) -> bool:
-    from werkzeug.security import check_password_hash
-
-    return bool(user.get("pin_hash")) and check_password_hash(user["pin_hash"], pin)
-
-
-def clear_user_pin(db, username: str) -> bool:
-    """Remove a user's PIN so they can claim a new one. Returns False if
-    no such user exists."""
-    row = db.execute(
-        "UPDATE users SET pin_hash = NULL WHERE LOWER(username) = LOWER(?) RETURNING id",
-        (username,),
     ).fetchone()
     db.commit()
     return row is not None

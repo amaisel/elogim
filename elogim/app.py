@@ -2,6 +2,7 @@
 
 import logging
 import os
+from datetime import timedelta
 
 from flask import (
     Flask,
@@ -17,23 +18,24 @@ from flask import (
 from elogim.data import (
     add_game,
     advance_week,
+    authenticate,
+    create_player,
     enter_score,
     get_available_seasons,
     get_current_season_week,
     get_db,
     get_leaderboard,
-    clear_user_pin,
-    get_or_create_user,
     get_scoreboard,
     get_team_ratings,
     get_user,
     get_week_games,
     init_db,
+    list_players,
     make_pick,
     set_setting,
-    set_user_pin,
-    verify_user_pin,
+    set_user_code,
     snapshot_elo,
+    unlock_user,
     NFL_TEAMS,
 )
 
@@ -51,8 +53,9 @@ if not app.secret_key:
     app.secret_key = "dev-only-insecure-key"
     log.warning("SECRET_KEY not set — using an insecure dev key. Set it in production!")
 
-# Optional shared invite code so only friends & family can sign up
-INVITE_CODE = os.environ.get("ELOGIM_INVITE_CODE", "")
+# Family devices stay signed in — the 4-digit code is the only gate, and
+# re-entering it on every visit is exactly the friction this replaces.
+app.permanent_session_lifetime = timedelta(days=365)
 
 # Optional comma-separated list of usernames allowed to use admin actions
 # (advance week, add game, manual scores). Empty = everyone (local play).
@@ -109,29 +112,27 @@ def close_db(exception):
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
-    if request.method == "POST":
-        username = request.form.get("username", "").strip()
-        code = request.form.get("invite_code", "").strip()
-        pin = request.form.get("pin", "")
-        if INVITE_CODE and code != INVITE_CODE:
-            error = "Wrong invite code."
-        else:
-            db = get_db()
+    db = get_db()
+    try:
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            code = request.form.get("code", "")
             try:
-                user = get_or_create_user(db, username)
-                if not user.get("pin_hash"):
-                    # New (or pre-PIN) name: this sign-in claims it.
-                    set_user_pin(db, user["id"], pin)
-                elif not verify_user_pin(user, pin):
-                    raise ValueError("Wrong PIN for this name.")
+                user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
                 session.permanent = True
                 return redirect(url_for("index"))
             except ValueError as e:
                 error = str(e)
-            finally:
-                db.close()
-    return render_template("login.html", error=error, needs_code=bool(INVITE_CODE))
+
+        return render_template(
+            "login.html",
+            error=error,
+            players=list_players(db),
+            selected=request.args.get("name") or request.form.get("username", ""),
+        )
+    finally:
+        db.close()
 
 
 @app.route("/logout", methods=["POST"])
@@ -179,6 +180,7 @@ def _render_week(season: int, week: int | None = None):
         teams=NFL_TEAMS,
         user=g.user,
         is_admin=g.is_admin,
+        players=list_players(g.db),
     )
 
 
@@ -400,13 +402,40 @@ def do_add_game():
     return redirect(url_for("index"))
 
 
-@app.route("/reset-pin", methods=["POST"])
-def do_reset_pin():
+@app.route("/players/add", methods=["POST"])
+def do_add_player():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+    try:
+        create_player(g.db, request.form.get("username", ""), request.form.get("code", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return redirect(url_for("index"))
+
+
+@app.route("/players/set-code", methods=["POST"])
+def do_set_code():
     if not g.is_admin:
         return jsonify({"error": "Admin only"}), 403
     username = request.form.get("username", "").strip()
-    if not clear_user_pin(g.db, username):
-        return jsonify({"error": "No such user"}), 404
+    row = g.db.execute(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
+    ).fetchone()
+    if row is None:
+        return jsonify({"error": "No such player"}), 404
+    try:
+        set_user_code(g.db, row["id"], request.form.get("code", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return redirect(url_for("index"))
+
+
+@app.route("/players/unlock", methods=["POST"])
+def do_unlock_player():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+    if not unlock_user(g.db, request.form.get("username", "")):
+        return jsonify({"error": "No such player"}), 404
     return redirect(url_for("index"))
 
 

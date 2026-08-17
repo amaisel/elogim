@@ -67,7 +67,7 @@ def test_week_label():
     assert week_label(-4) == "HOF"
     assert week_label(-3) == "PRE 1"
     assert week_label(-1) == "PRE 3"
-    assert week_label(5) == "5"
+    assert week_label(5) == "Wk 5"
     assert week_label(19) == "WC"
     assert week_label(22) == "PB"
     assert week_label(23) == "SB"

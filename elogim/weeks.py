@@ -76,7 +76,7 @@ def week_label(week: int) -> str:
         return _LABELS[week]
     if week < 0:
         return f"PRE {week + 4}"
-    return str(week)
+    return f"Wk {week}"
 
 
 def week_title(week: int) -> str:

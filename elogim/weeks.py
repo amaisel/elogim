@@ -18,6 +18,11 @@ with a plain ORDER BY week:
 PRESEASON_OFFSET = 5
 POSTSEASON_OFFSET = 18
 
+# The Super Bowl is ESPN postseason week 5, and it is the last week of the
+# season: nothing is scheduled after it, so it is the only point at which the
+# season may legitimately roll over.
+SUPER_BOWL_WEEK = POSTSEASON_OFFSET + 5
+
 PHASE_PRESEASON = "preseason"
 PHASE_REGULAR = "regular"
 

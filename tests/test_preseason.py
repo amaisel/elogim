@@ -224,3 +224,138 @@ def test_sync_week_route_stores_preseason_at_negative_week(db, monkeypatch):
     ).fetchone()
     assert row["week"] == -2
     assert row["season_type"] == 1
+
+
+from elogim.data import advance_week, set_setting
+from elogim.elo import regress_to_mean
+
+
+def _set_current(db, season, week):
+    set_setting(db, "current_season", str(season))
+    set_setting(db, "current_week", str(week))
+    db.commit()
+
+
+def _set_elo(db, abbr, elo):
+    """Move a team off the 1500 seed so mean reversion is observable.
+
+    Every team is seeded at INITIAL_ELO, and regress_to_mean(1500) == 1500,
+    so an assertion about reversion is vacuous unless the rating differs
+    from the mean first.
+    """
+    db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (elo, abbr))
+    db.commit()
+
+
+def test_advance_from_preseason_reaches_week_one(db):
+    _completed_game(db, week=-1, season_type=1, home_score=10, away_score=7)
+    _add_game(db, week=1, season_type=2)  # Week 1 synced, still scheduled
+    _set_current(db, 2026, -1)
+
+    advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
+    assert season == "2026"   # must NOT roll to 2027
+    assert week == "1"        # skips the empty week 0
+
+
+def test_advance_refuses_when_next_week_not_synced(db):
+    _set_elo(db, "KC", 1600.0)
+    before_kc = _elo(db, "KC")
+    _completed_game(db, week=-1, season_type=1, home_score=10, away_score=7)
+    _set_current(db, 2026, -1)
+
+    with pytest.raises(ValueError, match="[Ss]ync"):
+        advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
+    assert season == "2026"
+    assert week == "-1"                  # settings untouched
+    assert _elo(db, "KC") == before_kc    # no mean reversion applied
+
+
+def test_advance_refuses_at_end_of_regular_season_when_postseason_unsynced(db):
+    _set_elo(db, "KC", 1600.0)
+    before_kc = _elo(db, "KC")
+    _completed_game(db, week=18, season_type=2, home_score=10, away_score=7)
+    _set_current(db, 2026, 18)
+
+    with pytest.raises(ValueError, match="[Ss]ync"):
+        advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    assert season == "2026"
+    assert _elo(db, "KC") == before_kc
+
+
+def test_advance_refuses_mid_postseason_when_next_round_unsynced(db):
+    """A completed Wild Card week with the Divisional round not yet synced is
+    NOT the end of the season. Gating the rollover on season type alone would
+    regress every team's Elo here."""
+    _set_elo(db, "KC", 1600.0)
+    before_kc = _elo(db, "KC")
+    _completed_game(db, week=19, season_type=3, home_score=20, away_score=17)
+    _set_current(db, 2026, 19)
+
+    with pytest.raises(ValueError, match="[Ss]ync"):
+        advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    assert season == "2026"
+    assert _elo(db, "KC") == before_kc
+
+
+def test_advance_refuses_on_pro_bowl_week_when_super_bowl_unsynced(db):
+    """Week 22 always has zero games and its "next week" is empty until the
+    Super Bowl syncs — that must not look like the end of the season."""
+    _set_elo(db, "KC", 1600.0)
+    before_kc = _elo(db, "KC")
+    _set_current(db, 2026, 22)
+
+    with pytest.raises(ValueError, match="[Ss]ync"):
+        advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    assert season == "2026"
+    assert _elo(db, "KC") == before_kc
+
+
+def test_advance_skips_empty_pro_bowl_week(db):
+    _completed_game(db, week=21, season_type=3, home_score=20, away_score=17)
+    _add_game(db, week=23, season_type=3)  # Super Bowl; week 22 Pro Bowl is empty
+    _set_current(db, 2026, 21)
+
+    advance_week(db)
+
+    week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
+    assert week == "23"
+
+
+def test_advance_rolls_over_after_super_bowl(db):
+    _set_elo(db, "KC", 1600.0)
+    before_kc = _elo(db, "KC")
+    _completed_game(db, week=23, season_type=3, home_score=20, away_score=17)
+    _set_current(db, 2026, 23)
+
+    advance_week(db)
+
+    season = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()["value"]
+    week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
+    assert season == "2027"
+    assert week == "1"
+    assert _elo(db, "KC") != before_kc
+    assert _elo(db, "KC") == pytest.approx(regress_to_mean(before_kc))
+
+
+def test_advance_still_refuses_while_games_incomplete(db):
+    _add_game(db, week=1, season_type=2)  # scheduled, not completed
+    _add_game(db, week=2, season_type=2)
+    _set_current(db, 2026, 1)
+
+    with pytest.raises(ValueError, match="incomplete"):
+        advance_week(db)
+
+    week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
+    assert week == "1"

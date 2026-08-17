@@ -6,6 +6,8 @@ from datetime import datetime
 
 import requests
 
+from elogim.weeks import internal_to_espn
+
 log = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
@@ -107,8 +109,7 @@ def sync_week(db, season: int, week: int, season_type: int = 2) -> dict:
 
     Returns summary dict with counts of inserted, updated, completed games.
     """
-    # Convert internal week to ESPN week for postseason
-    espn_week = week if season_type == 2 else week - 18 if week > 18 else week
+    espn_week, _ = internal_to_espn(week)
     espn_games = fetch_week(season, espn_week, season_type)
     inserted = 0
     updated = 0
@@ -171,7 +172,7 @@ def sync_scores(db, season: int, week: int, season_type: int = 2) -> int:
     Only updates scores and completion status for existing games.
     Returns count of newly completed games.
     """
-    espn_week = week if season_type == 2 else week - 18 if week > 18 else week
+    espn_week, _ = internal_to_espn(week)
     espn_games = fetch_week(season, espn_week, season_type)
     newly_completed = 0
 

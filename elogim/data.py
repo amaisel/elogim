@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
-from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR
+from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR, SUPER_BOWL_WEEK
 
 DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 
@@ -595,21 +595,37 @@ def advance_week(db) -> None:
     if incomplete > 0:
         raise ValueError(f"Cannot advance: {incomplete} games still incomplete in week {week}")
 
-    # Check if there are games in the next week
-    next_week_games = db.execute(
-        "SELECT COUNT(*) AS c FROM games WHERE season = ? AND week = ?",
-        (season, week + 1),
-    ).fetchone()["c"]
+    # Find the next week in this season that actually has games. Skipping to
+    # the next *populated* week matters because week 0 is never used and the
+    # Pro Bowl week is always empty (its AFC/NFC teams are filtered out).
+    next_row = db.execute(
+        "SELECT MIN(week) AS w FROM games WHERE season = ? AND week > ?",
+        (season, week),
+    ).fetchone()
+    next_week = next_row["w"] if next_row else None
 
-    if next_week_games > 0:
-        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(week + 1),))
-    else:
-        # No more weeks in this season — advance to next season
-        db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
-        db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
-        for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
-            new_elo = regress_to_mean(team["elo"])
-            db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
+    if next_week is not None:
+        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(next_week),))
+        db.commit()
+        return
+
+    # Nothing later in this season. Only the Super Bowl genuinely ends the
+    # season. Anywhere else — an unsynced regular-season week, the
+    # preseason/regular boundary, an unsynced playoff round, or the
+    # always-empty Pro Bowl week — an empty "next week" only means ESPN has
+    # not been synced that far yet, and rolling over would wrongly regress
+    # every team's Elo toward the mean.
+    if week < SUPER_BOWL_WEEK:
+        raise ValueError(
+            f"No games after week {week} in season {season}. "
+            "Sync from ESPN before advancing."
+        )
+
+    db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
+    db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
+    for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
+        new_elo = regress_to_mean(team["elo"])
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
 
     db.commit()
 

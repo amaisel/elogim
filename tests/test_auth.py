@@ -414,3 +414,26 @@ def test_anonymous_request_redirects_to_login(client, db):
     resp = client.get("/")
     assert resp.status_code == 302
     assert "/login" in resp.headers["Location"]
+
+
+# --- roster bootstrap CLI ---
+
+def test_roster_cli_creates_player(db, capsys):
+    from elogim.roster import main
+
+    assert main(["alice", "1234"]) == 0
+    assert authenticate(db, "alice", "1234")["username"] == "alice"
+
+
+def test_roster_cli_resets_existing_player(db):
+    from elogim.roster import main
+
+    create_player(db, "alice", "1234")
+    assert main(["alice", "4321"]) == 0
+    assert authenticate(db, "alice", "4321")["username"] == "alice"
+
+
+def test_roster_cli_rejects_bad_code(db):
+    from elogim.roster import main
+
+    assert main(["alice", "12"]) == 1

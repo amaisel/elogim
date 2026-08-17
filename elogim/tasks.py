@@ -61,7 +61,8 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
     games = db.execute(
         """SELECT * FROM games
            WHERE season = ? AND week = ? AND completed = 1
-           AND home_score IS NOT NULL AND elo_applied = 0""",
+           AND home_score IS NOT NULL AND elo_applied = 0
+           AND season_type != 1""",
         (season, week),
     ).fetchall()
 

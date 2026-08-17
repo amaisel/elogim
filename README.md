@@ -13,18 +13,20 @@ from ESPN; picks lock at kickoff.
 
 ```bash
 pip install .
+python -m elogim.roster "Your Name" 1234
 python -m elogim.app
 ```
 
-Open http://127.0.0.1:5050, sign in with any name, and click **Sync ESPN**
-to pull the current week's schedule.
+Open http://127.0.0.1:5050, sign in with that name and 4-digit code, and
+click **Sync ESPN** to pull the current week's schedule.
 
 ## Deploy and share
 
 See [DEPLOY.md](DEPLOY.md) — the recommended path is **$0/month** on
-Render's free tier with a free Neon Postgres database. Players sign in
-with just a username (optionally gated by a shared invite code), and
-everyone's picks and season points are tracked on the leaderboard.
+Render's free tier with a free Neon Postgres database. There is no
+self-signup: an admin adds each player to the roster with a 4-digit code,
+and players sign in by tapping their name and entering that code. Everyone's
+picks and season points are tracked on the leaderboard.
 
 ## Tests
 

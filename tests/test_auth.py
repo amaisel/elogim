@@ -249,6 +249,36 @@ def test_expired_lockout_lets_the_player_back_in(db):
     assert authenticate(db, "alice", "1234")["username"] == "alice"
 
 
+def test_expired_lockout_restores_the_full_attempt_allowance(db):
+    """Waiting out the lockout must reset the counter, not leave it at the cap.
+
+    Otherwise the player comes back with failed_attempts still at the limit and
+    a single typo re-locks them instantly, forever — which defeats the point of
+    a short, forgiving lockout window.
+    """
+    create_player(db, "alice", "1234")
+    for _ in range(MAX_FAILED_ATTEMPTS):
+        with pytest.raises(ValueError):
+            authenticate(db, "alice", "9999")
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    _set_locked_until(db, "alice", past)
+
+    # The first wrong code after the window is attempt 1 of a fresh allowance.
+    with pytest.raises(ValueError, match="[Ww]rong code"):
+        authenticate(db, "alice", "9999")
+    row = db.execute(
+        "SELECT failed_attempts, locked_until FROM users WHERE username = ?", ("alice",)
+    ).fetchone()
+    assert row["failed_attempts"] == 1
+    assert row["locked_until"] is None
+
+    # And the rest of the allowance is genuinely there: MAX-1 more misses, still open.
+    for _ in range(MAX_FAILED_ATTEMPTS - 2):
+        with pytest.raises(ValueError, match="[Ww]rong code"):
+            authenticate(db, "alice", "9999")
+    assert authenticate(db, "alice", "1234")["username"] == "alice"
+
+
 def test_malformed_locked_until_is_ignored(db):
     create_player(db, "alice", "1234")
     _set_locked_until(db, "alice", "not-a-timestamp")
@@ -300,3 +330,87 @@ def test_migration_backfills_columns_for_existing_rows(tmp_path, monkeypatch):
         assert authenticate(conn, "oldtimer", "1234")["username"] == "oldtimer"
     finally:
         conn.close()
+
+
+# --- routes ---
+
+@pytest.fixture
+def client(db):
+    from elogim.app import app
+
+    app.config["TESTING"] = True
+    with app.test_client() as c:
+        yield c
+
+
+def _login(client, username, code):
+    return client.post("/login", data={"username": username, "code": code})
+
+
+def test_login_page_lists_roster(client, db):
+    create_player(db, "alice", "1234")
+    resp = client.get("/login")
+    assert resp.status_code == 200
+    assert b"alice" in resp.data
+
+
+def test_login_page_has_no_invite_code_field(client, db):
+    resp = client.get("/login")
+    assert b"invite_code" not in resp.data
+
+
+def test_correct_code_signs_in(client, db):
+    create_player(db, "alice", "1234")
+    resp = _login(client, "alice", "1234")
+    assert resp.status_code == 302
+    with client.session_transaction() as sess:
+        assert "user_id" in sess
+
+
+def test_wrong_code_rejected(client, db):
+    create_player(db, "alice", "1234")
+    resp = _login(client, "alice", "9999")
+    assert resp.status_code == 200
+    with client.session_transaction() as sess:
+        assert "user_id" not in sess
+
+
+def test_unknown_name_does_not_create_account(client, db):
+    resp = _login(client, "mallory", "1234")
+    assert resp.status_code == 200
+    assert db.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 0
+
+
+def test_admin_can_add_player(client, db):
+    create_player(db, "alice", "1234")
+    _login(client, "alice", "1234")
+    resp = client.post("/players/add", data={"username": "bob", "code": "5678"})
+    assert resp.status_code == 302
+    assert authenticate(db, "bob", "5678")["username"] == "bob"
+
+
+def test_admin_can_reset_a_code(client, db):
+    create_player(db, "alice", "1234")
+    create_player(db, "bob", "5678")
+    _login(client, "alice", "1234")
+    resp = client.post("/players/set-code", data={"username": "bob", "code": "4321"})
+    assert resp.status_code == 302
+    assert authenticate(db, "bob", "4321")["username"] == "bob"
+
+
+def test_admin_can_unlock_a_player(client, db):
+    create_player(db, "alice", "1234")
+    create_player(db, "bob", "5678")
+    for _ in range(MAX_FAILED_ATTEMPTS):
+        with pytest.raises(ValueError):
+            authenticate(db, "bob", "0000")
+    _login(client, "alice", "1234")
+    resp = client.post("/players/unlock", data={"username": "bob"})
+    assert resp.status_code == 302
+    assert authenticate(db, "bob", "5678")["username"] == "bob"
+
+
+def test_anonymous_request_redirects_to_login(client, db):
+    resp = client.get("/")
+    assert resp.status_code == 302
+    assert "/login" in resp.headers["Location"]

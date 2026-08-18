@@ -372,6 +372,8 @@ def do_sync():
         # sync which carries us into a new season still applies the
         # between-season Elo reversion. Writing the setting directly is how
         # a year could previously roll over with no reversion at all.
+        _sync_upcoming_week(g.db, espn_season, internal_week)
+
         set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         g.db.commit()
@@ -412,6 +414,29 @@ def do_sync_week(week):
         return jsonify({"ok": True, "week": week, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+def _sync_upcoming_week(db, season: int, week: int) -> None:
+    """Pull the NEXT week's schedule as well as the current one.
+
+    ESPN names whichever week is in progress, which by kickoff day is often a
+    slate that is already final. Syncing only that week means the games people
+    still have to pick never arrive on their own, and an admin has to fetch
+    each week by hand. Failures here are swallowed: next week's schedule is
+    worth less than this week's scores, and it will be retried on the next
+    sync anyway.
+    """
+    from elogim.espn import sync_week
+    from elogim.weeks import next_week
+
+    upcoming = next_week(week)
+    if upcoming is None:
+        return
+    try:
+        sync_week(db, season, upcoming)
+        _store_model_predictions(db, season, upcoming)
+    except Exception:
+        log.exception("Could not sync upcoming week %s", upcoming)
 
 
 def _store_model_predictions(db, season: int, week: int) -> None:

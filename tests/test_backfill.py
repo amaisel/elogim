@@ -49,3 +49,18 @@ def test_backfill_db_applies_between_season_reversion(db, monkeypatch):
         row = conn.execute("SELECT elo FROM teams WHERE abbr = ?", (team,)).fetchone()
         assert row["elo"] == pytest.approx(regress_to_mean(raw_elo))
     conn.close()
+
+
+def test_replay_538_covers_every_modern_franchise():
+    """Every current NFL team must survive the historical replay.
+
+    The 538 CSV uses some abbreviations that differ from ours; any that
+    HIST_TEAM_MAP fails to translate are silently dropped by the
+    `if mapped in NFL_TEAMS` filter, and that franchise then enters the
+    nflverse leg at a flat 1500 with a century of history discarded.
+    """
+    from elogim.data import NFL_TEAMS
+
+    ratings = backfill.replay_538_csv()
+    missing = sorted(set(NFL_TEAMS) - set(ratings))
+    assert missing == [], f"franchises dropped from the historical replay: {missing}"

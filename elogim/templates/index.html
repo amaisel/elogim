@@ -261,7 +261,7 @@
                     {% endfor %}
                 {% else %}
                     <div class="empty-state">
-                        <p>No games scheduled for {{ week_title(week) }}.</p>
+                        <p>No games scheduled for {{ week_name(week) }}.</p>
                         {% if is_admin %}
                         <p>Pick a week above and click <strong>Fetch</strong> to pull its schedule
                            from ESPN, or click <strong>Sync ESPN</strong> for whichever week the
@@ -386,7 +386,7 @@
                         <tbody>
                         {% for p in players %}
                         <tr>
-                            <td>{{ p.username }}{% if p.locked %} <span class="rank-delta down">locked</span>{% endif %}</td>
+                            <td>{{ p.username }}{% if p.locked %} <span class="rank-delta down">locked</span>{% endif %}{% if not p.has_code %} <span class="rank-delta down" title="No code set — this player cannot sign in and is hidden from the picker">no code</span>{% endif %}</td>
                             <td>
                                 <form method="POST" action="/players/set-code" style="display:inline">
                                     <input type="hidden" name="username" value="{{ p.username }}">

@@ -196,6 +196,32 @@ header.topbar {
     border-bottom: 1px solid var(--border);
 }
 
+/* Admin tools that sit on the games section heading */
+.section-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.week-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.week-picker select {
+    padding: 4px 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
 /* ── Week navigation ─────────────────────────────────── */
 .week-nav {
     display: flex;
@@ -618,6 +644,26 @@ header.topbar {
     margin-top: 16px;
 }
 
+.players-panel .section-title { font-size: 0.9rem; color: var(--text-muted); }
+
+.players-panel form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+.players-panel input {
+    min-width: 0;
+    flex: 1 1 4rem;
+    padding: 4px 6px;
+    box-sizing: border-box;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 0.8rem;
+}
+
+/* A 4-digit code never needs to be as wide as a name. */
+.players-panel input[name="code"] { flex: 0 0 6rem; text-align: center; }
+
 .actions-panel h3 {
     font-family: var(--display);
     font-size: 0.9rem;
@@ -759,6 +805,15 @@ body.login-page {
 
 .login-card form { display: flex; flex-direction: column; gap: 10px; }
 
+.player-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 10px;
+}
+
+/* Roomy enough to hit with a thumb — this is the whole sign-in on a phone. */
+.player-picker .btn { padding: 14px 12px; font-size: 0.95rem; }
+
 .login-card input {
     padding: 10px 12px;
     background: var(--surface);
@@ -771,6 +826,15 @@ body.login-page {
 }
 
 .login-card input:focus { border-color: var(--ink); outline: none; }
+
+/* Four big spaced digits, so it reads as a keypad entry, not a password. */
+.login-card input[name="code"] {
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 1.4rem;
+    letter-spacing: 0.5em;
+    text-indent: 0.5em;
+}
 
 .login-card .btn { padding: 10px; font-size: 0.85rem; }
 

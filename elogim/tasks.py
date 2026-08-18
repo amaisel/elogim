@@ -34,13 +34,12 @@ def poll_scores() -> None:
     try:
         season, week = get_current_season_week(db)
 
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
+        from elogim.weeks import espn_to_internal
+
+        if espn_st not in (1, 2, 3):
             return  # offseason, nothing to poll
-        newly_completed = sync_scores(db, espn_season, internal_week, espn_st)
+        internal_week = espn_to_internal(espn_week, espn_st)
+        newly_completed = sync_scores(db, espn_season, internal_week)
 
         if newly_completed > 0:
             log.info("Poll: %d games completed in week %d", newly_completed, internal_week)
@@ -61,7 +60,8 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
     games = db.execute(
         """SELECT * FROM games
            WHERE season = ? AND week = ? AND completed = 1
-           AND home_score IS NOT NULL AND elo_applied = 0""",
+           AND home_score IS NOT NULL AND elo_applied = 0
+           AND season_type != 1""",
         (season, week),
     ).fetchall()
 

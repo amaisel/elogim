@@ -13,10 +13,33 @@ The app is a single Flask process. It speaks two database dialects:
 | `SECRET_KEY` | **Yes, in production** | Signs session cookies. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
-| `ELOGIM_INVITE_CODE` | Recommended | Shared code required to sign in. Without it, anyone who finds the URL can create a user |
-| `ELOGIM_ADMIN_USERS` | Optional | Comma-separated usernames that can advance weeks, add games, and enter manual scores. Unset = everyone can |
+| `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `POST /sync?token=...` without logging in (used by the GitHub Actions workflow) |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
+
+## Admin access
+
+`ELOGIM_ADMIN_USERS` is a comma-separated allowlist of usernames (matched
+case-insensitively) that may advance the week, fetch a week's schedule from
+ESPN, add games, enter manual scores, and add players / reset their sign-in
+codes / clear lockouts. Everyone else sees the picks and the boards but none
+of those controls.
+
+What happens when it is **not** set depends on where the app is running:
+
+| Environment | Detected by | Blank `ELOGIM_ADMIN_USERS` means |
+|---|---|---|
+| Local / dev | neither `SECRET_KEY` nor `DATABASE_URL` is set | **everyone is an admin** — zero-config local play still works |
+| Production-like | either `SECRET_KEY` or `DATABASE_URL` is set | **nobody is an admin**, and a warning is logged at startup |
+
+The safe default matters because `render.yaml` declares the variable with
+`sync: false`, so it has to be filled in by hand in the dashboard. If it were
+ever left blank, the open default would hand every family member the button
+that resets other people's sign-in codes.
+
+If you lock yourself out of the admin controls, set `ELOGIM_ADMIN_USERS` to
+your username and restart. The roster CLI (`python -m elogim.roster`) works
+regardless and is the recovery hatch for sign-in itself.
 
 ## Option A: Render + Neon — $0/month (recommended)
 
@@ -37,10 +60,9 @@ elsewhere). Both free tiers are ongoing, not trials.
 - Sign up at [render.com](https://render.com) and click **New → Blueprint**,
   pointing it at this GitHub repo. Render reads `render.yaml` and creates the
   free web service automatically.
-- When prompted for env vars, paste your Neon string into `DATABASE_URL`,
-  and set `ELOGIM_INVITE_CODE` (the code you'll share with friends) and
-  `ELOGIM_ADMIN_USERS` (your username). `SECRET_KEY` and `ELOGIM_SYNC_TOKEN`
-  are generated automatically.
+- When prompted for env vars, paste your Neon string into `DATABASE_URL`
+  and set `ELOGIM_ADMIN_USERS` (your username). `SECRET_KEY` and
+  `ELOGIM_SYNC_TOKEN` are generated automatically.
 - Your app is live at `https://<name>.onrender.com`.
 
 **3. Keep scores fresh on game days (GitHub Actions)**
@@ -77,7 +99,6 @@ Always-on machine + volume-backed SQLite. Requires
 fly launch --no-deploy --copy-config   # accept the existing fly.toml
 fly volumes create elogim_data --size 1
 fly secrets set SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
-fly secrets set ELOGIM_INVITE_CODE=your-family-code
 fly secrets set ELOGIM_ADMIN_USERS=yourname
 fly deploy
 ```
@@ -90,7 +111,6 @@ docker run -d --name elogim \
   -p 8080:8080 \
   -v elogim_data:/data \
   -e SECRET_KEY=<random hex> \
-  -e ELOGIM_INVITE_CODE=your-family-code \
   -e ELOGIM_ADMIN_USERS=yourname \
   --restart unless-stopped \
   elogim
@@ -106,12 +126,40 @@ instead. Put a TLS proxy (Caddy, nginx) in front for HTTPS.
 
 ## First boot
 
-1. Open the site, sign in with your username (listed in `ELOGIM_ADMIN_USERS`).
-2. Click **Sync ESPN** to pull the current week's real schedule.
-3. Share the URL + invite code. Everyone signs in with a name plus a PIN
-   they choose on first sign-in (this locks the name to them); picks and
-   scores are tracked separately on the leaderboard. Admins can clear a
-   forgotten PIN from the sidebar's "Reset a PIN" panel.
+There is no self-signup: players are a roster managed by an admin, and the
+admin panel can only be reached by someone already signed in. On a fresh
+deploy, use the roster CLI to create yourself:
+
+```bash
+python -m elogim.roster "Alex" 1234
+```
+
+1. Run the command above (on the host, or locally with `DATABASE_URL`
+   pointed at your Neon database) to create the first player. Use a
+   username that's also listed in `ELOGIM_ADMIN_USERS` so you land with
+   admin controls.
+2. Open the site and sign in with that name and 4-digit code.
+3. Click **Sync ESPN** to pull whichever week the NFL is currently on.
+   To pull a week the NFL hasn't reached yet — the upcoming slate people
+   still have picks to make on — choose it in the week dropdown next to
+   that button and click **Fetch**. It appears in the week nav afterwards;
+   **Advance to Next Week** makes it the week everyone lands on.
+4. Add everyone else from the **Players** panel on the main page — each
+   gets a name and a 4-digit code you set for them. Share the URL; players
+   sign in with their name and that code.
+
+## Roster management
+
+Sign-in is a shared link plus a per-player 4-digit code. There is no invite
+code and no self-signup — players are created and managed by an admin, either
+from the **Players** panel (add, reset a code, clear a lockout) or with the
+roster CLI, which is also the recovery hatch if every account gets locked out:
+
+```bash
+# On the host (or locally with DATABASE_URL pointed at Neon)
+python -m elogim.roster --list          # show the roster
+python -m elogim.roster "Alex" 1234     # create, or reset an existing code
+```
 
 ## Backups
 

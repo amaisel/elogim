@@ -1,6 +1,6 @@
 """Coverage for the fixes that make a live family test usable.
 
-- an admin can reach an UPCOMING week (one with no games yet) from the UI
+- an admin can reach an UPCOMING week (one with no games yet)
 - kickoffs carry a machine-readable UTC timestamp for client-side localising
 - an empty allowlist does not make everyone an admin on a real deploy
 - the empty state does not print "Week -2"
@@ -74,8 +74,8 @@ def client(db, monkeypatch):
 
 
 def test_admin_can_fetch_a_week_that_has_no_games_yet(db, client):
-    """The Thursday ship blocker: /sync-week/-2 is the only way to reach the
-    upcoming slate, and the UI must be able to drive it."""
+    """/sync now reaches the upcoming slate on its own, but this route stays
+    as the admin escape hatch for any week /sync will not pull."""
     set_setting(db, "current_week", "-3")
     db.commit()
 
@@ -120,12 +120,15 @@ def test_sync_week_rejects_a_week_outside_the_season(db, client):
     assert resp.status_code == 400
 
 
-def test_week_fetch_control_offers_every_week(db, client):
+def test_page_offers_exactly_one_sync_control(db, client):
+    """Two buttons that both said "get games from ESPN" made the admin pick
+    between them; /sync now covers every week they were choosing among."""
     body = client.get("/").data.decode()
-    assert 'id="sync-week-select"' in body
-    for value in ('value="-4"', 'value="-2"', 'value="1"', 'value="23"'):
-        assert value in body
-    assert 'value="0"' not in body
+    assert 'id="sync-btn"' in body
+    assert body.count("<button") == body.count("</button>")
+    assert 'id="sync-week-select"' not in body
+    assert "syncSpecificWeek" not in body
+    assert ">Fetch<" not in body
 
 
 def test_kickoff_carries_an_iso_utc_timestamp_for_the_browser(db, client):

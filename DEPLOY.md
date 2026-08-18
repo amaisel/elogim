@@ -156,11 +156,13 @@ python -m elogim.roster "Alex" 1234
    username that's also listed in `ELOGIM_ADMIN_USERS` so you land with
    admin controls.
 2. Open the site and sign in with that name and 4-digit code.
-3. Click **Sync ESPN** to pull whichever week the NFL is currently on.
-   To pull a week the NFL hasn't reached yet — the upcoming slate people
-   still have picks to make on — choose it in the week dropdown next to
-   that button and click **Fetch**. It appears in the week nav afterwards;
-   **Advance to Next Week** makes it the week everyone lands on.
+3. Click **Sync ESPN**. One press catches the season up: results for any
+   past week that's missing them, the week in progress, and next week's
+   schedule — the slate people still have picks to make on. On a brand-new
+   database it may take a few passes to work through the whole backlog; the
+   button counts down the weeks left and reloads when it's done. Every week
+   it pulls appears in the week nav; **Advance to Next Week** makes one of
+   them the week everyone lands on.
 4. Add everyone else from the **Players** panel on the main page — each
    gets a name and a 4-digit code you set for them. Share the URL; players
    sign in with their name and that code.

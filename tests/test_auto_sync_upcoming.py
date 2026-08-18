@@ -2,8 +2,8 @@
 
 `/sync` syncs whatever week ESPN currently names. On kickoff day that is
 usually a slate which is already final, so the week people actually need to
-pick never appears until an admin clicks Fetch by hand. Every sync now also
-pulls the next week's schedule.
+pick would never appear on its own. Every sync now also pulls the next
+week's schedule.
 """
 
 import os
@@ -65,8 +65,8 @@ def test_next_week_never_returns_the_unused_week_zero():
 # --- the sync path pulls it ---
 
 def test_sync_also_fetches_the_upcoming_week(db, monkeypatch):
-    """The whole point: an admin should not have to click Fetch to make the
-    next slate pickable."""
+    """The whole point: an admin should not have to fetch a week by hand to
+    make the next slate pickable."""
     import elogim.espn as espn
 
     fetched = []
@@ -103,7 +103,11 @@ def test_sync_also_fetches_the_upcoming_week(db, monkeypatch):
     assert (4, 1) in fetched, "upcoming week not synced -- this is the bug"
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
-    assert weeks == {-2, -1}
+    assert {-2, -1} <= weeks
+    # The earlier preseason weeks arrive too — this database held no games,
+    # so they counted as unfinished and were backfilled. See
+    # tests/test_sync_catchup.py for that behaviour on its own terms.
+    assert weeks == {-4, -3, -2, -1}
 
 
 def test_a_failure_on_the_upcoming_week_does_not_fail_the_sync(db, monkeypatch):

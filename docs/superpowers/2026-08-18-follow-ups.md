@@ -1,53 +1,64 @@
 # Follow-ups after the preseason + simplified-login branch
 
-Filed 2026-08-18, when `preseason-and-magic-links` was completed. None of these
-block that branch; each was found during its reviews and deliberately deferred.
+Filed 2026-08-18 from that branch's reviews. **All ten are now addressed** on
+`elo-rollover-and-followups`; item 7 is mitigated rather than fully solved, and
+says so below.
 
-## Correctness — worth doing before the 2026 postseason
+## Resolved
 
-### 1. `advance_week` still rolls the season over at an *unsynced* week 23
-`elogim/data.py` guards `if week < SUPER_BOWL_WEEK`. Week 23 with **zero games**
-passes both the incomplete-games check (trivially 0) and that guard, so the
-destructive branch fires: the season increments and every team's Elo regresses a
-third of the way to 1500. `do_sync`/`poll_scores` set `current_week = 23` as soon
-as ESPN reports postseason week 5 — i.e. *during* Super Bowl week, before the game
-is synced. Fix: also require at least one game in the current week before rolling
-over.
+### 1 + 2. Between-season Elo reversion (`dbb790d`)
+Reversion lived only inside `advance_week`'s rollover, which made it both
+trigger-happy and skippable:
 
-### 2. Auto-sync bypasses mean reversion entirely
-`elogim/app.py` and `elogim/tasks.py` write `current_season`/`current_week`
-straight from ESPN without going through `advance_week`. If nobody clicks
-"Advance" while on the final week, the year rolls over with **no** between-season
-regression at all. Pre-existing. Pair this with item 1 — they are the same
-rollover design problem and should be fixed together.
+* **Fired when it should not have.** An unsynced week 23 rolled the season over —
+  the "no incomplete games" check passes trivially when the week has *no* games —
+  so pressing Advance during Super Bowl week, before the game synced, regressed
+  all 32 teams. `advance_week` now also requires a completed game in the current
+  week.
+* **Skipped when it should not have been.** The ESPN sync paths wrote
+  `current_season` directly, bypassing `advance_week`, so a year could roll over
+  with no reversion at all. Both now go through `set_current_season_week`.
 
-## A live wrong answer today, unrelated to this branch
+`apply_season_reversion` records the season it ran for and no-ops on an equal or
+later marker, so reversion happens exactly once regardless of which route reaches
+the new season first. `init_db` marks existing databases as already reverted for
+their current season — verified against a branch of production, where the marker
+lands on 2026 and ratings are untouched, so deploying cannot regress a
+backfilled database a second time.
 
-### 3. Washington is missing from the historical Elo replay
-`elogim/backfill.py`'s `HIST_TEAM_MAP` lacks `"WSH": "WAS"`, so Washington is
-dropped from the 538 replay (31 of 32 teams) and enters the nflverse leg at a flat
-1500. Its power ranking is therefore probably wrong right now.
+### 3. Washington was missing from the historical Elo replay (`51b1705`)
+The 538 CSV uses `WSH`; `HIST_TEAM_MAP` had no entry, so the
+`mapped in NFL_TEAMS` filter silently dropped the franchise and it entered the
+nflverse leg at a flat 1500 instead of its replayed **1427** — a ~73-point
+overstatement compounded across five seasons. A test now asserts every current
+franchise survives the replay.
 
-## Smaller items
+### 4, 5, 6, 9, 10. Smaller items (`387253e`)
+* `/sync-week` now snapshots Elo as `/sync` already did.
+* The ignored `season_type` parameter is gone from `sync_week`/`sync_scores` — a
+  silently ignored argument is the shape of the bug that bit this branch twice.
+* `list_players` reports `has_code`; the sign-in picker hides code-less rows
+  instead of offering a name nobody can sign in as, and the admin panel flags
+  them so they can be fixed.
+* `week_name` gives prose ("No games scheduled for Week 5.") separate from the
+  heading form ("Week 5 Matchups").
+* `ORDER BY kickoff IS NULL, kickoff, id` puts kickoff-less games last on both
+  engines; the bare form sorted them first on SQLite and last on PostgreSQL.
 
-4. `snapshot_elo` is called by `/sync` but not `/sync-week`, so a regular week
-   fetched with the new Fetch control gets no `elo_history` row. Harmless for
-   preseason (ratings do not move), but it leaves gaps in the season.
-5. `sync_week`/`sync_scores` keep a `season_type` parameter that is now derived
-   internally and silently ignored. The only remaining caller passing it is a
-   test. A dead parameter is the exact shape of the bug class this branch kept
-   producing — delete it.
-6. `list_players` has no `pin_hash IS NOT NULL` filter, so a user row without a
-   code appears on the public roster picker as a name nobody can sign in as.
-   Moot if the production `users` table is reset, but it will recur if
-   `get_or_create_user` is ever reachable again.
-7. No CSRF protection on any POST route, which now includes the admin
-   `/players/*` actions. Blocked by the project's no-new-dependencies rule.
-8. A locked-out or code-reset player keeps any session they already have —
-   resetting someone's code does not evict their signed-in devices.
-9. `week_title(1)` is `"Week 1 Matchups"`, so a regular week's empty state reads
-   "No games scheduled for Week 1 Matchups." Correct but clunky; the preseason and
-   playoff cases read well.
-10. On PostgreSQL `ORDER BY kickoff` sorts NULLs last; on SQLite it sorts them
-    first. Manually added games (no kickoff) therefore appear at the top locally
-    and the bottom in production.
+### 8. Resetting a code now evicts that player's devices (`7df7afd`)
+A year-long session cookie meant resetting someone's code did nothing to the
+devices already signed in as them. `users.session_epoch` is incremented by
+`set_user_code`, and `before_request` treats a stale epoch as signed out. A
+missing epoch reads as 0, so sessions predating the change survive the deploy
+rather than signing the whole family out at once.
+
+## Mitigated, not solved
+
+### 7. CSRF
+There are still no per-form CSRF tokens — that needs a dependency the project
+does not budget for. What landed instead is cookie hardening: `SameSite=Lax` so
+the session cookie cannot ride along on a cross-site request (which is the
+attack), `HttpOnly` explicitly, and `Secure` on any non-local deploy.
+
+That closes the realistic path. If the app ever grows beyond family use, real
+tokens on the state-changing admin routes are the proper fix.

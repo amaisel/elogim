@@ -84,6 +84,18 @@ def week_label(week: int) -> str:
     return f"Wk {week}"
 
 
+def next_week(week: int) -> int | None:
+    """The week that follows `week`, or None after the Super Bowl.
+
+    Skips 0, which is never used: preseason week 3 (-1) is followed by
+    regular-season Week 1.
+    """
+    if week >= MAX_WEEK:
+        return None
+    nxt = week + 1
+    return 1 if nxt == 0 else nxt
+
+
 def week_name(week: int) -> str:
     """Plain name for a week, for use inside a sentence.
 

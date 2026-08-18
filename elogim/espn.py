@@ -51,7 +51,10 @@ def fetch_week(
 
     Args:
         season: NFL season year (e.g. 2025)
-        week: Week number (1-18 regular, 1-4 postseason)
+        week: Week number in ESPN's OWN numbering, which restarts at 1 for
+            each season type (1-4 preseason, 1-18 regular, 1-5 postseason).
+            This is NOT our internal week number — convert first with
+            elogim.weeks.internal_to_espn.
         season_type: 1=preseason, 2=regular, 3=postseason
         timeout: Request timeout in seconds
 
@@ -101,15 +104,25 @@ def fetch_week(
     return games
 
 
-def sync_week(db, season: int, week: int, season_type: int = 2) -> dict:
+def sync_week(db, season: int, week: int, season_type: int | None = None) -> dict:
     """
     Sync a week's games from ESPN into the database.
-    week uses our internal numbering (1-18 regular, 19-22 postseason).
     Inserts new games and updates scores for completed ones.
+
+    Args:
+        week: OUR INTERNAL week number (see elogim.weeks), i.e.
+            -4 Hall of Fame game, -3..-1 preseason weeks 1-3, 0 unused,
+            1-18 regular season, 19-23 postseason (19 Wild Card, 20
+            Divisional, 21 Conference, 22 Pro Bowl, 23 Super Bowl).
+            It is stored verbatim in games.week; the ESPN week and season
+            type used for the request are derived from it.
+        season_type: Deprecated and IGNORED — the ESPN season type is always
+            derived from `week`. Kept only so existing callers keep working;
+            passing a value that disagrees with `week` has no effect.
 
     Returns summary dict with counts of inserted, updated, completed games.
     """
-    espn_week, _ = internal_to_espn(week)
+    espn_week, season_type = internal_to_espn(week)
     espn_games = fetch_week(season, espn_week, season_type)
     inserted = 0
     updated = 0
@@ -166,13 +179,21 @@ def sync_week(db, season: int, week: int, season_type: int = 2) -> dict:
     return {"inserted": inserted, "updated": updated, "completed": completed}
 
 
-def sync_scores(db, season: int, week: int, season_type: int = 2) -> int:
+def sync_scores(db, season: int, week: int, season_type: int | None = None) -> int:
     """
     Lightweight score-only sync for polling during game day.
     Only updates scores and completion status for existing games.
+
+    Args:
+        week: OUR INTERNAL week number (see elogim.weeks), i.e.
+            -4 Hall of Fame game, -3..-1 preseason weeks 1-3, 0 unused,
+            1-18 regular season, 19-23 postseason (19 Wild Card, 20
+            Divisional, 21 Conference, 22 Pro Bowl, 23 Super Bowl).
+        season_type: Deprecated and IGNORED — derived from `week`.
+
     Returns count of newly completed games.
     """
-    espn_week, _ = internal_to_espn(week)
+    espn_week, season_type = internal_to_espn(week)
     espn_games = fetch_week(season, espn_week, season_type)
     newly_completed = 0
 

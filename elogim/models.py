@@ -178,7 +178,7 @@ def get_predictions(db, game_id: int) -> dict[str, dict]:
     }
 
 
-def get_model_accuracy(db, season: int, phase: str = None) -> dict[str, dict]:
+def get_model_accuracy(db, season: int, phase: str | None = None) -> dict[str, dict]:
     """Get accuracy stats and 538-style Brier points for each model, scoped
     to one phase of the season (preseason scores separately)."""
     from elogim.data import brier_points, phase_clause

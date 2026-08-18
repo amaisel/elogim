@@ -359,3 +359,142 @@ def test_advance_still_refuses_while_games_incomplete(db):
 
     week = db.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()["value"]
     assert week == "1"
+
+
+from elogim.data import add_game
+
+
+def test_add_game_at_negative_week_is_preseason(db):
+    """Regression: add_game must derive season_type from the week.
+
+    The Add Game form accepts weeks down to -4. Inserting without an explicit
+    season_type let the column DEFAULT 2 stand, so an admin-added preseason
+    game was displayed under the preseason but treated as regular season
+    everywhere it mattered: it moved teams.elo and scored on the regular
+    leaderboard.
+    """
+    alice = get_or_create_user(db, "alice")
+    before_kc, before_bal = _elo(db, "KC"), _elo(db, "BAL")
+
+    gid = add_game(db, 2026, -2, "KC", "BAL")
+
+    row = db.execute("SELECT season_type FROM games WHERE id = ?", (gid,)).fetchone()
+    assert row["season_type"] == 1
+
+    db.execute(
+        "INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
+        (alice["id"], gid, "KC", 0.9),
+    )
+    db.commit()
+    enter_score(db, gid, 31, 3)
+
+    # Elo untouched by a preseason result.
+    assert _elo(db, "KC") == before_kc
+    assert _elo(db, "BAL") == before_bal
+
+    # Scores on the preseason board only.
+    assert get_scoreboard(db, 2026, alice["id"], phase=PHASE_REGULAR)["total_games"] == 0
+    assert get_scoreboard(db, 2026, alice["id"], phase=PHASE_PRESEASON)["total_games"] == 1
+    assert get_leaderboard(db, 2026, phase=PHASE_REGULAR)[0]["picks"] == 0
+    assert get_leaderboard(db, 2026, phase=PHASE_PRESEASON)[0]["picks"] == 1
+
+
+def test_add_game_at_regular_week_stays_regular(db):
+    gid = add_game(db, 2026, 5, "KC", "BAL")
+    row = db.execute("SELECT season_type FROM games WHERE id = ?", (gid,)).fetchone()
+    assert row["season_type"] == 2
+
+
+def test_add_game_at_postseason_week_is_postseason(db):
+    gid = add_game(db, 2026, 23, "KC", "BAL")
+    row = db.execute("SELECT season_type FROM games WHERE id = ?", (gid,)).fetchone()
+    assert row["season_type"] == 3
+
+
+def test_sync_week_derives_season_type_from_the_week(db, monkeypatch):
+    """sync_week must derive the ESPN season type from the internal week.
+
+    It used to compute `espn_week, _ = internal_to_espn(week)` and then hand
+    fetch_week the CALLER's season_type (default 2), so an unqualified
+    sync_week(db, 2026, -2) fetched REGULAR week 3 and filed those games under
+    internal week -2.
+    """
+    import elogim.espn as espn
+
+    captured = {}
+
+    def fake_fetch(season, week, season_type=2, timeout=15):
+        captured["week"] = week
+        captured["season_type"] = season_type
+        return []
+
+    monkeypatch.setattr(espn, "fetch_week", fake_fetch)
+
+    espn.sync_week(db, 2026, -2)  # no explicit season_type
+    assert captured == {"week": 3, "season_type": 1}
+
+    espn.sync_week(db, 2026, 20)  # Divisional round
+    assert captured == {"week": 2, "season_type": 3}
+
+    espn.sync_week(db, 2026, 3)
+    assert captured == {"week": 3, "season_type": 2}
+
+
+def test_sync_scores_derives_season_type_from_the_week(db, monkeypatch):
+    import elogim.espn as espn
+
+    captured = {}
+
+    def fake_fetch(season, week, season_type=2, timeout=15):
+        captured["week"] = week
+        captured["season_type"] = season_type
+        return []
+
+    monkeypatch.setattr(espn, "fetch_week", fake_fetch)
+    espn.sync_scores(db, 2026, -2)
+    assert captured == {"week": 3, "season_type": 1}
+
+
+def test_postseason_scores_on_the_regular_board_and_moves_elo(db):
+    """The playoffs (season_type 3) belong to the REGULAR phase.
+
+    phase_clause's regular branch is `season_type >= 2`, not `= 2`, and the
+    Elo guards are `!= 1`, not `== 2`. Without a postseason fixture both
+    narrowings pass the rest of the suite while silently dropping every
+    playoff game from the leaderboard and freezing Elo through January.
+    """
+    from elogim.app import _update_elo_for_completed
+
+    alice = get_or_create_user(db, "alice")
+    before_kc, before_buf = _elo(db, "KC"), _elo(db, "BUF")
+
+    # (b1) enter_score's guard: a playoff result must move Elo.
+    wc = _add_game(db, week=19, home="KC", away="BAL", season_type=3)
+    db.execute(
+        "INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
+        (alice["id"], wc, "KC", 0.9),
+    )
+    db.commit()
+    enter_score(db, wc, 27, 20)
+    assert _elo(db, "KC") > before_kc
+
+    # (b2) _update_elo_for_completed's `season_type != 1` guard, i.e. the
+    # ESPN sync path, must also apply Elo to a playoff game.
+    div = _completed_game(db, week=20, season_type=3, home_score=31, away_score=17)
+    db.execute("UPDATE games SET home_team = 'BUF', away_team = 'MIA' WHERE id = ?", (div,))
+    db.commit()
+    _update_elo_for_completed(db, 2026, 20)
+    assert _elo(db, "BUF") > before_buf
+    assert db.execute(
+        "SELECT elo_applied FROM games WHERE id = ?", (div,)
+    ).fetchone()["elo_applied"] == 1
+
+    # (a) counted on the REGULAR board...
+    assert get_scoreboard(db, 2026, alice["id"], phase=PHASE_REGULAR)["total_games"] == 2
+    reg_board = get_leaderboard(db, 2026, phase=PHASE_REGULAR)
+    assert reg_board[0]["picks"] == 1
+    assert reg_board[0]["correct"] == 1
+
+    # (c) ...and absent from the preseason board.
+    assert get_scoreboard(db, 2026, alice["id"], phase=PHASE_PRESEASON)["total_games"] == 0
+    assert get_leaderboard(db, 2026, phase=PHASE_PRESEASON)[0]["picks"] == 0

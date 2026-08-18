@@ -11,7 +11,13 @@ from datetime import datetime, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from elogim.data import get_db, get_current_season_week, init_db, set_setting
+from elogim.data import (
+    get_db,
+    get_current_season_week,
+    init_db,
+    set_current_season_week,
+    set_setting,
+)
 from elogim.elo import update_ratings
 
 log = logging.getLogger(__name__)
@@ -45,8 +51,10 @@ def poll_scores() -> None:
             log.info("Poll: %d games completed in week %d", newly_completed, internal_week)
             _update_elo_for_week(db, espn_season, internal_week)
 
-        set_setting(db, "current_season", str(espn_season))
-        set_setting(db, "current_week", str(internal_week))
+        # See the note in app.py::do_sync -- this must not write
+        # current_season directly, or a season can roll over with no
+        # between-season Elo reversion.
+        set_current_season_week(db, espn_season, internal_week)
         set_setting(db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         db.commit()
     except Exception:

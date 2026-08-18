@@ -30,6 +30,7 @@ from elogim.data import (
     get_user,
     get_week_games,
     init_db,
+    set_current_season_week,
     list_players,
     make_pick,
     set_setting,
@@ -328,8 +329,11 @@ def do_sync():
 
         from datetime import datetime, timezone
 
-        set_setting(g.db, "current_season", str(espn_season))
-        set_setting(g.db, "current_week", str(internal_week))
+        # Goes through set_current_season_week, not set_setting, so that a
+        # sync which carries us into a new season still applies the
+        # between-season Elo reversion. Writing the setting directly is how
+        # a year could previously roll over with no reversion at all.
+        set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         g.db.commit()
 

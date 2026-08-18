@@ -16,6 +16,7 @@ from flask import (
 )
 
 from elogim.data import (
+    _col,
     add_game,
     advance_week,
     authenticate,
@@ -30,6 +31,7 @@ from elogim.data import (
     get_user,
     get_week_games,
     init_db,
+    set_current_season_week,
     list_players,
     make_pick,
     set_setting,
@@ -57,6 +59,13 @@ if not app.secret_key:
 # re-entering it on every visit is exactly the friction this replaces.
 app.permanent_session_lifetime = timedelta(days=365)
 
+# The session cookie must not ride along on a cross-site request. This is the
+# project's CSRF mitigation: every POST route here is form-driven and there is
+# no dependency budget for real per-form tokens, but SameSite=Lax stops another
+# origin's form from carrying the cookie in the first place.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+
 # Comma-separated list of usernames allowed to use admin actions (advance
 # week, sync a week, add game, manual scores, manage the roster).
 ADMIN_USERS = {
@@ -74,6 +83,11 @@ ADMIN_USERS = {
 # database is a dev box, not a deployment.
 IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
 OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
+
+# Never send the session cookie over plain HTTP on a real deploy. Left off
+# locally, where the dev server is http:// and a secure cookie would simply
+# never be sent.
+app.config["SESSION_COOKIE_SECURE"] = not IS_LOCAL
 
 if not ADMIN_USERS and not IS_LOCAL:
     log.warning(
@@ -113,6 +127,14 @@ def before_request():
     user_id = session.get("user_id")
     if user_id is not None:
         g.user = get_user(g.db, user_id)
+        # A session minted before the player's code was reset is stale --
+        # see set_user_code. Treat it as signed out.
+        #
+        # Missing defaults to 0, which matches a user who has never had a
+        # reset: sessions predating this check stay valid across the deploy
+        # rather than signing the whole family out at once.
+        if g.user is not None and session.get("epoch", 0) != _col(g.user, "session_epoch", 0):
+            g.user = None
     if g.user is None:
         session.pop("user_id", None)
         if request.path.startswith("/api/"):
@@ -139,16 +161,32 @@ def login():
             try:
                 user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
+                # Pin the session to the code that minted it; set_user_code
+                # bumps session_epoch, which invalidates this session.
+                session["epoch"] = _col(user, "session_epoch", 0)
                 session.permanent = True
                 return redirect(url_for("index"))
             except ValueError as e:
                 error = str(e)
 
+        # Only players who can actually sign in belong on the picker; a
+        # code-less legacy row would be a tappable dead end.
+        roster = [p for p in list_players(db) if p["has_code"]]
+
+        # Greet a name only if it is genuinely on the roster. Echoing back
+        # whatever arrived would render "Hi, <anything>" plus a code prompt
+        # for an account that does not exist -- and after a failed POST it
+        # would sit directly beneath "That name isn't on the roster.",
+        # contradicting it. Matching is case-insensitive, so use the
+        # roster's own spelling rather than whatever was typed.
+        requested = (request.args.get("name") or request.form.get("username", "")).strip()
+        selected = next(
+            (p["username"] for p in roster if p["username"].lower() == requested.lower()),
+            "",
+        )
+
         return render_template(
-            "login.html",
-            error=error,
-            players=list_players(db),
-            selected=request.args.get("name") or request.form.get("username", ""),
+            "login.html", error=error, players=roster, selected=selected
         )
     finally:
         db.close()
@@ -173,6 +211,7 @@ def _render_week(season: int, week: int | None = None):
         PHASE_PRESEASON,
         phase_for,
         week_label,
+        week_name,
         week_title,
     )
 
@@ -195,6 +234,7 @@ def _render_week(season: int, week: int | None = None):
         is_preseason=phase == PHASE_PRESEASON,
         week_label=week_label,
         week_title=week_title,
+        week_name=week_name,
         games=get_week_games(g.db, season, week, g.user["id"]),
         ratings=get_team_ratings(g.db),
         scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
@@ -328,8 +368,11 @@ def do_sync():
 
         from datetime import datetime, timezone
 
-        set_setting(g.db, "current_season", str(espn_season))
-        set_setting(g.db, "current_week", str(internal_week))
+        # Goes through set_current_season_week, not set_setting, so that a
+        # sync which carries us into a new season still applies the
+        # between-season Elo reversion. Writing the setting directly is how
+        # a year could previously roll over with no reversion at all.
+        set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         g.db.commit()
 
@@ -365,6 +408,7 @@ def do_sync_week(week):
         # exactly the week people are about to pick.
         _store_model_predictions(g.db, season, week)
         _update_elo_for_completed(g.db, season, week)
+        snapshot_elo(g.db, season, week)
         return jsonify({"ok": True, "week": week, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500

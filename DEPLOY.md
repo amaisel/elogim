@@ -74,12 +74,29 @@ time — but scores only sync while the app is awake. Two things cover that:
 - The app self-heals: any page load syncs scores if they're more than
   10 minutes stale.
 - The included workflow (`.github/workflows/sync-ping.yml`) pings the app
-  every 15 minutes during NFL game windows, keeping it awake and synced even
-  when nobody's watching. To enable it, add one repository secret:
+  every 10 minutes during game windows — including the August preseason —
+  keeping it awake and synced even when nobody's watching.
+
+  **It does nothing until you add the repository secret below.** Without it
+  the job runs, finds no URL, prints "skipping", and exits — so
+  `ELOGIM_SYNC_TOKEN` on Render is inert on its own.
+
   - **Settings → Secrets and variables → Actions → New repository secret**
   - Name: `ELOGIM_SYNC_URL`
   - Value: `https://<name>.onrender.com/sync?token=<ELOGIM_SYNC_TOKEN>`
     (copy the token from the Render dashboard's environment tab)
+
+  Or from a terminal, which avoids the token touching a browser field:
+
+  ```bash
+  gh secret set ELOGIM_SYNC_URL
+  # paste: https://<name>.onrender.com/sync?token=<token>
+  ```
+
+  Two caveats. GitHub's scheduled runs are best-effort and can be delayed by
+  5-15 minutes under load, so treat this as "usually warm", not a guarantee.
+  And GitHub disables scheduled workflows in a repository after 60 days with
+  no commits — push something, or hit **Run workflow** manually, to re-arm it.
 
 The only visible free-tier tradeoff: the first visit after idle takes
 ~30-60 s while Render wakes the service. On game days the ping workflow

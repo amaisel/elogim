@@ -29,8 +29,11 @@ OG_CSV = Path(__file__).parent.parent / "og" / "data" / "nfl_games.csv"
 # nflverse uses "LA" for the Rams; our app uses "LAR"
 TEAM_MAP = {"LA": "LAR", "OAK": "LV", "SD": "LAC", "STL": "LAR"}
 
-# Historical team abbrevs from the 538 CSV that map to modern franchises
-HIST_TEAM_MAP = {"OAK": "LV", "SD": "LAC", "STL": "LAR"}
+# Historical team abbrevs from the 538 CSV that map to modern franchises.
+# Anything missing here is silently dropped by the `mapped in NFL_TEAMS`
+# filter in replay_538_csv, and that franchise restarts at a flat 1500 --
+# so this map must cover every abbreviation the CSV uses for a live team.
+HIST_TEAM_MAP = {"OAK": "LV", "SD": "LAC", "STL": "LAR", "WSH": "WAS"}
 
 
 def _map_team(abbr: str) -> str:

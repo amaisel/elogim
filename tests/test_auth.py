@@ -321,10 +321,12 @@ def test_migration_backfills_columns_for_existing_rows(tmp_path, monkeypatch):
     conn = get_db()
     try:
         row = conn.execute(
-            "SELECT id, failed_attempts, locked_until FROM users WHERE username = 'oldtimer'"
+            "SELECT id, failed_attempts, locked_until, session_epoch "
+            "FROM users WHERE username = 'oldtimer'"
         ).fetchone()
         assert row["failed_attempts"] == 0
         assert row["locked_until"] is None
+        assert row["session_epoch"] == 0
         # And the surviving player can be given a code and sign in.
         set_user_code(conn, row["id"], "1234")
         assert authenticate(conn, "oldtimer", "1234")["username"] == "oldtimer"

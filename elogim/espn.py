@@ -104,7 +104,7 @@ def fetch_week(
     return games
 
 
-def sync_week(db, season: int, week: int, season_type: int | None = None) -> dict:
+def sync_week(db, season: int, week: int) -> dict:
     """
     Sync a week's games from ESPN into the database.
     Inserts new games and updates scores for completed ones.
@@ -116,10 +116,6 @@ def sync_week(db, season: int, week: int, season_type: int | None = None) -> dic
             Divisional, 21 Conference, 22 Pro Bowl, 23 Super Bowl).
             It is stored verbatim in games.week; the ESPN week and season
             type used for the request are derived from it.
-        season_type: Deprecated and IGNORED — the ESPN season type is always
-            derived from `week`. Kept only so existing callers keep working;
-            passing a value that disagrees with `week` has no effect.
-
     Returns summary dict with counts of inserted, updated, completed games.
     """
     espn_week, season_type = internal_to_espn(week)
@@ -179,7 +175,7 @@ def sync_week(db, season: int, week: int, season_type: int | None = None) -> dic
     return {"inserted": inserted, "updated": updated, "completed": completed}
 
 
-def sync_scores(db, season: int, week: int, season_type: int | None = None) -> int:
+def sync_scores(db, season: int, week: int) -> int:
     """
     Lightweight score-only sync for polling during game day.
     Only updates scores and completion status for existing games.
@@ -189,7 +185,6 @@ def sync_scores(db, season: int, week: int, season_type: int | None = None) -> i
             -4 Hall of Fame game, -3..-1 preseason weeks 1-3, 0 unused,
             1-18 regular season, 19-23 postseason (19 Wild Card, 20
             Divisional, 21 Conference, 22 Pro Bowl, 23 Super Bowl).
-        season_type: Deprecated and IGNORED — derived from `week`.
 
     Returns count of newly completed games.
     """

@@ -139,7 +139,8 @@ def _schema_statements() -> list[str]:
             created_at TEXT NOT NULL DEFAULT {now_default},
             pin_hash TEXT,
             failed_attempts INTEGER NOT NULL DEFAULT 0,
-            locked_until TEXT
+            locked_until TEXT,
+            session_epoch INTEGER NOT NULL DEFAULT 0
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -240,6 +241,7 @@ def _migrate_sqlite(db) -> None:
             # 0 rather than NULL.
             ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
             ("locked_until", "TEXT"),
+            ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if col not in user_cols:
                 db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
@@ -258,6 +260,9 @@ def init_db() -> None:
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
         )
         db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
+        db.execute(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 0"
+        )
     else:
         _migrate_sqlite(db)
 
@@ -275,6 +280,19 @@ def init_db() -> None:
     if not row:
         db.execute("INSERT INTO settings (key, value) VALUES ('current_season', '2026')")
         db.execute("INSERT INTO settings (key, value) VALUES ('current_week', '1')")
+        row = db.execute("SELECT value FROM settings WHERE key = 'current_season'").fetchone()
+
+    # Databases that predate the reversion marker already carry ratings for
+    # the season they are pointing at -- backfill regresses into the upcoming
+    # season itself. Without this, the first sync after deploying would treat
+    # them as un-reverted and regress a second time.
+    if db.execute(
+        "SELECT value FROM settings WHERE key = ?", (REVERTED_SEASON_KEY,)
+    ).fetchone() is None:
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?)",
+            (REVERTED_SEASON_KEY, row["value"]),
+        )
 
     db.commit()
     db.close()
@@ -318,8 +336,13 @@ def set_user_code(db, user_id: int, code: str) -> None:
 
     if not CODE_RE.match(code or ""):
         raise ValueError("Code must be exactly 4 digits.")
+    # Bumping session_epoch signs the player out of every device they are
+    # already on. Resetting someone's code is the lever you reach for when a
+    # device should lose access, and a year-long session cookie would
+    # otherwise ignore it completely.
     db.execute(
-        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL
+        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL,
+                            session_epoch = session_epoch + 1
            WHERE id = ?""",
         (generate_password_hash(code), user_id),
     )
@@ -383,12 +406,25 @@ def _is_locked(user) -> bool:
 
 
 def list_players(db) -> list[dict]:
-    """The roster, for the sign-in name picker and the admin panel."""
+    """The roster, for the sign-in name picker and the admin panel.
+
+    `has_code` distinguishes a player who can actually sign in from a legacy
+    row with no code (get_or_create_user creates those, and seed_2026 leaves
+    one behind). The sign-in picker hides them -- a name nobody can sign in
+    as is just a dead end -- while the admin panel shows them so they can be
+    given a code or removed.
+    """
     rows = db.execute(
-        "SELECT id, username, failed_attempts, locked_until FROM users ORDER BY LOWER(username)"
+        """SELECT id, username, pin_hash, failed_attempts, locked_until
+           FROM users ORDER BY LOWER(username)"""
     ).fetchall()
     return [
-        {"id": r["id"], "username": r["username"], "locked": _is_locked(r)}
+        {
+            "id": r["id"],
+            "username": r["username"],
+            "locked": _is_locked(r),
+            "has_code": bool(_col(r, "pin_hash")),
+        }
         for r in rows
     ]
 
@@ -491,7 +527,11 @@ def get_week_games(
     db, season: int, week: int, user_id: int | None = None
 ) -> list[dict]:
     rows = db.execute(
-        "SELECT * FROM games WHERE season = ? AND week = ? ORDER BY kickoff, id",
+        # `kickoff IS NULL` first keeps NULL kickoffs (manually added games) last
+        # on both engines; bare `ORDER BY kickoff` sorts them first on SQLite
+        # and last on PostgreSQL.
+        "SELECT * FROM games WHERE season = ? AND week = ? "
+        "ORDER BY kickoff IS NULL, kickoff, id",
         (season, week),
     ).fetchall()
     games = []
@@ -742,6 +782,48 @@ def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
     return board
 
 
+REVERTED_SEASON_KEY = "elo_reverted_for_season"
+
+
+def apply_season_reversion(db, season: int) -> bool:
+    """Regress every team's Elo 1/3 toward the mean for the start of `season`.
+
+    Idempotent, and that is the whole point: the app can enter a new season
+    by several routes (the admin pressing Advance, or an ESPN sync moving the
+    pointer on its own), and the reversion must happen exactly once no matter
+    which one gets there first. The season it was last applied for is recorded
+    in settings; an equal or later marker makes this a no-op.
+
+    Returns True if ratings were regressed, False if it was already done.
+    """
+    marker = get_setting(db, REVERTED_SEASON_KEY)
+    if marker is not None and int(marker) >= season:
+        return False
+
+    for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
+        db.execute(
+            "UPDATE teams SET elo = ? WHERE abbr = ?",
+            (regress_to_mean(team["elo"]), team["abbr"]),
+        )
+    set_setting(db, REVERTED_SEASON_KEY, str(season))
+    db.commit()
+    return True
+
+
+def set_current_season_week(db, season: int, week: int) -> None:
+    """Point the app at a season/week, applying between-season Elo reversion
+    if this is the move into a new season.
+
+    Every caller that repoints the app — the ESPN sync routes, the background
+    poller, and advance_week's rollover — goes through here, so reversion can
+    never be skipped by taking a different route into the new season.
+    """
+    set_setting(db, "current_season", str(season))
+    set_setting(db, "current_week", str(week))
+    db.commit()
+    apply_season_reversion(db, season)
+
+
 def advance_week(db) -> None:
     season, week = get_current_season_week(db)
     incomplete = db.execute(
@@ -777,13 +859,22 @@ def advance_week(db) -> None:
             "Sync from ESPN before advancing."
         )
 
-    db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
-    db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
-    for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
-        new_elo = regress_to_mean(team["elo"])
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
+    # Reaching the Super Bowl week is not the same as having played it. The
+    # sync paths set current_week = 23 the moment ESPN reports postseason
+    # week 5, so an empty week 23 means the game has not been synced yet --
+    # and the "no incomplete games" check above passes trivially when there
+    # are no games at all.
+    played = db.execute(
+        "SELECT COUNT(*) AS c FROM games WHERE season = ? AND week = ? AND completed = 1",
+        (season, week),
+    ).fetchone()["c"]
+    if played == 0:
+        raise ValueError(
+            f"Week {week} of season {season} has no completed games. "
+            "Sync from ESPN before advancing."
+        )
 
-    db.commit()
+    set_current_season_week(db, season + 1, 1)
 
 
 def snapshot_elo(db, season: int, week: int) -> None:

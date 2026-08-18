@@ -26,6 +26,25 @@
                 </div>
                 {% endif %}
                 <span>Playing as <strong>{{ user.username }}</strong></span>
+                {% set code_msgs = get_flashed_messages(with_categories=true,
+                                                        category_filter=['code_ok', 'code_error']) %}
+                <details class="code-change"{% if code_msgs %} open{% endif %}>
+                    <summary class="btn btn-sm btn-secondary">Change code</summary>
+                    <div class="code-change-body">
+                        <form action="/account/code" method="POST">
+                            <input type="password" name="current_code" inputmode="numeric"
+                                   pattern="[0-9]{4}" maxlength="4" placeholder="Current"
+                                   autocomplete="current-password" required>
+                            <input type="password" name="new_code" inputmode="numeric"
+                                   pattern="[0-9]{4}" maxlength="4" placeholder="New"
+                                   autocomplete="new-password" required>
+                            <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                        </form>
+                        {% for category, message in code_msgs %}
+                        <p class="code-msg {{ 'error' if category == 'code_error' else 'ok' }}">{{ message }}</p>
+                        {% endfor %}
+                    </div>
+                </details>
                 <form action="/logout" method="POST" style="display:inline">
                     <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
                 </form>
@@ -226,13 +245,25 @@
                                         {{ '%+.1f' | format(pts) }} pts
                                     </span>
                                 </span>
-                            {% elif game.user_pick and not game.completed %}
+                            {% elif not game.completed and not game.locked %}
+                                {# The slider is live for this game, so JavaScript owns this
+                                   line from here on -- see updateSliderDisplay. Server-rendering
+                                   it and never touching it again left it contradicting the
+                                   percentages directly above it as soon as anyone dragged. #}
+                                <span class="your-pick" id="your-pick-{{ game.id }}"
+                                      data-home="{{ game.home_team }}" data-away="{{ game.away_team }}">
+                                    {%- if game.user_pick -%}
+                                        {%- set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) -%}
+                                        Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%
+                                    {%- else -%}
+                                        Use slider to set probability
+                                    {%- endif -%}
+                                </span>
+                            {% elif game.user_pick %}
                                 {% set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) %}
                                 <span class="your-pick">Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%</span>
-                            {% elif game.locked %}
-                                <span style="color: var(--text-muted);">No pick made</span>
                             {% else %}
-                                <span>Use slider to set probability</span>
+                                <span style="color: var(--text-muted);">No pick made</span>
                             {% endif %}
                         </div>
 
@@ -460,6 +491,17 @@
             const stakesHome = document.getElementById('stakes-home-' + gameId);
             if (stakesAway) stakesAway.textContent = fmtPts(25 - 100 * Math.pow(homeProb, 2));
             if (stakesHome) stakesHome.textContent = fmtPts(25 - 100 * Math.pow(1 - homeProb, 2));
+
+            // "Your Pick" is the line people read back to check what they just
+            // did, so it has to move with the slider. The >= 50 tie-break
+            // matches make_pick exactly; anything else and the text would name
+            // a different team than the one actually stored.
+            const pick = document.getElementById('your-pick-' + gameId);
+            if (pick) {
+                const team = homeVal >= 50 ? pick.dataset.home : pick.dataset.away;
+                pick.textContent = 'Your Pick: ' + team + ' ' +
+                                   (homeVal >= 50 ? homeVal : awayVal) + '%';
+            }
         }
 
         let pendingTimers = {};

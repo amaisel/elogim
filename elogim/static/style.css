@@ -204,6 +204,64 @@ header.topbar {
     flex-wrap: wrap;
 }
 
+/* ── Change your own sign-in code ─────────────────────── */
+.code-change {
+    position: relative;
+    display: inline-block;
+}
+
+.code-change summary {
+    cursor: pointer;
+    list-style: none;
+    display: inline-block;
+}
+
+.code-change summary::-webkit-details-marker {
+    display: none;
+}
+
+.code-change-body {
+    position: absolute;
+    right: 0;
+    z-index: 20;
+    margin-top: 6px;
+    padding: 10px;
+    min-width: 15rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lift);
+}
+
+.code-change-body form {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+}
+
+.code-change-body input {
+    width: 4.5rem;
+    padding: 4px 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 0.8rem;
+    text-align: center;
+}
+
+.code-msg {
+    margin: 8px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.code-msg.error { color: var(--red); }
+.code-msg.ok { color: var(--green); }
+
 /* ── Week navigation ─────────────────────────────────── */
 .week-nav {
     display: flex;

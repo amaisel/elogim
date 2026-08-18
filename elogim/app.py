@@ -6,6 +6,7 @@ from datetime import timedelta
 
 from flask import (
     Flask,
+    flash,
     g,
     jsonify,
     redirect,
@@ -598,6 +599,39 @@ def do_set_code():
         set_user_code(g.db, row["id"], request.form.get("code", ""))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    return redirect(url_for("index"))
+
+
+@app.route("/account/code", methods=["POST"])
+def change_my_code():
+    """Let a player change their own code.
+
+    Codes are stored only as hashes, so whoever sets one is the last person
+    who can ever read it. Without this route the admin who creates an account
+    is permanently the keeper of that player's code; with it they hand out a
+    throwaway at invite time and the player replaces it with one nobody else
+    knows.
+
+    The current code is required. A signed-in session left open on a shared
+    or borrowed phone is already enough to make picks as its owner — that is
+    the accepted trade for a family game — but it must not also be enough to
+    change the code and take the account for good.
+    """
+    try:
+        # Deliberately the sign-in path, so a wrong code here counts toward
+        # the same lockout rather than offering an unthrottled run at a
+        # 4-digit code from behind an open session.
+        authenticate(g.db, g.user["username"], request.form.get("current_code", ""))
+        set_user_code(g.db, g.user["id"], request.form.get("new_code", ""))
+    except ValueError as e:
+        flash(str(e), "code_error")
+        return redirect(url_for("index"))
+
+    # set_user_code bumps session_epoch to sign the player out everywhere,
+    # which is the point when a code changes -- but it would otherwise sign
+    # out the very session that asked for the change, so re-pin this one.
+    session["epoch"] = _col(get_user(g.db, g.user["id"]), "session_epoch", 0)
+    flash("Code changed. Any other device you were signed in on is now signed out.", "code_ok")
     return redirect(url_for("index"))
 
 

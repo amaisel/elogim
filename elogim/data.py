@@ -139,7 +139,8 @@ def _schema_statements() -> list[str]:
             created_at TEXT NOT NULL DEFAULT {now_default},
             pin_hash TEXT,
             failed_attempts INTEGER NOT NULL DEFAULT 0,
-            locked_until TEXT
+            locked_until TEXT,
+            session_epoch INTEGER NOT NULL DEFAULT 0
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -240,6 +241,7 @@ def _migrate_sqlite(db) -> None:
             # 0 rather than NULL.
             ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
             ("locked_until", "TEXT"),
+            ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if col not in user_cols:
                 db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
@@ -258,6 +260,9 @@ def init_db() -> None:
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
         )
         db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
+        db.execute(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 0"
+        )
     else:
         _migrate_sqlite(db)
 
@@ -331,8 +336,13 @@ def set_user_code(db, user_id: int, code: str) -> None:
 
     if not CODE_RE.match(code or ""):
         raise ValueError("Code must be exactly 4 digits.")
+    # Bumping session_epoch signs the player out of every device they are
+    # already on. Resetting someone's code is the lever you reach for when a
+    # device should lose access, and a year-long session cookie would
+    # otherwise ignore it completely.
     db.execute(
-        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL
+        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL,
+                            session_epoch = session_epoch + 1
            WHERE id = ?""",
         (generate_password_hash(code), user_id),
     )

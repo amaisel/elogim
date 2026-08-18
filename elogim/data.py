@@ -538,7 +538,12 @@ def get_week_games(
         if g.get("kickoff"):
             try:
                 ko = datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
-                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p")
+                # Server-rendered fallback only. Kickoffs are stored in UTC, so
+                # an evening ET game renders here on the FOLLOWING day; the
+                # label keeps that honest for the no-JS case. The template also
+                # emits the raw ISO timestamp in data-kickoff, and the browser
+                # rewrites this text into the viewer's own local timezone.
+                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p UTC")
             except (ValueError, TypeError):
                 g["kickoff_display"] = None
         else:

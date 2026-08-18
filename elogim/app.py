@@ -57,11 +57,30 @@ if not app.secret_key:
 # re-entering it on every visit is exactly the friction this replaces.
 app.permanent_session_lifetime = timedelta(days=365)
 
-# Optional comma-separated list of usernames allowed to use admin actions
-# (advance week, add game, manual scores). Empty = everyone (local play).
+# Comma-separated list of usernames allowed to use admin actions (advance
+# week, sync a week, add game, manual scores, manage the roster).
 ADMIN_USERS = {
     u.strip().lower() for u in os.environ.get("ELOGIM_ADMIN_USERS", "").split(",") if u.strip()
 }
+
+# An unset allowlist must NOT mean "everyone is an admin" on a real deploy:
+# ELOGIM_ADMIN_USERS is declared `sync: false` in render.yaml, so forgetting
+# to fill it in would otherwise hand every family member the buttons that
+# reset other people's sign-in codes and advance the week.
+#
+# It stays open for local play, where requiring configuration is pure
+# friction. "Local" is judged the same way the SECRET_KEY warning above
+# already judges it: a process with neither a real SECRET_KEY nor an external
+# database is a dev box, not a deployment.
+IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
+OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
+
+if not ADMIN_USERS and not IS_LOCAL:
+    log.warning(
+        "ELOGIM_ADMIN_USERS is not set on a production-like deploy — NO ONE has "
+        "admin access. Set it to a comma-separated list of usernames (e.g. "
+        "ELOGIM_ADMIN_USERS=Alex) and restart to restore the admin controls."
+    )
 
 # Optional token that lets an external cron (e.g. a GitHub Actions schedule)
 # hit POST /sync without a login: ?token=... or "Authorization: Bearer ...".
@@ -99,7 +118,7 @@ def before_request():
         if request.path.startswith("/api/"):
             return jsonify({"error": "Not logged in"}), 401
         return redirect(url_for("login"))
-    g.is_admin = not ADMIN_USERS or g.user["username"].lower() in ADMIN_USERS
+    g.is_admin = OPEN_ADMIN or g.user["username"].lower() in ADMIN_USERS
 
 
 @app.teardown_appcontext
@@ -148,7 +167,14 @@ def health():
 
 def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
-    from elogim.weeks import PHASE_PRESEASON, phase_for, week_label, week_title
+    from elogim.weeks import (
+        MAX_WEEK,
+        MIN_WEEK,
+        PHASE_PRESEASON,
+        phase_for,
+        week_label,
+        week_title,
+    )
 
     _, current_week = get_current_season_week(g.db)
     all_weeks = g.db.execute(
@@ -176,6 +202,10 @@ def _render_week(season: int, week: int | None = None):
         model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         weeks=weeks,
+        # Every week the admin's "Fetch" control may pull from ESPN. Unlike
+        # `weeks` (which only lists weeks that already have games, so an
+        # upcoming slate is unreachable), this spans the whole season.
+        syncable_weeks=[w for w in range(MIN_WEEK, MAX_WEEK + 1) if w != 0],
         seasons=get_available_seasons(g.db),
         teams=NFL_TEAMS,
         user=g.user,
@@ -216,7 +246,7 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         if espn_st not in (1, 2, 3):
             return  # offseason
         internal_week = espn_to_internal(espn_week, espn_st)
-        sync_scores(db, espn_season, internal_week, espn_st)
+        sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
     except Exception:
         log.exception("Stale-sync on page load failed")
@@ -291,7 +321,7 @@ def do_sync():
             return jsonify({"ok": True, "inserted": 0, "updated": 0, "completed": 0})
         internal_week = espn_to_internal(espn_week, espn_st)
 
-        result = sync_week(g.db, espn_season, internal_week, espn_st)
+        result = sync_week(g.db, espn_season, internal_week)
         _store_model_predictions(g.db, espn_season, internal_week)
         _update_elo_for_completed(g.db, espn_season, internal_week)
         snapshot_elo(g.db, espn_season, internal_week)
@@ -310,17 +340,32 @@ def do_sync():
 
 @app.route("/sync-week/<int(signed=True):week>", methods=["POST"])
 def do_sync_week(week):
-    """Sync a specific week's games from ESPN."""
+    """Sync one specific internal week's games from ESPN.
+
+    This is how anyone reaches an UPCOMING week: POST /sync exists to refresh
+    whatever week ESPN currently reports, which by kickoff day is usually a
+    slate that is already final and has nothing left to pick. `week` is our
+    internal numbering; the ESPN week and season type are derived from it.
+    """
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+
     from elogim.espn import sync_week
-    from elogim.weeks import internal_to_espn
+    from elogim.weeks import MAX_WEEK, MIN_WEEK
+
+    if not MIN_WEEK <= week <= MAX_WEEK or week == 0:
+        return jsonify({"error": f"Week {week} is not an NFL week"}), 400
 
     season, _ = get_current_season_week(g.db)
-    _, season_type = internal_to_espn(week)
 
     try:
-        result = sync_week(g.db, season, week, season_type)
+        result = sync_week(g.db, season, week)
+        # Same order as /sync: predictions are stored for the games that are
+        # still scheduled, so the model-comparison tiles are populated for
+        # exactly the week people are about to pick.
+        _store_model_predictions(g.db, season, week)
         _update_elo_for_completed(g.db, season, week)
-        return jsonify({"ok": True, **result})
+        return jsonify({"ok": True, "week": week, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

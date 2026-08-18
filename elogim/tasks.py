@@ -39,7 +39,7 @@ def poll_scores() -> None:
         if espn_st not in (1, 2, 3):
             return  # offseason, nothing to poll
         internal_week = espn_to_internal(espn_week, espn_st)
-        newly_completed = sync_scores(db, espn_season, internal_week, espn_st)
+        newly_completed = sync_scores(db, espn_season, internal_week)
 
         if newly_completed > 0:
             log.info("Poll: %d games completed in week %d", newly_completed, internal_week)

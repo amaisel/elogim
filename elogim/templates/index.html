@@ -78,19 +78,7 @@
         <div class="week-nav">
             {% for w in weeks %}
             <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}">
-                {%- if w <= 18 -%}
-                    Wk {{ w }}
-                {%- elif w == 19 -%}
-                    WC
-                {%- elif w == 20 -%}
-                    DIV
-                {%- elif w == 21 -%}
-                    CONF
-                {%- elif w == 22 -%}
-                    SB
-                {%- else -%}
-                    Wk {{ w }}
-                {%- endif -%}
+                {{ week_label(w) }}
             </a>
             {% endfor %}
         </div>
@@ -100,20 +88,20 @@
             <!-- Games Column -->
             <div>
                 <div class="section-title">
-                    {% if week <= 18 %}
-                        Week {{ week }} Matchups
-                    {% elif week == 19 %}
-                        Wild Card Round
-                    {% elif week == 20 %}
-                        Divisional Round
-                    {% elif week == 21 %}
-                        Conference Championships
-                    {% elif week == 22 %}
-                        Super Bowl
-                    {% else %}
-                        Week {{ week }}
-                    {% endif %}
-                    <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                    {{ week_title(week) }}
+                    <div class="section-tools">
+                        {% if is_admin %}
+                        <span class="week-picker" title="Pull any week's schedule from ESPN — including one that has no games here yet">
+                            <select id="sync-week-select" aria-label="Week to fetch from ESPN">
+                                {% for w in syncable_weeks %}
+                                <option value="{{ w }}" {{ 'selected' if w == week else '' }}>{{ week_label(w) }}</option>
+                                {% endfor %}
+                            </select>
+                            <button class="btn btn-sm btn-secondary" onclick="syncSpecificWeek()" id="sync-week-btn">Fetch</button>
+                        </span>
+                        {% endif %}
+                        <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                    </div>
                 </div>
 
                 {% if games %}
@@ -122,7 +110,7 @@
                         style="--away-color: {{ game.away_color }}; --home-color: {{ game.home_color }};">
                         {% if game.kickoff_display or game.is_neutral %}
                         <div class="game-kickoff">
-                            {{ game.kickoff_display or '' }}
+                            <span class="kickoff-time" data-kickoff="{{ game.kickoff or '' }}">{{ game.kickoff_display or '' }}</span>
                             {% if game.is_neutral %} &middot; Neutral Site{% endif %}
                             {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
                         </div>
@@ -273,8 +261,14 @@
                     {% endfor %}
                 {% else %}
                     <div class="empty-state">
-                        <p>No games scheduled for Week {{ week }}.</p>
-                        <p>Click <strong>Sync ESPN</strong> to fetch the current schedule.</p>
+                        <p>No games scheduled for {{ week_title(week) }}.</p>
+                        {% if is_admin %}
+                        <p>Pick a week above and click <strong>Fetch</strong> to pull its schedule
+                           from ESPN, or click <strong>Sync ESPN</strong> for whichever week the
+                           NFL is currently on.</p>
+                        {% else %}
+                        <p>An admin hasn't fetched this week's schedule yet.</p>
+                        {% endif %}
                     </div>
                 {% endif %}
 
@@ -290,7 +284,14 @@
 
             <!-- Sidebar -->
             <div>
-                <div class="section-title">Leaderboard</div>
+                <div class="section-title">
+                    {{ "Preseason Leaderboard" if is_preseason else "Leaderboard" }}
+                </div>
+                {% if is_preseason %}
+                <p class="login-hint">Preseason picks score here only — they don't
+                   carry into the regular season, and preseason results never move
+                   team Elo ratings.</p>
+                {% endif %}
                 <table class="ratings-table leaderboard-table">
                     <thead>
                         <tr>
@@ -366,23 +367,44 @@
                         </div>
                         <div class="action-row">
                             <label style="font-size:0.7rem; color:var(--text-muted)">Week:</label>
-                            <input type="number" name="week" value="{{ week }}" min="1" max="22"
+                            <input type="number" name="week" value="{{ week }}" min="-4" max="23"
                                 style="width:50px; padding:4px 6px; background:var(--bg); border:1px solid var(--border);
                                 border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem; text-align:center;">
                             <button type="submit" class="btn btn-sm btn-primary">Add</button>
                         </div>
                     </form>
                 </div>
-                <div class="actions-panel">
-                    <h3>Reset a PIN</h3>
-                    <form action="/reset-pin" method="POST">
-                        <div class="action-row">
-                            <input type="text" name="username" placeholder="Username" maxlength="24" required
-                                style="padding:4px 6px; background:var(--bg); border:1px solid var(--border);
-                                border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem;">
-                            <button type="submit" class="btn btn-sm btn-secondary">Reset</button>
-                        </div>
+                <div class="actions-panel players-panel">
+                    <div class="section-title">Players</div>
+                    <form method="POST" action="/players/add" class="week-actions">
+                        <input type="text" name="username" placeholder="Name" maxlength="24" required>
+                        <input type="text" name="code" inputmode="numeric" pattern="[0-9]{4}"
+                               maxlength="4" placeholder="4-digit code" required>
+                        <button type="submit" class="btn btn-secondary">Add Player</button>
                     </form>
+                    <table class="ratings-table">
+                        <tbody>
+                        {% for p in players %}
+                        <tr>
+                            <td>{{ p.username }}{% if p.locked %} <span class="rank-delta down">locked</span>{% endif %}</td>
+                            <td>
+                                <form method="POST" action="/players/set-code" style="display:inline">
+                                    <input type="hidden" name="username" value="{{ p.username }}">
+                                    <input type="text" name="code" inputmode="numeric" pattern="[0-9]{4}"
+                                           maxlength="4" placeholder="new code" required style="width:6rem">
+                                    <button type="submit" class="btn btn-sm btn-secondary">Set</button>
+                                </form>
+                                {% if p.locked %}
+                                <form method="POST" action="/players/unlock" style="display:inline">
+                                    <input type="hidden" name="username" value="{{ p.username }}">
+                                    <button type="submit" class="btn btn-sm btn-secondary">Unlock</button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
                 {% endif %}
             </div>
@@ -390,6 +412,25 @@
     </div>
 
     <script>
+        // Kickoffs are stored and rendered server-side in UTC, which shows an
+        // 8pm ET Thursday game as "Fri ... 12:00 AM". Rewrite each one into
+        // the viewer's OWN timezone so a family spread across zones each sees
+        // their own correct local day and time. The server text stays as the
+        // (UTC-labelled) fallback when JS is off.
+        (function() {
+            document.querySelectorAll('.kickoff-time[data-kickoff]').forEach(function(el) {
+                const iso = el.dataset.kickoff;
+                if (!iso) return;
+                const d = new Date(iso);
+                if (isNaN(d.getTime())) return;
+                el.textContent = d.toLocaleString(undefined, {
+                    weekday: 'short', month: 'short', day: 'numeric',
+                    hour: 'numeric', minute: '2-digit'
+                });
+                el.title = 'Kicks off ' + d.toLocaleString();
+            });
+        })();
+
         (function() {
             const cards = document.querySelectorAll('.game-card:not(.completed)');
             if (cards.length > 0) {
@@ -453,6 +494,37 @@
                     showToast('Failed to save pick', true);
                 }
             }, 300);
+        }
+
+        // Admin only: pull one SPECIFIC week from ESPN, including a week that
+        // has no games here yet — the only way to reach an upcoming slate,
+        // since /sync only refreshes whatever week ESPN is currently on.
+        async function syncSpecificWeek() {
+            const sel = document.getElementById('sync-week-select');
+            const btn = document.getElementById('sync-week-btn');
+            const week = sel.value;
+            const weekName = sel.options[sel.selectedIndex].text;
+            btn.disabled = true;
+            btn.textContent = 'Fetching...';
+            const reset = () => { btn.disabled = false; btn.textContent = 'Fetch'; };
+            try {
+                const res = await fetch('/sync-week/' + week, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Fetch failed', true);
+                    reset();
+                    return;
+                }
+                if (!data.inserted && !data.updated) {
+                    showToast('ESPN has no games for ' + weekName + ' yet', true);
+                    reset();
+                    return;
+                }
+                window.location.href = '/week/' + week;
+            } catch (e) {
+                showToast('Fetch failed: ' + e.message, true);
+                reset();
+            }
         }
 
         async function syncWeek() {

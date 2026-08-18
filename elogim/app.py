@@ -2,6 +2,7 @@
 
 import logging
 import os
+from datetime import timedelta
 
 from flask import (
     Flask,
@@ -17,23 +18,24 @@ from flask import (
 from elogim.data import (
     add_game,
     advance_week,
+    authenticate,
+    create_player,
     enter_score,
     get_available_seasons,
     get_current_season_week,
     get_db,
     get_leaderboard,
-    clear_user_pin,
-    get_or_create_user,
     get_scoreboard,
     get_team_ratings,
     get_user,
     get_week_games,
     init_db,
+    list_players,
     make_pick,
     set_setting,
-    set_user_pin,
-    verify_user_pin,
+    set_user_code,
     snapshot_elo,
+    unlock_user,
     NFL_TEAMS,
 )
 
@@ -51,14 +53,34 @@ if not app.secret_key:
     app.secret_key = "dev-only-insecure-key"
     log.warning("SECRET_KEY not set — using an insecure dev key. Set it in production!")
 
-# Optional shared invite code so only friends & family can sign up
-INVITE_CODE = os.environ.get("ELOGIM_INVITE_CODE", "")
+# Family devices stay signed in — the 4-digit code is the only gate, and
+# re-entering it on every visit is exactly the friction this replaces.
+app.permanent_session_lifetime = timedelta(days=365)
 
-# Optional comma-separated list of usernames allowed to use admin actions
-# (advance week, add game, manual scores). Empty = everyone (local play).
+# Comma-separated list of usernames allowed to use admin actions (advance
+# week, sync a week, add game, manual scores, manage the roster).
 ADMIN_USERS = {
     u.strip().lower() for u in os.environ.get("ELOGIM_ADMIN_USERS", "").split(",") if u.strip()
 }
+
+# An unset allowlist must NOT mean "everyone is an admin" on a real deploy:
+# ELOGIM_ADMIN_USERS is declared `sync: false` in render.yaml, so forgetting
+# to fill it in would otherwise hand every family member the buttons that
+# reset other people's sign-in codes and advance the week.
+#
+# It stays open for local play, where requiring configuration is pure
+# friction. "Local" is judged the same way the SECRET_KEY warning above
+# already judges it: a process with neither a real SECRET_KEY nor an external
+# database is a dev box, not a deployment.
+IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
+OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
+
+if not ADMIN_USERS and not IS_LOCAL:
+    log.warning(
+        "ELOGIM_ADMIN_USERS is not set on a production-like deploy — NO ONE has "
+        "admin access. Set it to a comma-separated list of usernames (e.g. "
+        "ELOGIM_ADMIN_USERS=Alex) and restart to restore the admin controls."
+    )
 
 # Optional token that lets an external cron (e.g. a GitHub Actions schedule)
 # hit POST /sync without a login: ?token=... or "Authorization: Bearer ...".
@@ -96,7 +118,7 @@ def before_request():
         if request.path.startswith("/api/"):
             return jsonify({"error": "Not logged in"}), 401
         return redirect(url_for("login"))
-    g.is_admin = not ADMIN_USERS or g.user["username"].lower() in ADMIN_USERS
+    g.is_admin = OPEN_ADMIN or g.user["username"].lower() in ADMIN_USERS
 
 
 @app.teardown_appcontext
@@ -109,29 +131,27 @@ def close_db(exception):
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
-    if request.method == "POST":
-        username = request.form.get("username", "").strip()
-        code = request.form.get("invite_code", "").strip()
-        pin = request.form.get("pin", "")
-        if INVITE_CODE and code != INVITE_CODE:
-            error = "Wrong invite code."
-        else:
-            db = get_db()
+    db = get_db()
+    try:
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            code = request.form.get("code", "")
             try:
-                user = get_or_create_user(db, username)
-                if not user.get("pin_hash"):
-                    # New (or pre-PIN) name: this sign-in claims it.
-                    set_user_pin(db, user["id"], pin)
-                elif not verify_user_pin(user, pin):
-                    raise ValueError("Wrong PIN for this name.")
+                user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
                 session.permanent = True
                 return redirect(url_for("index"))
             except ValueError as e:
                 error = str(e)
-            finally:
-                db.close()
-    return render_template("login.html", error=error, needs_code=bool(INVITE_CODE))
+
+        return render_template(
+            "login.html",
+            error=error,
+            players=list_players(db),
+            selected=request.args.get("name") or request.form.get("username", ""),
+        )
+    finally:
+        db.close()
 
 
 @app.route("/logout", methods=["POST"])
@@ -147,6 +167,14 @@ def health():
 
 def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
+    from elogim.weeks import (
+        MAX_WEEK,
+        MIN_WEEK,
+        PHASE_PRESEASON,
+        phase_for,
+        week_label,
+        week_title,
+    )
 
     _, current_week = get_current_season_week(g.db)
     all_weeks = g.db.execute(
@@ -154,24 +182,35 @@ def _render_week(season: int, week: int | None = None):
     ).fetchall()
     weeks = [r["week"] for r in all_weeks]
     if week is None:
-        week = weeks[0] if weeks else 1
+        week = current_week if current_week in weeks else (weeks[0] if weeks else 1)
+
+    phase = phase_for(week)
 
     return render_template(
         "index.html",
         season=season,
         week=week,
         current_week=current_week,
+        phase=phase,
+        is_preseason=phase == PHASE_PRESEASON,
+        week_label=week_label,
+        week_title=week_title,
         games=get_week_games(g.db, season, week, g.user["id"]),
         ratings=get_team_ratings(g.db),
-        scoreboard=get_scoreboard(g.db, season, g.user["id"]),
-        leaderboard=get_leaderboard(g.db, season),
-        model_accuracy=get_model_accuracy(g.db, season),
+        scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
+        leaderboard=get_leaderboard(g.db, season, phase=phase),
+        model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         weeks=weeks,
+        # Every week the admin's "Fetch" control may pull from ESPN. Unlike
+        # `weeks` (which only lists weeks that already have games, so an
+        # upcoming slate is unreachable), this spans the whole season.
+        syncable_weeks=[w for w in range(MIN_WEEK, MAX_WEEK + 1) if w != 0],
         seasons=get_available_seasons(g.db),
         teams=NFL_TEAMS,
         user=g.user,
         is_admin=g.is_admin,
+        players=list_players(g.db),
     )
 
 
@@ -201,15 +240,13 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
 
     try:
         from elogim.espn import get_current_nfl_week, sync_scores
+        from elogim.weeks import espn_to_internal
 
         espn_season, espn_week, espn_st = get_current_nfl_week()
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
+        if espn_st not in (1, 2, 3):
             return  # offseason
-        sync_scores(db, espn_season, internal_week, espn_st)
+        internal_week = espn_to_internal(espn_week, espn_st)
+        sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
     except Exception:
         log.exception("Stale-sync on page load failed")
@@ -222,7 +259,7 @@ def index():
     return _render_week(season, week)
 
 
-@app.route("/week/<int:week>")
+@app.route("/week/<int(signed=True):week>")
 def view_week(week):
     season, _ = get_current_season_week(g.db)
     return _render_week(season, week)
@@ -273,23 +310,18 @@ def submit_score():
 def do_sync():
     """Sync current week's games from ESPN and update Elo for completed games."""
     from elogim.espn import sync_week, get_current_nfl_week
+    from elogim.weeks import espn_to_internal
 
     season, week = get_current_season_week(g.db)
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
+        if espn_st not in (1, 2, 3):
+            # True offseason — nothing live to sync.
+            return jsonify({"ok": True, "inserted": 0, "updated": 0, "completed": 0})
+        internal_week = espn_to_internal(espn_week, espn_st)
 
-        # Map ESPN week to our internal numbering
-        if espn_st == 2:
-            internal_week = espn_week
-        elif espn_st == 3:
-            internal_week = espn_week + 18
-        else:
-            # Offseason / preseason: show week 1 of next season
-            internal_week = 1
-            espn_st = 2
-
-        result = sync_week(g.db, espn_season, internal_week, espn_st)
+        result = sync_week(g.db, espn_season, internal_week)
         _store_model_predictions(g.db, espn_season, internal_week)
         _update_elo_for_completed(g.db, espn_season, internal_week)
         snapshot_elo(g.db, espn_season, internal_week)
@@ -306,19 +338,34 @@ def do_sync():
         return jsonify({"error": str(e)}), 500
 
 
-@app.route("/sync-week/<int:week>", methods=["POST"])
+@app.route("/sync-week/<int(signed=True):week>", methods=["POST"])
 def do_sync_week(week):
-    """Sync a specific week's games from ESPN."""
+    """Sync one specific internal week's games from ESPN.
+
+    This is how anyone reaches an UPCOMING week: POST /sync exists to refresh
+    whatever week ESPN currently reports, which by kickoff day is usually a
+    slate that is already final and has nothing left to pick. `week` is our
+    internal numbering; the ESPN week and season type are derived from it.
+    """
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+
     from elogim.espn import sync_week
+    from elogim.weeks import MAX_WEEK, MIN_WEEK
+
+    if not MIN_WEEK <= week <= MAX_WEEK or week == 0:
+        return jsonify({"error": f"Week {week} is not an NFL week"}), 400
 
     season, _ = get_current_season_week(g.db)
-    season_type = 2 if week <= 18 else 3
-    espn_week = week if week <= 18 else week - 18
 
     try:
-        result = sync_week(g.db, season, espn_week, season_type)
+        result = sync_week(g.db, season, week)
+        # Same order as /sync: predictions are stored for the games that are
+        # still scheduled, so the model-comparison tiles are populated for
+        # exactly the week people are about to pick.
+        _store_model_predictions(g.db, season, week)
         _update_elo_for_completed(g.db, season, week)
-        return jsonify({"ok": True, **result})
+        return jsonify({"ok": True, "week": week, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -350,7 +397,8 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
     games = db.execute(
         """SELECT g.* FROM games g
            WHERE g.season = ? AND g.week = ? AND g.completed = 1
-           AND g.home_score IS NOT NULL AND g.elo_applied = 0""",
+           AND g.home_score IS NOT NULL AND g.elo_applied = 0
+           AND g.season_type != 1""",
         (season, week),
     ).fetchall()
 
@@ -399,13 +447,40 @@ def do_add_game():
     return redirect(url_for("index"))
 
 
-@app.route("/reset-pin", methods=["POST"])
-def do_reset_pin():
+@app.route("/players/add", methods=["POST"])
+def do_add_player():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+    try:
+        create_player(g.db, request.form.get("username", ""), request.form.get("code", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return redirect(url_for("index"))
+
+
+@app.route("/players/set-code", methods=["POST"])
+def do_set_code():
     if not g.is_admin:
         return jsonify({"error": "Admin only"}), 403
     username = request.form.get("username", "").strip()
-    if not clear_user_pin(g.db, username):
-        return jsonify({"error": "No such user"}), 404
+    row = g.db.execute(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
+    ).fetchone()
+    if row is None:
+        return jsonify({"error": "No such player"}), 404
+    try:
+        set_user_code(g.db, row["id"], request.form.get("code", ""))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return redirect(url_for("index"))
+
+
+@app.route("/players/unlock", methods=["POST"])
+def do_unlock_player():
+    if not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
+    if not unlock_user(g.db, request.form.get("username", "")):
+        return jsonify({"error": "No such player"}), 404
     return redirect(url_for("index"))
 
 

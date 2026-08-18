@@ -3,10 +3,11 @@
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
+from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR, SUPER_BOWL_WEEK, season_type_for
 
 DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 
@@ -15,6 +16,12 @@ DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$")
+
+# Sign-in codes are exactly 4 digits, stored only as a werkzeug hash.
+CODE_RE = re.compile(r"^\d{4}$")
+
+MAX_FAILED_ATTEMPTS = 10
+LOCKOUT_MINUTES = 15
 
 
 def is_postgres() -> bool:
@@ -130,7 +137,9 @@ def _schema_statements() -> list[str]:
             id {id_pk},
             username {username_col},
             created_at TEXT NOT NULL DEFAULT {now_default},
-            pin_hash TEXT
+            pin_hash TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0,
+            locked_until TEXT
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -224,8 +233,16 @@ def _migrate_sqlite(db) -> None:
         db.execute("UPDATE games SET elo_applied = 1 WHERE completed = 1")
 
     user_cols = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
-    if user_cols and "pin_hash" not in user_cols:
-        db.execute("ALTER TABLE users ADD COLUMN pin_hash TEXT")
+    if user_cols:
+        for col, defn in [
+            ("pin_hash", "TEXT"),
+            # SQLite backfills existing rows with the DEFAULT, so they land on
+            # 0 rather than NULL.
+            ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("locked_until", "TEXT"),
+        ]:
+            if col not in user_cols:
+                db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
 
 
 def init_db() -> None:
@@ -235,6 +252,12 @@ def init_db() -> None:
 
     if is_postgres():
         db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT")
+        # Postgres fills existing rows with the DEFAULT when adding a NOT NULL
+        # column, so live accounts end up at 0 attempts rather than NULL.
+        db.execute(
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
     else:
         _migrate_sqlite(db)
 
@@ -275,31 +298,160 @@ def get_or_create_user(db, username: str) -> dict:
     return dict(row)
 
 
-def set_user_pin(db, user_id: int, pin: str) -> None:
-    """Hash and store a user's PIN (4-64 characters, any kind)."""
+def _col(row, key, default=None):
+    """Read a column from either a sqlite3.Row or a dict.
+
+    sqlite3.Row has no .get(), so anything that may be handed a raw row must
+    go through here rather than assuming a dict."""
+    if row is None:
+        return default
+    try:
+        keys = row.keys()
+    except AttributeError:
+        return default
+    return row[key] if key in keys else default
+
+
+def set_user_code(db, user_id: int, code: str) -> None:
+    """Hash and store a player's 4-digit code, clearing any lockout."""
     from werkzeug.security import generate_password_hash
 
-    if not 4 <= len(pin) <= 64:
-        raise ValueError("PIN must be 4-64 characters.")
+    if not CODE_RE.match(code or ""):
+        raise ValueError("Code must be exactly 4 digits.")
     db.execute(
-        "UPDATE users SET pin_hash = ? WHERE id = ?",
-        (generate_password_hash(pin), user_id),
+        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL
+           WHERE id = ?""",
+        (generate_password_hash(code), user_id),
     )
     db.commit()
 
 
-def verify_user_pin(user: dict, pin: str) -> bool:
+def verify_user_code(user, code: str) -> bool:
     from werkzeug.security import check_password_hash
 
-    return bool(user.get("pin_hash")) and check_password_hash(user["pin_hash"], pin)
+    stored = _col(user, "pin_hash")
+    return bool(stored) and check_password_hash(stored, code or "")
 
 
-def clear_user_pin(db, username: str) -> bool:
-    """Remove a user's PIN so they can claim a new one. Returns False if
-    no such user exists."""
+def create_player(db, username: str, code: str) -> dict:
+    """Create a roster entry. Raises ValueError on a bad name, a bad code,
+    or a name that already exists."""
+    from werkzeug.security import generate_password_hash
+
+    username = (username or "").strip()
+    if not USERNAME_RE.match(username):
+        raise ValueError("Name must be 1-24 characters: letters, numbers, spaces, . _ -")
+    if not CODE_RE.match(code or ""):
+        raise ValueError("Code must be exactly 4 digits.")
+
+    existing = db.execute(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
+    ).fetchone()
+    if existing is not None:
+        raise ValueError(f"{username} is already on the roster.")
+
+    # Name and code go in together: a half-created player with a NULL pin_hash
+    # would be a roster entry nobody can sign in as, holding the name hostage.
     row = db.execute(
-        "UPDATE users SET pin_hash = NULL WHERE LOWER(username) = LOWER(?) RETURNING id",
-        (username,),
+        "INSERT INTO users (username, pin_hash) VALUES (?, ?) RETURNING *",
+        (username, generate_password_hash(code)),
+    ).fetchone()
+    db.commit()
+    return dict(row)
+
+
+def _is_locked(user) -> bool:
+    """True while a player is inside their lockout window.
+
+    Tolerates NULL, malformed and offset-less values: the stored column is
+    plain TEXT, so it must never be able to raise."""
+    locked_until = _col(user, "locked_until")
+    if not locked_until:
+        return False
+    if isinstance(locked_until, datetime):
+        until = locked_until
+    else:
+        try:
+            until = datetime.fromisoformat(str(locked_until))
+        except (ValueError, TypeError):
+            return False
+    if until.tzinfo is None:
+        # Everything we write is UTC; assume that for anything else too, so
+        # the comparison below stays timezone-aware on both engines.
+        until = until.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) < until
+
+
+def list_players(db) -> list[dict]:
+    """The roster, for the sign-in name picker and the admin panel."""
+    rows = db.execute(
+        "SELECT id, username, failed_attempts, locked_until FROM users ORDER BY LOWER(username)"
+    ).fetchall()
+    return [
+        {"id": r["id"], "username": r["username"], "locked": _is_locked(r)}
+        for r in rows
+    ]
+
+
+def authenticate(db, username: str, code: str) -> dict:
+    """Verify a roster name and 4-digit code.
+
+    Never creates accounts — an unknown name is an error, so nobody can typo
+    themselves onto the roster. Raises ValueError on any failure.
+    """
+    row = db.execute(
+        "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", ((username or "").strip(),)
+    ).fetchone()
+    if row is None:
+        raise ValueError("That name isn't on the roster.")
+    user = dict(row)
+
+    if _is_locked(user):
+        raise ValueError(f"Too many wrong codes. Try again in {LOCKOUT_MINUTES} minutes.")
+
+    if _col(user, "locked_until") is not None:
+        # A stale lock: the window has passed (or the stored value is garbage).
+        # Clear the counter too, so the player gets a full fresh allowance —
+        # leaving it at the cap would let one typo re-lock them immediately,
+        # every time, which is the opposite of a 15-minute lockout.
+        db.execute(
+            "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+            (user["id"],),
+        )
+        db.commit()
+        user["failed_attempts"] = 0
+        user["locked_until"] = None
+
+    if not verify_user_code(user, code):
+        attempts = (user.get("failed_attempts") or 0) + 1
+        locked_until = None
+        if attempts >= MAX_FAILED_ATTEMPTS:
+            locked_until = (
+                datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+            ).isoformat()
+        db.execute(
+            "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?",
+            (attempts, locked_until, user["id"]),
+        )
+        db.commit()
+        raise ValueError("Wrong code.")
+
+    db.execute(
+        "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+        (user["id"],),
+    )
+    db.commit()
+    user["failed_attempts"] = 0
+    user["locked_until"] = None
+    return user
+
+
+def unlock_user(db, username: str) -> bool:
+    """Clear a lockout. Returns False if no such player exists."""
+    row = db.execute(
+        """UPDATE users SET failed_attempts = 0, locked_until = NULL
+           WHERE LOWER(username) = LOWER(?) RETURNING id""",
+        ((username or "").strip(),),
     ).fetchone()
     db.commit()
     return row is not None
@@ -386,7 +538,12 @@ def get_week_games(
         if g.get("kickoff"):
             try:
                 ko = datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
-                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p")
+                # Server-rendered fallback only. Kickoffs are stored in UTC, so
+                # an evening ET game renders here on the FOLLOWING day; the
+                # label keeps that honest for the no-JS case. The template also
+                # emits the raw ISO timestamp in data-kickoff, and the browser
+                # rewrites this text into the viewer's own local timezone.
+                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p UTC")
             except (ValueError, TypeError):
                 g["kickoff_display"] = None
         else:
@@ -463,6 +620,13 @@ def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
         (home_score, away_score, game_id),
     )
 
+    # Preseason results are noise (starters barely play) and must never move
+    # team ratings. Record the score, skip the Elo update.
+    season_type = game["season_type"] if "season_type" in game.keys() else 2
+    if season_type == 1:
+        db.commit()
+        return
+
     home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
     away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]
     is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
@@ -482,12 +646,23 @@ def brier_points(prob: float, outcome: float) -> float:
     return 25.0 - 100.0 * (prob - outcome) ** 2
 
 
-def get_scoreboard(db, season: int, user_id: int | None = None) -> dict:
-    """Get a user's scoring for the season using 538 Brier points."""
+def phase_clause(phase: str, alias: str = "g") -> str:
+    """SQL fragment restricting games to one scoring phase.
+
+    Preseason (season_type 1) scores on its own board; the regular board
+    covers the regular season and playoffs together.
+    """
+    if phase == PHASE_PRESEASON:
+        return f"AND {alias}.season_type = 1"
+    return f"AND {alias}.season_type >= 2"
+
+
+def get_scoreboard(db, season: int, user_id: int | None = None, phase: str = PHASE_REGULAR) -> dict:
+    """Get a user's scoring for one phase of a season using 538 Brier points."""
     games = db.execute(
         "SELECT g.*, p.picked_team, p.home_prob AS user_home_prob "
         "FROM games g LEFT JOIN picks p ON g.id = p.game_id AND p.user_id = ? "
-        "WHERE g.season = ? AND g.completed = 1",
+        f"WHERE g.season = ? AND g.completed = 1 {phase_clause(phase)}",
         (user_id, season),
     ).fetchall()
 
@@ -516,15 +691,16 @@ def get_scoreboard(db, season: int, user_id: int | None = None) -> dict:
     }
 
 
-def get_leaderboard(db, season: int) -> list[dict]:
-    """Rank all users by 538 Brier points for a season, tagged with each
-    player's rank movement since the most recently completed week."""
+def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
+    """Rank all users by 538 Brier points for one phase of a season, tagged
+    with each player's rank movement since the most recently completed week."""
     rows = db.execute(
-        """SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
+        f"""SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
            FROM users u
            LEFT JOIN picks p ON p.user_id = u.id
            LEFT JOIN games g ON g.id = p.game_id
-               AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL""",
+               AND g.season = ? AND g.completed = 1 AND g.home_score IS NOT NULL
+               {phase_clause(phase)}""",
         (season,),
     ).fetchall()
 
@@ -575,21 +751,37 @@ def advance_week(db) -> None:
     if incomplete > 0:
         raise ValueError(f"Cannot advance: {incomplete} games still incomplete in week {week}")
 
-    # Check if there are games in the next week
-    next_week_games = db.execute(
-        "SELECT COUNT(*) AS c FROM games WHERE season = ? AND week = ?",
-        (season, week + 1),
-    ).fetchone()["c"]
+    # Find the next week in this season that actually has games. Skipping to
+    # the next *populated* week matters because week 0 is never used and the
+    # Pro Bowl week is always empty (its AFC/NFC teams are filtered out).
+    next_row = db.execute(
+        "SELECT MIN(week) AS w FROM games WHERE season = ? AND week > ?",
+        (season, week),
+    ).fetchone()
+    next_week = next_row["w"] if next_row else None
 
-    if next_week_games > 0:
-        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(week + 1),))
-    else:
-        # No more weeks in this season — advance to next season
-        db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
-        db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
-        for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
-            new_elo = regress_to_mean(team["elo"])
-            db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
+    if next_week is not None:
+        db.execute("UPDATE settings SET value = ? WHERE key = 'current_week'", (str(next_week),))
+        db.commit()
+        return
+
+    # Nothing later in this season. Only the Super Bowl genuinely ends the
+    # season. Anywhere else — an unsynced regular-season week, the
+    # preseason/regular boundary, an unsynced playoff round, or the
+    # always-empty Pro Bowl week — an empty "next week" only means ESPN has
+    # not been synced that far yet, and rolling over would wrongly regress
+    # every team's Elo toward the mean.
+    if week < SUPER_BOWL_WEEK:
+        raise ValueError(
+            f"No games after week {week} in season {season}. "
+            "Sync from ESPN before advancing."
+        )
+
+    db.execute("UPDATE settings SET value = ? WHERE key = 'current_season'", (str(season + 1),))
+    db.execute("UPDATE settings SET value = '1' WHERE key = 'current_week'")
+    for team in db.execute("SELECT abbr, elo FROM teams").fetchall():
+        new_elo = regress_to_mean(team["elo"])
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_elo, team["abbr"]))
 
     db.commit()
 
@@ -616,9 +808,17 @@ def get_available_seasons(db) -> list[int]:
 
 
 def add_game(db, season: int, week: int, home: str, away: str) -> int:
+    """Add a manually-entered game.
+
+    season_type is derived from the week rather than left to the column
+    default: a game added at a preseason week must carry season_type = 1, or
+    it would move team Elo and score on the regular leaderboard while being
+    displayed under the preseason.
+    """
     row = db.execute(
-        "INSERT INTO games (season, week, home_team, away_team) VALUES (?, ?, ?, ?) RETURNING id",
-        (season, week, home, away),
+        """INSERT INTO games (season, week, home_team, away_team, season_type)
+           VALUES (?, ?, ?, ?, ?) RETURNING id""",
+        (season, week, home, away, season_type_for(week)),
     ).fetchone()
     db.commit()
     return row["id"]

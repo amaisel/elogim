@@ -89,7 +89,19 @@
             <div>
                 <div class="section-title">
                     {{ week_title(week) }}
-                    <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                    <div class="section-tools">
+                        {% if is_admin %}
+                        <span class="week-picker" title="Pull any week's schedule from ESPN — including one that has no games here yet">
+                            <select id="sync-week-select" aria-label="Week to fetch from ESPN">
+                                {% for w in syncable_weeks %}
+                                <option value="{{ w }}" {{ 'selected' if w == week else '' }}>{{ week_label(w) }}</option>
+                                {% endfor %}
+                            </select>
+                            <button class="btn btn-sm btn-secondary" onclick="syncSpecificWeek()" id="sync-week-btn">Fetch</button>
+                        </span>
+                        {% endif %}
+                        <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                    </div>
                 </div>
 
                 {% if games %}
@@ -98,7 +110,7 @@
                         style="--away-color: {{ game.away_color }}; --home-color: {{ game.home_color }};">
                         {% if game.kickoff_display or game.is_neutral %}
                         <div class="game-kickoff">
-                            {{ game.kickoff_display or '' }}
+                            <span class="kickoff-time" data-kickoff="{{ game.kickoff or '' }}">{{ game.kickoff_display or '' }}</span>
                             {% if game.is_neutral %} &middot; Neutral Site{% endif %}
                             {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
                         </div>
@@ -249,8 +261,14 @@
                     {% endfor %}
                 {% else %}
                     <div class="empty-state">
-                        <p>No games scheduled for Week {{ week }}.</p>
-                        <p>Click <strong>Sync ESPN</strong> to fetch the current schedule.</p>
+                        <p>No games scheduled for {{ week_title(week) }}.</p>
+                        {% if is_admin %}
+                        <p>Pick a week above and click <strong>Fetch</strong> to pull its schedule
+                           from ESPN, or click <strong>Sync ESPN</strong> for whichever week the
+                           NFL is currently on.</p>
+                        {% else %}
+                        <p>An admin hasn't fetched this week's schedule yet.</p>
+                        {% endif %}
                     </div>
                 {% endif %}
 
@@ -394,6 +412,25 @@
     </div>
 
     <script>
+        // Kickoffs are stored and rendered server-side in UTC, which shows an
+        // 8pm ET Thursday game as "Fri ... 12:00 AM". Rewrite each one into
+        // the viewer's OWN timezone so a family spread across zones each sees
+        // their own correct local day and time. The server text stays as the
+        // (UTC-labelled) fallback when JS is off.
+        (function() {
+            document.querySelectorAll('.kickoff-time[data-kickoff]').forEach(function(el) {
+                const iso = el.dataset.kickoff;
+                if (!iso) return;
+                const d = new Date(iso);
+                if (isNaN(d.getTime())) return;
+                el.textContent = d.toLocaleString(undefined, {
+                    weekday: 'short', month: 'short', day: 'numeric',
+                    hour: 'numeric', minute: '2-digit'
+                });
+                el.title = 'Kicks off ' + d.toLocaleString();
+            });
+        })();
+
         (function() {
             const cards = document.querySelectorAll('.game-card:not(.completed)');
             if (cards.length > 0) {
@@ -457,6 +494,37 @@
                     showToast('Failed to save pick', true);
                 }
             }, 300);
+        }
+
+        // Admin only: pull one SPECIFIC week from ESPN, including a week that
+        // has no games here yet — the only way to reach an upcoming slate,
+        // since /sync only refreshes whatever week ESPN is currently on.
+        async function syncSpecificWeek() {
+            const sel = document.getElementById('sync-week-select');
+            const btn = document.getElementById('sync-week-btn');
+            const week = sel.value;
+            const weekName = sel.options[sel.selectedIndex].text;
+            btn.disabled = true;
+            btn.textContent = 'Fetching...';
+            const reset = () => { btn.disabled = false; btn.textContent = 'Fetch'; };
+            try {
+                const res = await fetch('/sync-week/' + week, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.error || 'Fetch failed', true);
+                    reset();
+                    return;
+                }
+                if (!data.inserted && !data.updated) {
+                    showToast('ESPN has no games for ' + weekName + ' yet', true);
+                    reset();
+                    return;
+                }
+                window.location.href = '/week/' + week;
+            } catch (e) {
+                showToast('Fetch failed: ' + e.message, true);
+                reset();
+            }
         }
 
         async function syncWeek() {

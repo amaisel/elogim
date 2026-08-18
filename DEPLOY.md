@@ -13,9 +13,33 @@ The app is a single Flask process. It speaks two database dialects:
 | `SECRET_KEY` | **Yes, in production** | Signs session cookies. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
-| `ELOGIM_ADMIN_USERS` | Optional | Comma-separated usernames that can advance weeks, add games, enter manual scores, and manage the player roster. Unset = everyone can |
+| `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `POST /sync?token=...` without logging in (used by the GitHub Actions workflow) |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
+
+## Admin access
+
+`ELOGIM_ADMIN_USERS` is a comma-separated allowlist of usernames (matched
+case-insensitively) that may advance the week, fetch a week's schedule from
+ESPN, add games, enter manual scores, and add players / reset their sign-in
+codes / clear lockouts. Everyone else sees the picks and the boards but none
+of those controls.
+
+What happens when it is **not** set depends on where the app is running:
+
+| Environment | Detected by | Blank `ELOGIM_ADMIN_USERS` means |
+|---|---|---|
+| Local / dev | neither `SECRET_KEY` nor `DATABASE_URL` is set | **everyone is an admin** — zero-config local play still works |
+| Production-like | either `SECRET_KEY` or `DATABASE_URL` is set | **nobody is an admin**, and a warning is logged at startup |
+
+The safe default matters because `render.yaml` declares the variable with
+`sync: false`, so it has to be filled in by hand in the dashboard. If it were
+ever left blank, the open default would hand every family member the button
+that resets other people's sign-in codes.
+
+If you lock yourself out of the admin controls, set `ELOGIM_ADMIN_USERS` to
+your username and restart. The roster CLI (`python -m elogim.roster`) works
+regardless and is the recovery hatch for sign-in itself.
 
 ## Option A: Render + Neon — $0/month (recommended)
 
@@ -115,7 +139,11 @@ python -m elogim.roster "Alex" 1234
    username that's also listed in `ELOGIM_ADMIN_USERS` so you land with
    admin controls.
 2. Open the site and sign in with that name and 4-digit code.
-3. Click **Sync ESPN** to pull the current week's real schedule.
+3. Click **Sync ESPN** to pull whichever week the NFL is currently on.
+   To pull a week the NFL hasn't reached yet — the upcoming slate people
+   still have picks to make on — choose it in the week dropdown next to
+   that button and click **Fetch**. It appears in the week nav afterwards;
+   **Advance to Next Week** makes it the week everyone lands on.
 4. Add everyone else from the **Players** panel on the main page — each
    gets a name and a 4-digit code you set for them. Share the URL; players
    sign in with their name and that code.

@@ -23,6 +23,11 @@ POSTSEASON_OFFSET = 18
 # season may legitimately roll over.
 SUPER_BOWL_WEEK = POSTSEASON_OFFSET + 5
 
+# The full range of internal weeks, Hall of Fame game through Super Bowl.
+# Week 0 is inside the range but never used.
+MIN_WEEK = -4
+MAX_WEEK = SUPER_BOWL_WEEK
+
 PHASE_PRESEASON = "preseason"
 PHASE_REGULAR = "regular"
 

@@ -204,24 +204,6 @@ header.topbar {
     flex-wrap: wrap;
 }
 
-.week-picker {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.week-picker select {
-    padding: 4px 6px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--text);
-    font-family: var(--body);
-    font-size: 0.75rem;
-    letter-spacing: 0;
-    text-transform: none;
-}
-
 /* ── Week navigation ─────────────────────────────────── */
 .week-nav {
     display: flex;

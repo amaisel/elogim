@@ -90,17 +90,8 @@
                 <div class="section-title">
                     {{ week_title(week) }}
                     <div class="section-tools">
-                        {% if is_admin %}
-                        <span class="week-picker" title="Pull any week's schedule from ESPN — including one that has no games here yet">
-                            <select id="sync-week-select" aria-label="Week to fetch from ESPN">
-                                {% for w in syncable_weeks %}
-                                <option value="{{ w }}" {{ 'selected' if w == week else '' }}>{{ week_label(w) }}</option>
-                                {% endfor %}
-                            </select>
-                            <button class="btn btn-sm btn-secondary" onclick="syncSpecificWeek()" id="sync-week-btn">Fetch</button>
-                        </span>
-                        {% endif %}
-                        <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn">Sync ESPN</button>
+                        <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn"
+                                title="Catch up from ESPN: past results, this week's scores, and next week's schedule">Sync ESPN</button>
                     </div>
                 </div>
 
@@ -263,9 +254,8 @@
                     <div class="empty-state">
                         <p>No games scheduled for {{ week_name(week) }}.</p>
                         {% if is_admin %}
-                        <p>Pick a week above and click <strong>Fetch</strong> to pull its schedule
-                           from ESPN, or click <strong>Sync ESPN</strong> for whichever week the
-                           NFL is currently on.</p>
+                        <p>Click <strong>Sync ESPN</strong> to pull this season's results,
+                           the week in progress, and next week's schedule.</p>
                         {% else %}
                         <p>An admin hasn't fetched this week's schedule yet.</p>
                         {% endif %}
@@ -496,56 +486,41 @@
             }, 300);
         }
 
-        // Admin only: pull one SPECIFIC week from ESPN, including a week that
-        // has no games here yet — the only way to reach an upcoming slate,
-        // since /sync only refreshes whatever week ESPN is currently on.
-        async function syncSpecificWeek() {
-            const sel = document.getElementById('sync-week-select');
-            const btn = document.getElementById('sync-week-btn');
-            const week = sel.value;
-            const weekName = sel.options[sel.selectedIndex].text;
-            btn.disabled = true;
-            btn.textContent = 'Fetching...';
-            const reset = () => { btn.disabled = false; btn.textContent = 'Fetch'; };
-            try {
-                const res = await fetch('/sync-week/' + week, { method: 'POST' });
-                const data = await res.json();
-                if (!res.ok) {
-                    showToast(data.error || 'Fetch failed', true);
-                    reset();
-                    return;
-                }
-                if (!data.inserted && !data.updated) {
-                    showToast('ESPN has no games for ' + weekName + ' yet', true);
-                    reset();
-                    return;
-                }
-                window.location.href = '/week/' + week;
-            } catch (e) {
-                showToast('Fetch failed: ' + e.message, true);
-                reset();
-            }
-        }
-
+        // Catches the whole season up: past results, the week in progress,
+        // and next week's schedule. The server pulls a bounded number of
+        // missing weeks per request so none of them runs long enough to time
+        // out, and reports how many are still outstanding — so keep asking
+        // until it says none, with a hard stop rather than a loop that a
+        // server which never drains the backlog could spin in forever.
         async function syncWeek() {
             const btn = document.getElementById('sync-btn');
             btn.disabled = true;
             btn.textContent = 'Syncing...';
-            try {
-                const res = await fetch('/sync', { method: 'POST' });
-                const data = await res.json();
-                if (res.ok) {
-                    location.reload();
-                } else {
-                    showToast(data.error || 'Sync failed', true);
-                    btn.disabled = false;
-                    btn.textContent = 'Sync ESPN';
-                }
-            } catch (e) {
-                showToast('Sync failed: ' + e.message, true);
+            const fail = (msg) => {
+                showToast(msg, true);
                 btn.disabled = false;
                 btn.textContent = 'Sync ESPN';
+            };
+            for (let pass = 0; pass < 12; pass++) {
+                let data;
+                try {
+                    const res = await fetch('/sync', { method: 'POST' });
+                    data = await res.json();
+                    if (!res.ok) {
+                        fail(data.error || 'Sync failed');
+                        return;
+                    }
+                } catch (e) {
+                    fail('Sync failed: ' + e.message);
+                    return;
+                }
+                if (!data.remaining) {
+                    location.reload();
+                    return;
+                }
+                btn.textContent = 'Syncing... ' + data.remaining + ' weeks left';
             }
+            location.reload();
         }
     </script>
 </body>

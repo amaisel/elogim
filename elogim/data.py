@@ -518,6 +518,36 @@ def get_current_season_week(db) -> tuple[int, int]:
     return season, week
 
 
+def get_landing_week(db, season: int, current: int) -> int:
+    """The week the site should open on.
+
+    Normally the stored pointer, but it tracks whichever week ESPN names,
+    and by the time the family sits down to pick that is often a slate
+    already final. Landing there shows a page with nothing to do while the
+    games they came for sit one click away. So walk forward past any week
+    whose games are all played and stop at the first one still in progress
+    or yet to kick off.
+
+    Forward only, and never past the last week we hold: a single game that
+    never gets a final score — postponed, or dropped by ESPN — must not be
+    able to strand everyone in a week from a month ago, and running off the
+    end of the schedule must not land them on an empty page.
+    """
+    rows = db.execute(
+        """SELECT week, COUNT(*) AS total,
+                  SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done
+           FROM games WHERE season = ? AND week >= ?
+           GROUP BY week ORDER BY week""",
+        (season, current),
+    ).fetchall()
+    if not rows:
+        return current
+    for row in rows:
+        if row["done"] < row["total"]:
+            return row["week"]
+    return rows[-1]["week"]
+
+
 def get_team_ratings(db) -> list[dict]:
     rows = db.execute("SELECT * FROM teams ORDER BY elo DESC").fetchall()
     return [dict(r) for r in rows]

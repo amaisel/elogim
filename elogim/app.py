@@ -25,6 +25,7 @@ from elogim.data import (
     get_available_seasons,
     get_current_season_week,
     get_db,
+    get_landing_week,
     get_leaderboard,
     get_scoreboard,
     get_team_ratings,
@@ -206,8 +207,6 @@ def health():
 def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
     from elogim.weeks import (
-        MAX_WEEK,
-        MIN_WEEK,
         PHASE_PRESEASON,
         phase_for,
         week_label,
@@ -242,10 +241,6 @@ def _render_week(season: int, week: int | None = None):
         model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         weeks=weeks,
-        # Every week the admin's "Fetch" control may pull from ESPN. Unlike
-        # `weeks` (which only lists weeks that already have games, so an
-        # upcoming slate is unreachable), this spans the whole season.
-        syncable_weeks=[w for w in range(MIN_WEEK, MAX_WEEK + 1) if w != 0],
         seasons=get_available_seasons(g.db),
         teams=NFL_TEAMS,
         user=g.user,
@@ -296,7 +291,10 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
 def index():
     _sync_if_stale(g.db)
     season, week = get_current_season_week(g.db)
-    return _render_week(season, week)
+    # Open on the slate people can still pick, not on last week's finished
+    # one. Only the landing page does this — /week/<n> stays literal, or the
+    # week nav could not reach a completed week at all.
+    return _render_week(season, get_landing_week(g.db, season, week))
 
 
 @app.route("/week/<int(signed=True):week>")
@@ -346,39 +344,96 @@ def submit_score():
     return redirect(url_for("index"))
 
 
+# One /sync call must stay short enough for the game-day cron, which allows
+# 90 seconds for the whole request including a cold start. A long backlog of
+# never-synced weeks is therefore pulled a few at a time across successive
+# calls rather than in one request that would run past that budget.
+MAX_BACKFILL_WEEKS = 6
+
+
+def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
+    """Weeks /sync should pull, oldest first, and how many were left over.
+
+    The week in progress and the one after it are always pulled: that is
+    where live scores and the next slate to pick come from. Earlier weeks
+    are pulled only while they are unfinished — no games stored at all, or
+    some still without a final score — so a season already on record costs
+    no extra ESPN requests on every cron ping.
+    """
+    from elogim.weeks import MIN_WEEK, next_week
+
+    rows = db.execute(
+        """SELECT week, COUNT(*) AS total,
+                  SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done
+           FROM games WHERE season = ? GROUP BY week""",
+        (season,),
+    ).fetchall()
+    finished = {r["week"] for r in rows if r["total"] > 0 and r["done"] == r["total"]}
+
+    backlog = [w for w in range(MIN_WEEK, current) if w != 0 and w not in finished]
+    remaining = max(0, len(backlog) - MAX_BACKFILL_WEEKS)
+
+    weeks = backlog[:MAX_BACKFILL_WEEKS] + [current]
+    upcoming = next_week(current)
+    if upcoming is not None:
+        weeks.append(upcoming)
+    return weeks, remaining
+
+
 @app.route("/sync", methods=["POST"])
 def do_sync():
-    """Sync current week's games from ESPN and update Elo for completed games."""
-    from elogim.espn import sync_week, get_current_nfl_week
-    from elogim.weeks import espn_to_internal
+    """Bring the season up to date from ESPN in one action.
 
-    season, week = get_current_season_week(g.db)
+    Pulls the week in progress, the following week's schedule, and any
+    earlier week still missing results. This is deliberately the only sync
+    control the page offers: a separate per-week "Fetch" button made the
+    admin decide which of two similar-looking actions they wanted, when
+    what they always wanted was "catch everything up".
+    """
+    from datetime import datetime, timezone
+
+    from elogim.espn import get_current_nfl_week, sync_week
+    from elogim.weeks import espn_to_internal
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
         if espn_st not in (1, 2, 3):
             # True offseason — nothing live to sync.
-            return jsonify({"ok": True, "inserted": 0, "updated": 0, "completed": 0})
+            return jsonify(
+                {"ok": True, "inserted": 0, "updated": 0, "completed": 0, "remaining": 0}
+            )
         internal_week = espn_to_internal(espn_week, espn_st)
 
-        result = sync_week(g.db, espn_season, internal_week)
-        _store_model_predictions(g.db, espn_season, internal_week)
-        _update_elo_for_completed(g.db, espn_season, internal_week)
-        snapshot_elo(g.db, espn_season, internal_week)
-
-        from datetime import datetime, timezone
+        weeks, remaining = _weeks_needing_sync(g.db, espn_season, internal_week)
+        totals = {"inserted": 0, "updated": 0, "completed": 0}
+        synced = []
+        for w in weeks:
+            try:
+                result = sync_week(g.db, espn_season, w)
+            except Exception:
+                # One week failing — an ESPN hiccup, or a slate it has no
+                # data for — must not cost us the weeks after it, and the
+                # live week is the last thing we can afford to skip.
+                log.exception("Could not sync week %s", w)
+                continue
+            for key in totals:
+                totals[key] += result.get(key, 0)
+            _store_model_predictions(g.db, espn_season, w)
+            # Weeks are pulled oldest first so Elo is applied in the order
+            # the games were played.
+            _update_elo_for_completed(g.db, espn_season, w)
+            snapshot_elo(g.db, espn_season, w)
+            synced.append(w)
 
         # Goes through set_current_season_week, not set_setting, so that a
         # sync which carries us into a new season still applies the
         # between-season Elo reversion. Writing the setting directly is how
         # a year could previously roll over with no reversion at all.
-        _sync_upcoming_week(g.db, espn_season, internal_week)
-
         set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
         g.db.commit()
 
-        return jsonify({"ok": True, **result})
+        return jsonify({"ok": True, "weeks": synced, "remaining": remaining, **totals})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -387,10 +442,12 @@ def do_sync():
 def do_sync_week(week):
     """Sync one specific internal week's games from ESPN.
 
-    This is how anyone reaches an UPCOMING week: POST /sync exists to refresh
-    whatever week ESPN currently reports, which by kickoff day is usually a
-    slate that is already final and has nothing left to pick. `week` is our
-    internal numbering; the ESPN week and season type are derived from it.
+    No longer wired to a button — /sync now catches up past, current, and
+    upcoming weeks by itself. This stays as an admin escape hatch for the
+    one case /sync will not cover: pulling a week further out than next
+    week, or re-pulling a week whose games are all final and so is skipped
+    as finished. `week` is our internal numbering; the ESPN week and season
+    type are derived from it.
     """
     if not g.is_admin:
         return jsonify({"error": "Admin only"}), 403

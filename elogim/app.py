@@ -169,13 +169,24 @@ def login():
             except ValueError as e:
                 error = str(e)
 
+        # Only players who can actually sign in belong on the picker; a
+        # code-less legacy row would be a tappable dead end.
+        roster = [p for p in list_players(db) if p["has_code"]]
+
+        # Greet a name only if it is genuinely on the roster. Echoing back
+        # whatever arrived would render "Hi, <anything>" plus a code prompt
+        # for an account that does not exist -- and after a failed POST it
+        # would sit directly beneath "That name isn't on the roster.",
+        # contradicting it. Matching is case-insensitive, so use the
+        # roster's own spelling rather than whatever was typed.
+        requested = (request.args.get("name") or request.form.get("username", "")).strip()
+        selected = next(
+            (p["username"] for p in roster if p["username"].lower() == requested.lower()),
+            "",
+        )
+
         return render_template(
-            "login.html",
-            error=error,
-            # Only players who can actually sign in belong on the picker;
-            # a code-less legacy row would be a tappable dead end.
-            players=[p for p in list_players(db) if p["has_code"]],
-            selected=request.args.get("name") or request.form.get("username", ""),
+            "login.html", error=error, players=roster, selected=selected
         )
     finally:
         db.close()

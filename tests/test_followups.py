@@ -93,3 +93,39 @@ def test_games_without_a_kickoff_sort_last(db):
     order = [(g["home_team"], g["kickoff"]) for g in get_week_games(db, 2026, 5)]
     assert order[0][0] == "SF", "scheduled games come first"
     assert order[-1][1] is None, "kickoff-less games come last on both engines"
+
+
+# --- the login page must not greet a name that is not on the roster ---
+
+def test_unknown_name_in_the_query_string_is_not_greeted(client, db):
+    create_player(db, "alice", "1234")
+
+    body = client.get("/login?name=NotARealName").data
+    assert b"NotARealName" not in body, "greeting a nonexistent account with a code prompt"
+    assert b"Who&#39;s picking?" in body or b"Who's picking?" in body, "falls back to the picker"
+
+
+def test_failed_signin_does_not_contradict_its_own_error(client, db):
+    create_player(db, "alice", "1234")
+
+    resp = client.post("/login", data={"username": "mallory", "code": "1234"})
+    body = resp.data
+    assert b"isn&#39;t on the roster" in body or b"isn't on the roster" in body
+    assert b"Hi, mallory" not in body, "error says the name is unknown; greeting says otherwise"
+
+
+def test_a_real_name_is_still_greeted(client, db):
+    create_player(db, "alice", "1234")
+
+    body = client.get("/login?name=alice").data
+    assert b"Hi, alice" in body
+    assert b"code" in body.lower()
+
+
+def test_greeting_uses_the_roster_spelling_not_the_url(client, db):
+    """The roster is matched case-insensitively, so echo the canonical name."""
+    create_player(db, "Alex", "1234")
+
+    body = client.get("/login?name=aLeX").data
+    assert b"Hi, Alex" in body
+    assert b"aLeX" not in body

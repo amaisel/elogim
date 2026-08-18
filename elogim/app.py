@@ -16,6 +16,7 @@ from flask import (
 )
 
 from elogim.data import (
+    _col,
     add_game,
     advance_week,
     authenticate,
@@ -58,6 +59,13 @@ if not app.secret_key:
 # re-entering it on every visit is exactly the friction this replaces.
 app.permanent_session_lifetime = timedelta(days=365)
 
+# The session cookie must not ride along on a cross-site request. This is the
+# project's CSRF mitigation: every POST route here is form-driven and there is
+# no dependency budget for real per-form tokens, but SameSite=Lax stops another
+# origin's form from carrying the cookie in the first place.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+
 # Comma-separated list of usernames allowed to use admin actions (advance
 # week, sync a week, add game, manual scores, manage the roster).
 ADMIN_USERS = {
@@ -75,6 +83,11 @@ ADMIN_USERS = {
 # database is a dev box, not a deployment.
 IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
 OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
+
+# Never send the session cookie over plain HTTP on a real deploy. Left off
+# locally, where the dev server is http:// and a secure cookie would simply
+# never be sent.
+app.config["SESSION_COOKIE_SECURE"] = not IS_LOCAL
 
 if not ADMIN_USERS and not IS_LOCAL:
     log.warning(
@@ -114,6 +127,14 @@ def before_request():
     user_id = session.get("user_id")
     if user_id is not None:
         g.user = get_user(g.db, user_id)
+        # A session minted before the player's code was reset is stale --
+        # see set_user_code. Treat it as signed out.
+        #
+        # Missing defaults to 0, which matches a user who has never had a
+        # reset: sessions predating this check stay valid across the deploy
+        # rather than signing the whole family out at once.
+        if g.user is not None and session.get("epoch", 0) != _col(g.user, "session_epoch", 0):
+            g.user = None
     if g.user is None:
         session.pop("user_id", None)
         if request.path.startswith("/api/"):
@@ -140,6 +161,9 @@ def login():
             try:
                 user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
+                # Pin the session to the code that minted it; set_user_code
+                # bumps session_epoch, which invalidates this session.
+                session["epoch"] = _col(user, "session_epoch", 0)
                 session.permanent = True
                 return redirect(url_for("index"))
             except ValueError as e:

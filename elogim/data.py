@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
-from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR, SUPER_BOWL_WEEK
+from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR, SUPER_BOWL_WEEK, season_type_for
 
 DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 
@@ -803,9 +803,17 @@ def get_available_seasons(db) -> list[int]:
 
 
 def add_game(db, season: int, week: int, home: str, away: str) -> int:
+    """Add a manually-entered game.
+
+    season_type is derived from the week rather than left to the column
+    default: a game added at a preseason week must carry season_type = 1, or
+    it would move team Elo and score on the regular leaderboard while being
+    displayed under the preseason.
+    """
     row = db.execute(
-        "INSERT INTO games (season, week, home_team, away_team) VALUES (?, ?, ?, ?) RETURNING id",
-        (season, week, home, away),
+        """INSERT INTO games (season, week, home_team, away_team, season_type)
+           VALUES (?, ?, ?, ?, ?) RETURNING id""",
+        (season, week, home, away, season_type_for(week)),
     ).fetchone()
     db.commit()
     return row["id"]

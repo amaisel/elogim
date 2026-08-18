@@ -84,6 +84,19 @@ def week_label(week: int) -> str:
     return f"Wk {week}"
 
 
+def week_name(week: int) -> str:
+    """Plain name for a week, for use inside a sentence.
+
+    week_title appends "Matchups" for regular weeks, which reads fine as a
+    heading but not in prose -- "No games scheduled for Week 5 Matchups."
+    """
+    if week in _TITLES:
+        return _TITLES[week]
+    if week < 0:
+        return f"Preseason Week {week + 4}"
+    return f"Week {week}"
+
+
 def week_title(week: int) -> str:
     """Long label for the games section heading."""
     if week in _TITLES:

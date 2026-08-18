@@ -164,7 +164,7 @@ def test_sync_week_stores_preseason_games(db, monkeypatch):
         ]
 
     monkeypatch.setattr(espn, "fetch_week", fake_fetch)
-    result = espn.sync_week(db, 2026, -2, season_type=1)
+    result = espn.sync_week(db, 2026, -2)
 
     assert captured["week"] == 3       # internal -2 -> ESPN preseason week 3
     assert captured["season_type"] == 1

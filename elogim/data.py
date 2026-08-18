@@ -396,12 +396,25 @@ def _is_locked(user) -> bool:
 
 
 def list_players(db) -> list[dict]:
-    """The roster, for the sign-in name picker and the admin panel."""
+    """The roster, for the sign-in name picker and the admin panel.
+
+    `has_code` distinguishes a player who can actually sign in from a legacy
+    row with no code (get_or_create_user creates those, and seed_2026 leaves
+    one behind). The sign-in picker hides them -- a name nobody can sign in
+    as is just a dead end -- while the admin panel shows them so they can be
+    given a code or removed.
+    """
     rows = db.execute(
-        "SELECT id, username, failed_attempts, locked_until FROM users ORDER BY LOWER(username)"
+        """SELECT id, username, pin_hash, failed_attempts, locked_until
+           FROM users ORDER BY LOWER(username)"""
     ).fetchall()
     return [
-        {"id": r["id"], "username": r["username"], "locked": _is_locked(r)}
+        {
+            "id": r["id"],
+            "username": r["username"],
+            "locked": _is_locked(r),
+            "has_code": bool(_col(r, "pin_hash")),
+        }
         for r in rows
     ]
 
@@ -504,7 +517,11 @@ def get_week_games(
     db, season: int, week: int, user_id: int | None = None
 ) -> list[dict]:
     rows = db.execute(
-        "SELECT * FROM games WHERE season = ? AND week = ? ORDER BY kickoff, id",
+        # `kickoff IS NULL` first keeps NULL kickoffs (manually added games) last
+        # on both engines; bare `ORDER BY kickoff` sorts them first on SQLite
+        # and last on PostgreSQL.
+        "SELECT * FROM games WHERE season = ? AND week = ? "
+        "ORDER BY kickoff IS NULL, kickoff, id",
         (season, week),
     ).fetchall()
     games = []

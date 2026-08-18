@@ -148,7 +148,9 @@ def login():
         return render_template(
             "login.html",
             error=error,
-            players=list_players(db),
+            # Only players who can actually sign in belong on the picker;
+            # a code-less legacy row would be a tappable dead end.
+            players=[p for p in list_players(db) if p["has_code"]],
             selected=request.args.get("name") or request.form.get("username", ""),
         )
     finally:
@@ -174,6 +176,7 @@ def _render_week(season: int, week: int | None = None):
         PHASE_PRESEASON,
         phase_for,
         week_label,
+        week_name,
         week_title,
     )
 
@@ -196,6 +199,7 @@ def _render_week(season: int, week: int | None = None):
         is_preseason=phase == PHASE_PRESEASON,
         week_label=week_label,
         week_title=week_title,
+        week_name=week_name,
         games=get_week_games(g.db, season, week, g.user["id"]),
         ratings=get_team_ratings(g.db),
         scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
@@ -369,6 +373,7 @@ def do_sync_week(week):
         # exactly the week people are about to pick.
         _store_model_predictions(g.db, season, week)
         _update_elo_for_completed(g.db, season, week)
+        snapshot_elo(g.db, season, week)
         return jsonify({"ok": True, "week": week, **result})
     except Exception as e:
         return jsonify({"error": str(e)}), 500

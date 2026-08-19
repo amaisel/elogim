@@ -381,7 +381,7 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     return weeks, remaining
 
 
-@app.route("/sync", methods=["POST"])
+@app.route("/sync", methods=["GET", "POST"])
 def do_sync():
     """Bring the season up to date from ESPN in one action.
 
@@ -390,8 +390,19 @@ def do_sync():
     control the page offers: a separate per-week "Fetch" button made the
     admin decide which of two similar-looking actions they wanted, when
     what they always wanted was "catch everything up".
+
+    GET is accepted only when the request carries the sync token. External
+    uptime and cron services drive endpoints with GET and often cannot be
+    made to POST, and this is the endpoint that has to be reachable from one
+    -- but a tokenless GET must stay inert, or a crawler, a link prefetcher
+    or a browser's address bar could drive a state change. (A tokenless GET
+    from a signed-out client never reaches here at all; before_request
+    bounces it to /login.)
     """
     from datetime import datetime, timezone
+
+    if request.method == "GET" and not _has_sync_token():
+        return jsonify({"error": "POST required, or GET with the sync token."}), 405
 
     from elogim.espn import get_current_nfl_week, sync_week
     from elogim.weeks import espn_to_internal

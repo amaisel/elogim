@@ -22,7 +22,7 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: POST /sync
+      - name: Sync via GET, the way the external cron does
         env:
           SYNC_URL: ${{ secrets.ELOGIM_SYNC_URL }}
         run: |
@@ -30,5 +30,12 @@ jobs:
             echo "ELOGIM_SYNC_URL secret not set; skipping."
             exit 0
           fi
-          # Free-tier cold starts can take ~60s; be patient and retry once.
-          curl -fsS -X POST --max-time 90 --retry 1 "$SYNC_URL"
+          # GET, not POST: this is the path the external cron service uses,
+          # so running this by hand doubles as a smoke test that the deployed
+          # build still accepts it. Free-tier cold starts can take ~60s.
+          # --fail turns a 4xx/5xx into a red run rather than a silent pass.
+          curl -fsS --max-time 90 --retry 1 "$SYNC_URL" -o response.json
+          cat response.json
+          # A build without token-authenticated GET answers 405 or redirects
+          # to /login instead of returning the sync summary.
+          grep -q '"ok"' response.json

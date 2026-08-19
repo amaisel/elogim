@@ -1,38 +1,22 @@
-# Pings the deployed app during NFL game windows so that:
-#   1. scores keep syncing even when nobody has the site open, and
-#   2. the free-tier instance is already awake when someone visits.
+# Manual "sync now" button. The scheduled pings that used to live here have
+# moved to an external cron service -- see DEPLOY.md.
+#
+# GitHub only runs scheduled workflows on a best-effort basis, and in practice
+# deprioritises them heavily: measured over one August night, a */10 schedule
+# fired at a median of 46 minutes apart and once went 81. Render's free tier
+# sleeps after ~15 minutes idle, so those gaps kept the instance asleep and let
+# scores go stale for over an hour -- exactly the two things the pings existed
+# to prevent.
+#
+# Kept for the manual trigger, which is a genuinely useful way to force a sync
+# and to confirm a fresh deploy can reach ESPN.
 #
 # Requires a repository secret ELOGIM_SYNC_URL set to:
 #   https://<your-app>.onrender.com/sync?token=<ELOGIM_SYNC_TOKEN>
-#
-# All times UTC. Windows cover Thu/Sun/Mon night games (which spill into
-# the next UTC day) plus Sunday afternoon slates, September–February.
-name: Game-day score sync
+name: Sync scores now
 
 on:
   workflow_dispatch: {}
-  schedule:
-    # Every 10 minutes, not 15: Render's free tier spins the instance down
-    # after ~15 minutes idle, so a 15-minute ping can arrive just after it
-    # has gone to sleep and pay the ~60s cold start anyway. Ten minutes keeps
-    # it warm through the window rather than merely waking it repeatedly.
-    #
-    # Sunday afternoon/evening slate (Sep-Feb)
-    - cron: "*/10 17-23 * 1,2,9,10,11,12 0"
-    # Sunday night game, spills into Monday UTC
-    - cron: "*/10 0-4 * 1,2,9,10,11,12 1"
-    # Thursday night game (Fri UTC)
-    - cron: "*/10 0-4 * 1,2,9,10,11,12 5"
-    # Monday night game (Tue UTC)
-    - cron: "*/10 0-4 * 1,2,9,10,11,12 2"
-    # Saturday games (late season + playoffs)
-    - cron: "*/10 17-23 * 12,1 6"
-    # Preseason (August). Slates run Thursday through Sunday evenings ET,
-    # which is 23:00-04:00 UTC the following day. Covering every August day
-    # is simpler and cheaper than working out which day each slate lands on,
-    # and the month is short.
-    - cron: "*/10 23 * 8 *"
-    - cron: "*/10 0-4 * 8 *"
 
 jobs:
   ping:
@@ -47,4 +31,4 @@ jobs:
             exit 0
           fi
           # Free-tier cold starts can take ~60s; be patient and retry once.
-          curl -fsS -X POST --max-time 90 --retry 1 "$SYNC_URL" || true
+          curl -fsS -X POST --max-time 90 --retry 1 "$SYNC_URL"

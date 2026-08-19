@@ -14,7 +14,7 @@ The app is a single Flask process. It speaks two database dialects:
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
-| `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `POST /sync?token=...` without logging in (used by the GitHub Actions workflow) |
+| `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
 ## Admin access
@@ -65,41 +65,51 @@ elsewhere). Both free tiers are ongoing, not trials.
   `ELOGIM_SYNC_TOKEN` are generated automatically.
 - Your app is live at `https://<name>.onrender.com`.
 
-**3. Keep scores fresh on game days (GitHub Actions)**
+**3. Keep scores fresh on game days (external cron)**
 
 Free-tier apps spin down after 15 idle minutes. Pick **locking never
 depends on this** — locks are enforced from kickoff timestamps at request
 time — but scores only sync while the app is awake. Two things cover that:
 
 - The app self-heals: any page load syncs scores if they're more than
-  10 minutes stale.
-- The included workflow (`.github/workflows/sync-ping.yml`) pings the app
-  every 10 minutes during game windows — including the August preseason —
-  keeping it awake and synced even when nobody's watching.
+  10 minutes stale. While anyone has the site open, this alone keeps it current.
+- An external cron service calls `/sync` on a schedule, keeping the app awake
+  and synced when nobody is watching.
 
-  **It does nothing until you add the repository secret below.** Without it
-  the job runs, finds no URL, prints "skipping", and exits — so
-  `ELOGIM_SYNC_TOKEN` on Render is inert on its own.
+`GET /sync` is accepted when the request carries the sync token, so any
+service that can fetch a URL will do. Without the token a GET is refused, so
+the URL is safe to fail closed if the token is ever dropped.
 
-  - **Settings → Secrets and variables → Actions → New repository secret**
-  - Name: `ELOGIM_SYNC_URL`
-  - Value: `https://<name>.onrender.com/sync?token=<ELOGIM_SYNC_TOKEN>`
-    (copy the token from the Render dashboard's environment tab)
+**This was a GitHub Actions workflow and is no longer.** GitHub runs
+scheduled workflows best-effort and deprioritises them heavily: measured
+over one August night, a `*/10` schedule fired a median of **46 minutes**
+apart and once went **81**. Render sleeps at ~15 minutes idle, so the pings
+neither kept it warm nor kept scores fresh. `.github/workflows/sync-ping.yml`
+is still there as a manual **Run workflow** button, which is useful for
+forcing a sync or checking that a fresh deploy can reach ESPN.
 
-  Or from a terminal, which avoids the token touching a browser field:
+Recommended: **cron-job.org** (free), because it honours short intervals *and*
+lets you restrict which hours run, so the app still sleeps overnight instead
+of burning the month's instance-hours.
 
-  ```bash
-  gh secret set ELOGIM_SYNC_URL
-  # paste: https://<name>.onrender.com/sync?token=<token>
-  ```
+  - Create a cronjob, URL `https://<name>.onrender.com/sync`
+  - Add a request header `Authorization: Bearer <ELOGIM_SYNC_TOKEN>`
+    (keeps the token out of the URL, and so out of the service's dashboard
+    and Render's access logs — a `?token=` query string works too)
+  - Every 5 minutes, restricted to your game windows. All times **UTC**:
+    Sun 17:00-23:59, Mon 00:00-04:59, Tue 00:00-04:59, Fri 00:00-04:59,
+    plus Thu/Fri/Sat/Sun 23:00-23:59 in August for the preseason.
+  - Enable failure notifications: `/sync` returns 500 if it cannot reach
+    ESPN, so the monitor doubles as an alarm on a broken sync.
 
-  Two caveats. GitHub's scheduled runs are best-effort and can be delayed by
-  5-15 minutes under load, so treat this as "usually warm", not a guarantee.
-  And GitHub disables scheduled workflows in a repository after 60 days with
-  no commits — push something, or hit **Run workflow** manually, to re-arm it.
+**UptimeRobot** works too and is simpler to set up (5-minute checks, free),
+but its free tier cannot restrict monitoring to certain hours — it will ping
+around the clock and hold the service awake 24/7. That is ~730 instance-hours
+a month against Render's 750, so only do it if this is the only free service
+in the workspace.
 
 The only visible free-tier tradeoff: the first visit after idle takes
-~30-60 s while Render wakes the service. On game days the ping workflow
+~30-60 s while Render wakes the service. During game windows the cron
 keeps it warm.
 
 **Free-tier limits to know:** Render gives 750 instance-hours/month per

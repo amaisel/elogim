@@ -384,7 +384,12 @@ header.topbar {
 
 .game-matchup {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    /* minmax(0, 1fr), not 1fr: a bare 1fr track cannot shrink below its
+       min-content, so the longest team name ("Jacksonville", "Philadelphia")
+       set a floor the card could not go under. On a phone that floor was
+       wider than the screen, and because the sidebar shares the collapsed
+       grid column it dragged the leaderboard off the right edge with it. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
 }
@@ -428,6 +433,9 @@ header.topbar {
 .team-side.loser { opacity: 0.45; filter: grayscale(0.5); }
 
 .team-name {
+    /* The tracks can now be narrower than a single long word, so let one
+       break rather than spill over the card. */
+    overflow-wrap: break-word;
     font-family: var(--display);
     font-size: 1.05rem;
     font-weight: 600;
@@ -695,6 +703,28 @@ header.topbar {
 
 .leaderboard-table { margin-bottom: 24px; }
 
+/* Five columns in a 320px sidebar, and narrower still once the grid collapses
+   on a phone. Left to size themselves the headers alone pushed the table past
+   its container and scrolled the whole page sideways, cutting off Season --
+   the one column the standings are actually sorted on. So the widths are
+   declared and the table is told to honour them. */
+.leaderboard-table { table-layout: fixed; }
+.leaderboard-table th { letter-spacing: 0.6px; }
+.leaderboard-table th,
+.leaderboard-table td { padding-left: 6px; padding-right: 6px; }
+.leaderboard-table th:nth-child(1) { width: 9%; }
+.leaderboard-table th:nth-child(2) { width: 33%; }
+.leaderboard-table th:nth-child(3) { width: 19%; }
+.leaderboard-table th:nth-child(4) { width: 20%; }
+.leaderboard-table th:nth-child(5) { width: 19%; }
+
+/* Usernames go to 24 characters; truncate rather than blow the column out. */
+.leaderboard-table td:nth-child(2) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .leaderboard-table tr.me td {
     color: var(--ink);
     font-weight: 600;
@@ -702,6 +732,23 @@ header.topbar {
 }
 
 .leaderboard-table tr.me td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+
+/* The week column is the secondary read -- the season total is the standing.
+   Muted so the eye lands on the ranking first, but the week's best score is
+   picked out, because "who won this week" is the other half of the question. */
+.leaderboard-table .week-pts { color: var(--text-muted); }
+.leaderboard-table .season-pts { font-weight: 600; }
+
+/* Neutral emphasis, deliberately. Green and red already mean "right" and
+   "wrong" on the pick badges, and the best score in a bad week can itself be
+   negative -- painting it green would say something untrue. Gold is the Elo
+   model's colour everywhere else on the page. */
+.leaderboard-table .week-best {
+    color: var(--ink);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    border-radius: 4px;
+}
 
 .elo-bar {
     display: inline-block;

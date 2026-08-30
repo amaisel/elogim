@@ -241,7 +241,7 @@ def _render_week(season: int, week: int | None = None):
         bye_teams=get_bye_teams(g.db, season, week),
         ratings=get_team_ratings(g.db),
         scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
-        leaderboard=get_leaderboard(g.db, season, phase=phase),
+        leaderboard=get_leaderboard(g.db, season, phase=phase, week=week),
         model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         # Grouped, not flat: the nav renders the phases separately. Nothing

@@ -348,13 +348,19 @@
                    carry into the regular season, and preseason results never move
                    team Elo ratings.</p>
                 {% endif %}
+                {# Two point columns, named. One "Pts" could not say whether it
+                   was the week or the season, and the season total alone hides
+                   the thing people actually argue about on a Monday. Ranking
+                   stays on the season -- this is a standings table, not a
+                   weekly result -- so the week column is read, not sorted on. #}
                 <table class="ratings-table leaderboard-table">
                     <thead>
                         <tr>
                             <th>#</th>
                             <th>Player</th>
                             <th>W-L</th>
-                            <th>Pts</th>
+                            <th title="Points from {{ week_name(week) }}">{{ week_label(week) }}</th>
+                            <th title="Points from every graded pick this season">Season</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -374,7 +380,11 @@
                                 {% endif %}
                             </td>
                             <td>{{ p.correct }}-{{ p.picks - p.correct }}</td>
-                            <td>{{ p.points }}</td>
+                            <td class="week-pts {{ 'week-best' if p.week_best else '' }}"
+                                {% if p.week_picks %}title="{{ p.week_correct }}-{{ p.week_picks - p.week_correct }} in {{ week_name(week) }}"{% endif %}>
+                                {% if p.week_points is none %}&ndash;{% else %}{{ p.week_points }}{% endif %}
+                            </td>
+                            <td class="season-pts">{{ p.points }}</td>
                         </tr>
                         {% endfor %}
                     </tbody>

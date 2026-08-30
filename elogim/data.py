@@ -806,9 +806,17 @@ def get_scoreboard(db, season: int, user_id: int | None = None, phase: str = PHA
     }
 
 
-def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
+def get_leaderboard(
+    db, season: int, phase: str = PHASE_REGULAR, week: int | None = None
+) -> list[dict]:
     """Rank all users by 538 Brier points for one phase of a season, tagged
-    with each player's rank movement since the most recently completed week."""
+    with each player's rank movement since the most recently completed week.
+
+    Ranking is always on the season total. Pass `week` to have each entry also
+    carry what that one week was worth — `week_points`, `week_picks` and
+    `week_correct` — so a board can show the week and the season side by side
+    without a second query.
+    """
     rows = db.execute(
         f"""SELECT u.id, u.username, p.home_prob, g.home_score, g.away_score, g.week
            FROM users u
@@ -839,6 +847,30 @@ def get_leaderboard(db, season: int, phase: str = PHASE_REGULAR) -> list[dict]:
     board = build(rows)
     for s in board:
         s["points"] = round(s["points"], 1)
+
+    # What the week being viewed was worth, alongside the season total.
+    # None, not 0.0, for a player with nothing graded that week: 0.0 is a real
+    # score (every pick a coin flip, or the wins and losses cancelling), and
+    # "no games settled yet" is a different thing to say on a Thursday.
+    weekly = (
+        {s["username"]: s for s in build([r for r in rows if r["week"] == week])}
+        if week is not None
+        else {}
+    )
+    for s in board:
+        w = weekly.get(s["username"])
+        graded = w["picks"] if w else 0
+        s["week_points"] = round(w["points"], 1) if graded else None
+        s["week_picks"] = graded
+        s["week_correct"] = w["correct"] if w else 0
+
+    # Who had the best week, which is the other half of the question a
+    # standings table cannot answer. Ties all get the flag; a week with
+    # nothing graded gets none, rather than crowning whoever sorts first.
+    scored = [s["week_points"] for s in board if s["week_points"] is not None]
+    best = max(scored) if scored else None
+    for s in board:
+        s["week_best"] = best is not None and s["week_points"] == best
 
     weeks_played = {r["week"] for r in rows if r["week"] is not None}
     latest_week = max(weeks_played) if weeks_played else None

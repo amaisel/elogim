@@ -24,6 +24,7 @@ from elogim.data import (
     create_player,
     enter_score,
     get_available_seasons,
+    get_bye_teams,
     get_current_season_week,
     get_db,
     get_landing_week,
@@ -209,6 +210,7 @@ def _render_week(season: int, week: int | None = None):
     from elogim.models import get_model_accuracy, get_models
     from elogim.weeks import (
         PHASE_PRESEASON,
+        group_weeks,
         phase_for,
         week_label,
         week_name,
@@ -236,12 +238,15 @@ def _render_week(season: int, week: int | None = None):
         week_title=week_title,
         week_name=week_name,
         games=get_week_games(g.db, season, week, g.user["id"]),
+        bye_teams=get_bye_teams(g.db, season, week),
         ratings=get_team_ratings(g.db),
         scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
         leaderboard=get_leaderboard(g.db, season, phase=phase),
         model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
-        weeks=weeks,
+        # Grouped, not flat: the nav renders the phases separately. Nothing
+        # in the template consumes a bare week list any more.
+        week_groups=group_weeks(weeks),
         seasons=get_available_seasons(g.db),
         teams=NFL_TEAMS,
         user=g.user,

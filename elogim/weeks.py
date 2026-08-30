@@ -116,3 +116,37 @@ def week_title(week: int) -> str:
     if week < 0:
         return f"Preseason Week {week + 4}"
     return f"Week {week} Matchups"
+
+
+# Display grouping for the week navigation. Deliberately three groups where
+# the *scoring* phases above are two: the postseason scores on the regular
+# board (phase_for(19) == PHASE_REGULAR) but it is its own stretch of the
+# calendar, and a nav that ran "Wk 18 WC DIV" with no break reads as though
+# the Wild Card round were Week 19.
+GROUP_PRESEASON = "Preseason"
+GROUP_REGULAR = "Regular Season"
+GROUP_POSTSEASON = "Postseason"
+
+NAV_GROUPS = (GROUP_PRESEASON, GROUP_REGULAR, GROUP_POSTSEASON)
+
+
+def nav_group(week: int) -> str:
+    """Which navigation group a week is displayed under."""
+    if week < 0:
+        return GROUP_PRESEASON
+    if week > POSTSEASON_OFFSET:
+        return GROUP_POSTSEASON
+    return GROUP_REGULAR
+
+
+def group_weeks(weeks) -> list[tuple[str, list[int]]]:
+    """Bucket weeks into (group name, weeks) pairs for the week navigation.
+
+    Groups come back in calendar order and empty ones are dropped, so a
+    season that has only ever synced the regular season renders one
+    unlabelled-looking run rather than two empty headings.
+    """
+    buckets: dict[str, list[int]] = {name: [] for name in NAV_GROUPS}
+    for week in sorted(weeks):
+        buckets[nav_group(week)].append(week)
+    return [(name, buckets[name]) for name in NAV_GROUPS if buckets[name]]

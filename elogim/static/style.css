@@ -112,7 +112,11 @@ header.topbar {
 }
 
 .score-item {
-    flex: 1;
+    /* Grow to share a wide banner, but never shrink below the label: the
+       labels are nowrap, so a shrinking tile lets them spill across their
+       neighbours instead of scrolling the banner that already has
+       overflow-x set for exactly this. */
+    flex: 1 0 auto;
     text-align: center;
     padding: 12px 18px;
     min-width: 96px;
@@ -263,14 +267,62 @@ header.topbar {
 .code-msg.ok { color: var(--green); }
 
 /* ── Week navigation ─────────────────────────────────── */
+/* One horizontal strip that scrolls, rather than a block that wraps. A fully
+   synced season is 27 weeks; wrapped, that is four or five rows of pills sitting
+   between the scoreboard and the games. */
 .week-nav {
     display: flex;
-    gap: 5px;
+    align-items: flex-end;
+    gap: 14px;
     margin-bottom: 18px;
-    flex-wrap: wrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    /* Room for the scrollbar so it never sits on top of the pills. */
+    padding-bottom: 6px;
+    /* Let the strip run to the container edges, so a scrolled-off pill reads
+       as "there is more this way" instead of as a hard end. */
+    scroll-padding-inline: 12px;
+}
+
+.week-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.week-group + .week-group {
+    padding-left: 14px;
+    border-left: 1px solid var(--border);
+}
+
+.week-group-label {
+    /* Pinned to the left edge while its own group is in view, so a mid-season
+       week that has scrolled the group heading off-screen still says which
+       phase you are looking at. */
+    position: sticky;
+    left: 0;
+    /* Shrink to the text. Stretched to the group's full width (the flex
+       default) there is no slack for sticky to take up, and the heading just
+       scrolls away with everything else. */
+    align-self: flex-start;
+    font-family: var(--display);
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    white-space: nowrap;
+}
+
+.week-group-links {
+    display: flex;
+    gap: 5px;
 }
 
 .week-nav a {
+    flex: 0 0 auto;
+    white-space: nowrap;
     font-family: var(--display);
     font-weight: 600;
     font-size: 0.85rem;
@@ -893,4 +945,35 @@ body.login-page {
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
+}
+
+/* ── Bye week ─────────────────────────────────────────── */
+.bye-week {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 4px 0 14px;
+    padding: 9px 14px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.bye-week-label {
+    font-family: var(--display);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+
+.bye-week-teams abbr {
+    font-family: var(--mono);
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1px dotted var(--text-faint);
+    cursor: help;
 }

@@ -548,6 +548,51 @@ def get_landing_week(db, season: int, current: int) -> int:
     return rows[-1]["week"]
 
 
+# The most teams the modern schedule puts on bye in a single week. Used as a
+# sanity bound, not as a schedule rule: a regular-season week that appears to
+# have more teams idle than this has almost certainly been only partly synced,
+# and naming two dozen "bye" teams would be worse than naming none.
+MAX_BYE_TEAMS = 6
+
+
+def get_bye_teams(db, season: int, week: int) -> list[dict]:
+    """Teams with no game in a regular-season week, in Elo order.
+
+    Byes are a regular-season-only concept, so preseason and postseason weeks
+    return nothing: a preseason week where two-thirds of the league sits out,
+    or a Wild Card round where 18 teams are eliminated, is not a bye week and
+    listing it as one would be nonsense.
+
+    Returns [] rather than a wrong answer when the slate looks incomplete —
+    see MAX_BYE_TEAMS. A half-synced week is the common case early on a
+    Sunday, and it is the one case where this would otherwise mislead.
+    """
+    if season_type_for(week) != 2:
+        return []
+
+    playing = set()
+    for row in db.execute(
+        "SELECT home_team, away_team FROM games WHERE season = ? AND week = ?",
+        (season, week),
+    ).fetchall():
+        playing.add(row["home_team"])
+        playing.add(row["away_team"])
+
+    if not playing:
+        return []
+
+    idle = [abbr for abbr in NFL_TEAMS if abbr not in playing]
+    if len(idle) > MAX_BYE_TEAMS:
+        return []
+
+    rows = db.execute("SELECT abbr, elo FROM teams").fetchall()
+    by_elo = {r["abbr"]: r["elo"] for r in rows}
+    return sorted(
+        ({"abbr": a, "name": NFL_TEAMS[a]["name"]} for a in idle),
+        key=lambda t: -by_elo.get(t["abbr"], INITIAL_ELO),
+    )
+
+
 def get_team_ratings(db) -> list[dict]:
     rows = db.execute("SELECT * FROM teams ORDER BY elo DESC").fetchall()
     return [dict(r) for r in rows]

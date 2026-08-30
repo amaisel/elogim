@@ -96,11 +96,44 @@ of burning the month's instance-hours.
   - Add a request header `Authorization: Bearer <ELOGIM_SYNC_TOKEN>`
     (keeps the token out of the URL, and so out of the service's dashboard
     and Render's access logs — a `?token=` query string works too)
-  - Every 5 minutes, restricted to your game windows. All times **UTC**:
-    Sun 17:00-23:59, Mon 00:00-04:59, Tue 00:00-04:59, Fri 00:00-04:59,
-    plus Thu/Fri/Sat/Sun 23:00-23:59 in August for the preseason.
+  - Every 5 minutes, restricted to the windows below.
   - Enable failure notifications: `/sync` returns 500 if it cannot reach
     ESPN, so the monitor doubles as an alarm on a broken sync.
+
+**Game windows for the regular season.** All times **UTC**, which is what
+cron-job.org schedules in. Every NFL kickoff falls between 12:30 and 20:30
+Eastern — plus the 09:30 slot the London games use — and a game runs about
+three and a half hours. In UTC that means the league plays from roughly 13:30
+to 02:30 and is finished by 06:00 the next morning. Eastern is UTC-4 until the
+start of November and UTC-5 after it, which is why the windows below are an
+hour wider at each end than any single date needs.
+
+| Day (UTC) | Window | Covers |
+|-----------|--------------|--------|
+| Thu | 16:00-23:59 | Thanksgiving afternoon games |
+| Fri | 00:00-05:59 | Thursday Night Football |
+| Fri | 16:00-23:59 | Black Friday, and Christmas when it lands on a Friday |
+| Sat | 00:00-05:59 | Friday-night finishes |
+| Sat | 16:00-23:59 | the December Saturday slates (Weeks 15-18) |
+| Sun | 00:00-05:59 | Saturday-night finishes |
+| Sun | 13:00-23:59 | London games, then the Sunday afternoon slate |
+| Mon | 00:00-05:59 | Sunday Night Football |
+| Tue | 00:00-05:59 | Monday Night Football |
+
+That is ~65 hours a week, ~280 a month, comfortably inside Render's 750. It
+leaves Wednesday untouched and Tuesday clear after 06:00 — the NFL plays on
+neither — so the service still sleeps for well over half the week.
+
+**If you would rather run leaner**, Sun 13:00-23:59 + Mon/Tue/Fri 00:00-05:59
+is ~30 hours a week and catches every ordinary Thursday/Sunday/Monday game.
+The rows it drops are the calendar oddities — Thanksgiving, Black Friday,
+Christmas, and the Saturday slates in December — and missing one is not
+silent: nobody's picks are affected (locking reads kickoff timestamps, not the
+sync), scores simply stay stale until the next window or the next time anyone
+opens the site, which resyncs anything more than 10 minutes old.
+
+**During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
+23:00-23:59 in August — preseason kickoffs cluster in one evening slot.
 
 **UptimeRobot** works too and is simpler to set up (5-minute checks, free),
 but its free tier cannot restrict monitoring to certain hours — it will ping

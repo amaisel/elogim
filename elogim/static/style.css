@@ -712,11 +712,18 @@ header.topbar {
 .leaderboard-table th { letter-spacing: 0.6px; }
 .leaderboard-table th,
 .leaderboard-table td { padding-left: 6px; padding-right: 6px; }
-.leaderboard-table th:nth-child(1) { width: 9%; }
-.leaderboard-table th:nth-child(2) { width: 33%; }
-.leaderboard-table th:nth-child(3) { width: 19%; }
-.leaderboard-table th:nth-child(4) { width: 20%; }
-.leaderboard-table th:nth-child(5) { width: 19%; }
+/* The two point columns are sized for the widest number they can ever hold,
+   not the widest they usually do. A full season tops out around eight
+   characters ("-20400.0" is every pick maximally wrong across 272 games), and
+   four figures with a decimal and a minus sign is ordinary. Measured at the
+   tightest layouts this has -- the 320px desktop sidebar, and a 320px phone
+   where the grid has collapsed -- rather than eyeballed. The slack comes from
+   Player, which degrades by truncating; a clipped number just reads wrong. */
+.leaderboard-table th:nth-child(1) { width: 7%; }
+.leaderboard-table th:nth-child(2) { width: 27%; }
+.leaderboard-table th:nth-child(3) { width: 16%; }
+.leaderboard-table th:nth-child(4) { width: 24%; }
+.leaderboard-table th:nth-child(5) { width: 26%; }
 
 /* Usernames go to 24 characters; truncate rather than blow the column out. */
 .leaderboard-table td:nth-child(2) {

@@ -367,7 +367,7 @@
                         {% for p in leaderboard %}
                         <tr class="{{ 'me' if p.username == user.username else '' }}">
                             <td class="rank-num">{{ loop.index }}</td>
-                            <td>
+                            <td title="{{ p.username }}">
                                 {{ p.username }}
                                 {% if p.rank_delta is not none %}
                                     {% if p.rank_delta > 0 %}

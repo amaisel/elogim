@@ -69,44 +69,35 @@ elsewhere). Both free tiers are ongoing, not trials.
 
 Free-tier apps spin down after 15 idle minutes. Pick **locking never
 depends on this** — locks are enforced from kickoff timestamps at request
-time — but scores only sync while the app is awake. Two things cover that:
+time, so the game is correct whether or not any of this is set up.
 
-- The app self-heals: any page load syncs scores if they're more than
-  10 minutes stale. While anyone has the site open, this alone keeps it current.
-- An external cron service calls `/sync` on a schedule, keeping the app awake
-  and synced when nobody is watching.
+What refreshes what:
 
-`GET /sync` is accepted when the request carries the sync token, so any
-service that can fetch a URL will do. Without the token a GET is refused, so
-the URL is safe to fail closed if the token is ever dropped.
+| | Runs when | Refreshes scores | Pulls the next week's schedule |
+|---|---|---|---|
+| Page load (`_sync_if_stale`) | anyone opens the site, if >10 min stale | yes | **no** — score-only |
+| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake* | yes | yes |
+| External cron → `/sync` | on schedule | yes | yes |
 
-**This was a GitHub Actions workflow and is no longer.** GitHub runs
-scheduled workflows best-effort and deprioritises them heavily: measured
-over one August night, a `*/10` schedule fired a median of **46 minutes**
-apart and once went **81**. Render sleeps at ~15 minutes idle, so the pings
-neither kept it warm nor kept scores fresh. `.github/workflows/sync-ping.yml`
-is still there as a manual **Run workflow** button, which is useful for
-forcing a sync or checking that a fresh deploy can reach ESPN.
+The free tier sleeps after ~15 idle minutes, which takes the in-process poller
+down with it. So **with no cron the practical result is: scores refresh
+whenever someone opens the site, but a new week's games only appear when an
+admin presses Sync ESPN.**
 
-Recommended: **cron-job.org** (free), because it honours short intervals *and*
-lets you restrict which hours run, so the app still sleeps overnight instead
-of burning the month's instance-hours.
+That is a legitimate way to run this — a button press about once a week, and
+nothing about picking or scoring breaks if you forget. Skip the rest of this
+step if you would rather. The cron exists to spare you the chore and to keep
+scores live on a Sunday when nobody happens to have the site open.
 
-  - Create a cronjob, URL `https://<name>.onrender.com/sync`
-  - Add a request header `Authorization: Bearer <ELOGIM_SYNC_TOKEN>`
-    (keeps the token out of the URL, and so out of the service's dashboard
-    and Render's access logs — a `?token=` query string works too)
-  - Every 5 minutes, restricted to the windows below.
-  - Enable failure notifications: `/sync` returns 500 if it cannot reach
-    ESPN, so the monitor doubles as an alarm on a broken sync.
+### When it needs to run
 
-**Game windows for the regular season.** All times **UTC**, which is what
-cron-job.org schedules in. Every NFL kickoff falls between 12:30 and 20:30
-Eastern — plus the 09:30 slot the London games use — and a game runs about
-three and a half hours. In UTC that means the league plays from roughly 13:30
-to 02:30 and is finished by 06:00 the next morning. Eastern is UTC-4 until the
-start of November and UTC-5 after it, which is why the windows below are an
-hour wider at each end than any single date needs.
+All times **UTC**, which is what the cron services schedule in. Every NFL
+kickoff falls between 12:30 and 20:30 Eastern — plus the 09:30 slot the London
+games use — and a game runs about three and a half hours. In UTC that means
+the league plays from roughly 13:30 to 02:30 and is finished by 06:00 the next
+morning. Eastern is UTC-4 until the start of November and UTC-5 after it,
+which is why these windows are an hour wider at each end than any single date
+needs.
 
 | Day (UTC) | Window | Covers |
 |-----------|--------------|--------|
@@ -124,16 +115,90 @@ That is ~65 hours a week, ~280 a month, comfortably inside Render's 750. It
 leaves Wednesday untouched and Tuesday clear after 06:00 — the NFL plays on
 neither — so the service still sleeps for well over half the week.
 
-**If you would rather run leaner**, Sun 13:00-23:59 + Mon/Tue/Fri 00:00-05:59
-is ~30 hours a week and catches every ordinary Thursday/Sunday/Monday game.
-The rows it drops are the calendar oddities — Thanksgiving, Black Friday,
-Christmas, and the Saturday slates in December — and missing one is not
-silent: nobody's picks are affected (locking reads kickoff timestamps, not the
-sync), scores simply stay stale until the next window or the next time anyone
-opens the site, which resyncs anything more than 10 minutes old.
-
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
-23:00-23:59 in August — preseason kickoffs cluster in one evening slot.
+23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
+
+### Setting up cron-job.org from scratch
+
+[cron-job.org](https://cron-job.org) is the recommendation because it is free,
+honours 5-minute intervals, *and* lets you restrict which hours run — so the
+app still sleeps overnight instead of burning the month's instance-hours.
+
+*Button names may have drifted since this was written; the settings are what
+matter, not the labels.*
+
+**a. Get the sync token.** In the Render dashboard open the `elogim` service →
+**Environment**. `ELOGIM_SYNC_TOKEN` was generated for you at deploy time
+(`render.yaml` declares it `generateValue: true`). Reveal and copy it. If it
+is missing, add it yourself with any long random string
+(`python3 -c "import secrets; print(secrets.token_hex(32))"`) and restart the
+service.
+
+**b. Make an account** at cron-job.org and confirm the email. The free tier
+covers everything below.
+
+**c. Create the first job.** *Create cronjob*, then set:
+
+  - **URL** — `https://<name>.onrender.com/sync`
+  - **Request method** — GET. The endpoint accepts GET *only* with the token;
+    a tokenless GET is refused, so the URL fails closed if the token is ever
+    dropped, and a crawler or a link prefetcher cannot drive a state change.
+  - **Headers** — add `Authorization` with the value `Bearer <the token from
+    step a>`. A `?token=...` query string also works, but the header keeps the
+    token out of cron-job.org's dashboard and Render's access logs.
+  - **Schedule** — custom: the days and hours of **job 1** from the table in
+    step d, minutes every 5 (`0,5,10,…,55`).
+  - **Notifications** — turn on failure notifications. `/sync` answers 500 when
+    it cannot reach ESPN, so the cron doubles as an alarm on a broken sync.
+
+**d. Repeat for jobs 2 and 3.** A cron schedule is a cross-product of the days
+and the hours you tick, so one job cannot hold a different window on different
+days. These three are exactly the windows above, grouped by the window they
+share:
+
+| Job | Days (UTC) | Hours (UTC) | Covers |
+|---|---|---|---|
+| 1 | Thu, Fri, Sat | 16:00-23:59 | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
+| 2 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
+| 3 | Sun | 13:00-23:59 | London games, then the Sunday afternoon slate |
+
+As cron expressions, for a service that takes them (`0` = Sunday):
+
+```
+*/5 16-23 * * 4,5,6
+*/5 0-5   * * 5,6,0,1,2
+*/5 13-23 * * 0
+```
+
+**e. Check it works.** Fire one job by hand (*Test run*, or wait for the next
+firing) and read the response body: a working sync answers with JSON
+containing `"ok"`. A 405, or a redirect to `/login`, means the token is not
+reaching the endpoint. Free-tier cold starts take 30-60 s, so allow a generous
+timeout before concluding anything is wrong.
+
+The repo keeps a second smoke test for this: the **Sync scores now** workflow
+in GitHub Actions (`.github/workflows/sync-ping.yml`, manual trigger only). It
+fetches the same URL by GET and fails loudly if the deployed build will not
+accept it. It needs a repository secret `ELOGIM_SYNC_URL` set to
+`https://<name>.onrender.com/sync?token=<ELOGIM_SYNC_TOKEN>`.
+
+**If you would rather run leaner**, jobs 2 and 3 alone (drop job 1, and trim
+job 2 to Mon/Tue/Fri) come to ~30 hours a week and catch every ordinary
+Thursday/Sunday/Monday game. What that drops is the calendar oddities —
+Thanksgiving, Black Friday, Christmas, the December Saturdays — and missing
+one is not silent: nobody's picks are affected, scores simply stay stale until
+the next window or the next time anyone opens the site.
+
+### Why not GitHub Actions
+
+This *was* a scheduled GitHub Actions workflow. GitHub runs scheduled
+workflows best-effort and deprioritises them heavily: measured over one August
+night, a `*/10` schedule fired a median of **46 minutes** apart and once went
+**81**. Render sleeps at ~15 minutes idle, so the pings neither kept it warm
+nor kept scores fresh — neither thing they existed to do. The workflow file
+survives as the manual smoke test described in step e.
+
+### Other services
 
 **UptimeRobot** works too and is simpler to set up (5-minute checks, free),
 but its free tier cannot restrict monitoring to certain hours — it will ping

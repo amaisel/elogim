@@ -49,6 +49,7 @@ def db(tmp_path, monkeypatch):
 def client(db, monkeypatch):
     monkeypatch.delenv("SMTP_PASSWORD", raising=False)
     monkeypatch.delenv("SMTP_USERNAME", raising=False)
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
     monkeypatch.setattr("elogim.app._sync_if_stale", lambda *a, **k: None)
     from elogim.app import app
 

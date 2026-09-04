@@ -14,8 +14,8 @@ The app is a single Flask process. It speaks two database dialects:
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated display names that can advance weeks, fetch a week from ESPN, add games, and enter manual scores. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
-| `SMTP_USERNAME` | For email codes | Gmail (or iCloud) address that will send the 6-digit codes. **Render's free tier blocks SMTP**, so this only works locally or on a paid instance |
-| `SMTP_PASSWORD` | For email codes | App password for that account. Unset = codes print in the server log (local play). On Render free, codes still print in the logs when send fails |
+| `BREVO_API_KEY` | For email codes on Render | From [brevo.com](https://www.brevo.com) (free, 300/day). HTTPS, so it works on Render's free tier. Unset = codes print in the server log |
+| `BREVO_FROM` | With Brevo | The sender you verified in Brevo, e.g. your Gmail address |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
@@ -256,13 +256,11 @@ Anyone with the URL can sign up: they enter an email, get a 6-digit code, and
 pick a display name. Put that name in `ELOGIM_ADMIN_USERS` so they land with
 admin controls.
 
-For email to actually arrive, set `SMTP_USERNAME` (the Gmail address) and
-`SMTP_PASSWORD` (a [Gmail app password](https://myaccount.google.com/apppasswords);
-2-Step Verification must be on). Recipients see the code coming from that
-Gmail address. Without those, the code is printed in the Render logs / local
-terminal. iCloud works the same way with an [app-specific
-password](https://support.apple.com/en-us/102654) — the host is inferred
-from the address.
+For email to actually arrive on Render, set `BREVO_API_KEY` and `BREVO_FROM`
+(a [Brevo](https://www.brevo.com) free account — 300 emails/day — and a
+verified sender; your Gmail address is fine). Render's free tier blocks
+SMTP, so a Gmail app password will not send from there. Without those
+vars, the code is printed in the Render logs / local terminal.
 
 1. Open the site, enter your email, and type the code. Pick a display name
    that is also listed in `ELOGIM_ADMIN_USERS`.

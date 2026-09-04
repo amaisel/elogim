@@ -213,7 +213,10 @@ def _migrate_sqlite(db) -> None:
             )
         """)
         if old_picks:
-            db.execute("INSERT OR IGNORE INTO users (username) VALUES ('player1')")
+            db.execute(
+                "INSERT OR IGNORE INTO users (username, email) VALUES ('player1', ?)",
+                (_synthetic_email("player1"),),
+            )
             legacy_id = db.execute(
                 "SELECT id FROM users WHERE username = 'player1'"
             ).fetchone()["id"]
@@ -268,6 +271,14 @@ def init_db() -> None:
         )
     else:
         _migrate_sqlite(db)
+
+    # PIN-era rows have no email: they cannot receive a code, they still
+    # hold display names, and their picks belong to dead accounts.
+    db.execute(
+        "DELETE FROM picks WHERE user_id IN "
+        "(SELECT id FROM users WHERE email IS NULL OR email = '')"
+    )
+    db.execute("DELETE FROM users WHERE email IS NULL OR email = ''")
 
     # Seed teams if empty
     existing = db.execute("SELECT COUNT(*) AS c FROM teams").fetchone()["c"]

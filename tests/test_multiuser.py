@@ -235,3 +235,47 @@ def test_postgres_startup_does_not_index_email_before_the_column_exists(monkeypa
     monkeypatch.setattr(data, "DATABASE_URL", "postgresql://example/elogim")
     stmts = data._schema_statements()
     assert not any("idx_users_email" in s for s in stmts)
+
+
+def test_init_db_drops_users_who_have_no_email(tmp_path, monkeypatch):
+    """PIN-era roster rows survived the email-column add. They cannot sign
+    in, they block names, and their picks belong to dead accounts."""
+    monkeypatch.setattr(data, "DATABASE_URL", "")
+    monkeypatch.setattr(data, "DB_PATH", tmp_path / "pin-era.db")
+    init_db()
+    db = get_db()
+    db.execute("INSERT INTO users (username, pin_hash) VALUES ('legacy', 'hash')")
+    db.execute(
+        "INSERT INTO users (username, email) VALUES ('fresh', 'fresh@example.test')"
+    )
+    gid = db.execute(
+        "INSERT INTO games (season, week, home_team, away_team, completed) "
+        "VALUES (2026, 1, 'KC', 'BAL', 0) RETURNING id"
+    ).fetchone()["id"]
+    legacy_id = db.execute(
+        "SELECT id FROM users WHERE username = 'legacy'"
+    ).fetchone()["id"]
+    fresh_id = db.execute(
+        "SELECT id FROM users WHERE username = 'fresh'"
+    ).fetchone()["id"]
+    db.execute(
+        "INSERT INTO picks (user_id, game_id, picked_team, home_prob) "
+        "VALUES (?, ?, 'KC', 0.6)",
+        (legacy_id, gid),
+    )
+    db.execute(
+        "INSERT INTO picks (user_id, game_id, picked_team, home_prob) "
+        "VALUES (?, ?, 'BAL', 0.4)",
+        (fresh_id, gid),
+    )
+    db.commit()
+    db.close()
+
+    init_db()
+
+    db = get_db()
+    names = [r["username"] for r in db.execute("SELECT username FROM users").fetchall()]
+    assert names == ["fresh"]
+    leftover = db.execute("SELECT user_id FROM picks").fetchall()
+    assert [p["user_id"] for p in leftover] == [fresh_id]
+    db.close()

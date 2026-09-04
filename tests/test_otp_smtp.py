@@ -170,8 +170,8 @@ def test_gmail_webhook_is_used_before_brevo(monkeypatch, smtp):
     monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
     posted = []
 
-    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
-        posted.append({"url": url, "json": json, "allow_redirects": allow_redirects})
+    def fake_post(url, json=None, data=None, timeout=None, allow_redirects=True, **kwargs):
+        posted.append({"url": url, "json": json, "data": data, "allow_redirects": allow_redirects})
         return _FakeResponse(status_code=200, text="ok")
 
     monkeypatch.setattr("requests.post", fake_post)
@@ -180,33 +180,39 @@ def test_gmail_webhook_is_used_before_brevo(monkeypatch, smtp):
 
     assert not smtp
     assert posted[0]["url"] == "https://script.google.com/macros/s/abc/exec"
-    assert posted[0]["json"]["to"] == "player@example.test"
-    assert posted[0]["json"]["secret"] == "hook-secret"
-    assert "654321" in posted[0]["json"]["body"]
+    assert posted[0]["json"] is None
+    assert posted[0]["data"]["to"] == "player@example.test"
+    assert posted[0]["data"]["secret"] == "hook-secret"
+    assert posted[0]["data"]["subject"] == "Your N4L code is 654321"
+    assert "654321" in posted[0]["data"]["body"]
     assert all("brevo.com" not in p["url"] for p in posted)
 
 
 def test_gmail_webhook_follows_apps_script_redirect(monkeypatch):
+    """Apps Script runs doPost on the first POST; the 302 must be a GET."""
     monkeypatch.setenv("GMAIL_WEBHOOK_URL", "https://script.google.com/macros/s/abc/exec")
     monkeypatch.setenv("GMAIL_WEBHOOK_SECRET", "hook-secret")
-    posted = []
+    calls = []
 
-    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
-        posted.append(url)
-        if url.endswith("/exec"):
-            return _FakeResponse(
-                status_code=302,
-                headers={"Location": "https://script.googleusercontent.com/macros/echo"},
-            )
+    def fake_post(url, json=None, data=None, timeout=None, allow_redirects=True, **kwargs):
+        calls.append(("POST", url))
+        return _FakeResponse(
+            status_code=302,
+            headers={"Location": "https://script.googleusercontent.com/macros/echo"},
+        )
+
+    def fake_get(url, timeout=None, allow_redirects=True, **kwargs):
+        calls.append(("GET", url))
         return _FakeResponse(status_code=200, text="ok")
 
     monkeypatch.setattr("requests.post", fake_post)
+    monkeypatch.setattr("requests.get", fake_get)
 
     otp.deliver_code("player@example.test", "654321")
 
-    assert posted == [
-        "https://script.google.com/macros/s/abc/exec",
-        "https://script.googleusercontent.com/macros/echo",
+    assert calls == [
+        ("POST", "https://script.google.com/macros/s/abc/exec"),
+        ("GET", "https://script.googleusercontent.com/macros/echo"),
     ]
 
 
@@ -216,7 +222,7 @@ def test_gmail_webhook_rejects_an_html_success_page(monkeypatch, caplog):
     monkeypatch.setenv("GMAIL_WEBHOOK_SECRET", "hook-secret")
     caplog.set_level(logging.INFO)
 
-    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
+    def fake_post(url, json=None, data=None, timeout=None, allow_redirects=True, **kwargs):
         return _FakeResponse(status_code=200, text="<!DOCTYPE html><title>N4L</title>")
 
     monkeypatch.setattr("requests.post", fake_post)

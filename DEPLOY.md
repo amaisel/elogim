@@ -268,6 +268,8 @@ from `@gmail.com`, and Render's free tier blocks SMTP.
    **Anyone**. Authorize, copy the URL.
 5. On Render set `GMAIL_WEBHOOK_URL` (that URL) and `GMAIL_WEBHOOK_SECRET`
    (the same `SECRET`). Remove `BREVO_API_KEY` if you added it.
+6. After any script edit: Manage deployments → pencil → **New version** →
+   Deploy. A Completed `doPost` with no `sending code to …` log did not send.
 
 Without those, the code is printed in the Render logs / local terminal.
 

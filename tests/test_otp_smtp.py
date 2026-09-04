@@ -100,3 +100,35 @@ def test_smtp_auth_failure_is_a_user_facing_error(monkeypatch, smtp):
 
     with pytest.raises(ValueError, match="Could not send"):
         otp.deliver_code("player@example.test", "111111")
+
+
+def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
+    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "wrong")
+    caplog.set_level(logging.INFO)
+
+    def boom(self, user, password):
+        raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    monkeypatch.setattr(_FakeSMTP, "login", boom)
+
+    with pytest.raises(ValueError, match="Could not send"):
+        otp.deliver_code("player@example.test", "111111")
+
+    assert "sign-in code for player@example.test: 111111" in caplog.text
+
+
+def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
+    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "wrong")
+    caplog.set_level(logging.INFO)
+
+    def boom(self, user, password):
+        raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    monkeypatch.setattr(_FakeSMTP, "login", boom)
+
+    with pytest.raises(ValueError, match="Could not send"):
+        otp.deliver_code("player@example.test", "111111")
+
+    assert "sign-in code for player@example.test: 111111" in caplog.text

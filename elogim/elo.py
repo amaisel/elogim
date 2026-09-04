@@ -5,14 +5,14 @@ Elo rating engine for NFL teams.
 
 Based on FiveThirtyEight's NFL Elo model:
 - K-factor of 20
-- Home field advantage of 48 Elo points (~2.6 point spread)
+- Home field advantage of 40 Elo points (~1.6 point spread)
 - Margin of victory multiplier
 - Mean reversion between seasons (1/3 toward 1500)
 """
 
 INITIAL_ELO = 1500
 K_FACTOR = 20
-HOME_ADVANTAGE = 48
+HOME_ADVANTAGE = 40
 REVERSION_FACTOR = 1 / 3
 
 

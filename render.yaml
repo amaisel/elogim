@@ -20,6 +20,10 @@ services:
       - key: DATABASE_URL
         sync: false # paste your Neon connection string in the dashboard
       - key: ELOGIM_ADMIN_USERS
-        # REQUIRED: comma-separated usernames with admin controls. Left blank
-        # on a deploy, NOBODY gets them (see DEPLOY.md > Admin access).
+        # REQUIRED: comma-separated display names with admin controls. Left
+        # blank on a deploy, NOBODY gets them (see DEPLOY.md > Admin access).
         sync: false
+      - key: SMTP_USERNAME
+        sync: false # Gmail address that owns the app password
+      - key: SMTP_PASSWORD
+        sync: false # 16-char Gmail app password; omit locally (codes log to stdout)

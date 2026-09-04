@@ -2,11 +2,10 @@
 
 import logging
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask import (
     Flask,
-    flash,
     g,
     jsonify,
     redirect,
@@ -16,11 +15,11 @@ from flask import (
     url_for,
 )
 
+from elogim import otp
 from elogim.data import (
     _col,
     add_game,
     advance_week,
-    authenticate,
     create_player,
     enter_score,
     get_available_seasons,
@@ -32,15 +31,14 @@ from elogim.data import (
     get_scoreboard,
     get_team_ratings,
     get_user,
+    get_user_by_email,
     get_week_games,
     init_db,
     set_current_season_week,
     list_players,
     make_pick,
     set_setting,
-    set_user_code,
     snapshot_elo,
-    unlock_user,
     NFL_TEAMS,
 )
 
@@ -58,8 +56,8 @@ if not app.secret_key:
     app.secret_key = "dev-only-insecure-key"
     log.warning("SECRET_KEY not set — using an insecure dev key. Set it in production!")
 
-# Family devices stay signed in — the 4-digit code is the only gate, and
-# re-entering it on every visit is exactly the friction this replaces.
+# Family devices stay signed in — a year-long cookie, re-issued whenever
+# they confirm a code from their email.
 app.permanent_session_lifetime = timedelta(days=365)
 
 # The session cookie must not ride along on a cross-site request. This is the
@@ -70,7 +68,7 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 
 # Comma-separated list of usernames allowed to use admin actions (advance
-# week, sync a week, add game, manual scores, manage the roster).
+# week, sync a week, add game, manual scores).
 ADMIN_USERS = {
     u.strip().lower() for u in os.environ.get("ELOGIM_ADMIN_USERS", "").split(",") if u.strip()
 }
@@ -78,7 +76,7 @@ ADMIN_USERS = {
 # An unset allowlist must NOT mean "everyone is an admin" on a real deploy:
 # ELOGIM_ADMIN_USERS is declared `sync: false` in render.yaml, so forgetting
 # to fill it in would otherwise hand every family member the buttons that
-# reset other people's sign-in codes and advance the week.
+# advance the week and write scores.
 #
 # It stays open for local play, where requiring configuration is pure
 # friction. "Local" is judged the same way the SECRET_KEY warning above
@@ -130,12 +128,6 @@ def before_request():
     user_id = session.get("user_id")
     if user_id is not None:
         g.user = get_user(g.db, user_id)
-        # A session minted before the player's code was reset is stale --
-        # see set_user_code. Treat it as signed out.
-        #
-        # Missing defaults to 0, which matches a user who has never had a
-        # reset: sessions predating this check stay valid across the deploy
-        # rather than signing the whole family out at once.
         if g.user is not None and session.get("epoch", 0) != _col(g.user, "session_epoch", 0):
             g.user = None
     if g.user is None:
@@ -153,43 +145,103 @@ def close_db(exception):
         db.close()
 
 
+_OTP_SESSION_KEYS = (
+    "pending_email",
+    "otp_digest",
+    "otp_expires",
+    "otp_tries",
+    "otp_verified",
+)
+
+
+def _clear_otp() -> None:
+    for key in _OTP_SESSION_KEYS:
+        session.pop(key, None)
+
+
+def _otp_expired() -> bool:
+    exp = session.get("otp_expires")
+    if not exp:
+        return True
+    try:
+        until = datetime.fromisoformat(exp)
+    except ValueError:
+        return True
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) > until
+
+
+def _sign_in(user: dict):
+    _clear_otp()
+    session["user_id"] = user["id"]
+    session["epoch"] = _col(user, "session_epoch", 0)
+    session.permanent = True
+    return redirect(url_for("index"))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    if request.args.get("reset"):
+        _clear_otp()
+        return redirect(url_for("login"))
+
     error = None
     db = get_db()
     try:
         if request.method == "POST":
+            email = otp.normalize_email(
+                request.form.get("email", "") or session.get("pending_email", "")
+            )
+            code = request.form.get("code", "").strip()
             username = request.form.get("username", "").strip()
-            code = request.form.get("code", "")
-            try:
-                user = authenticate(db, username, code)
-                session["user_id"] = user["id"]
-                # Pin the session to the code that minted it; set_user_code
-                # bumps session_epoch, which invalidates this session.
-                session["epoch"] = _col(user, "session_epoch", 0)
-                session.permanent = True
-                return redirect(url_for("index"))
-            except ValueError as e:
-                error = str(e)
 
-        # Only players who can actually sign in belong on the picker; a
-        # code-less legacy row would be a tappable dead end.
-        roster = [p for p in list_players(db) if p["has_code"]]
-
-        # Greet a name only if it is genuinely on the roster. Echoing back
-        # whatever arrived would render "Hi, <anything>" plus a code prompt
-        # for an account that does not exist -- and after a failed POST it
-        # would sit directly beneath "That name isn't on the roster.",
-        # contradicting it. Matching is case-insensitive, so use the
-        # roster's own spelling rather than whatever was typed.
-        requested = (request.args.get("name") or request.form.get("username", "")).strip()
-        selected = next(
-            (p["username"] for p in roster if p["username"].lower() == requested.lower()),
-            "",
-        )
+            if username and session.get("otp_verified") and session.get("pending_email"):
+                try:
+                    user = create_player(db, username, session["pending_email"])
+                except ValueError as e:
+                    error = str(e)
+                else:
+                    return _sign_in(user)
+            elif code:
+                if session.get("pending_email") != email or _otp_expired():
+                    error = "That code has expired. Ask for a new one."
+                    _clear_otp()
+                elif (session.get("otp_tries") or 0) >= otp.MAX_OTP_TRIES:
+                    error = "Too many wrong codes. Ask for a new one."
+                    _clear_otp()
+                elif not otp.check_code(session.get("otp_digest"), code):
+                    session["otp_tries"] = (session.get("otp_tries") or 0) + 1
+                    error = "Wrong code."
+                else:
+                    session["otp_verified"] = True
+                    session.pop("otp_digest", None)
+                    user = get_user_by_email(db, email)
+                    if user:
+                        return _sign_in(user)
+            else:
+                if not otp.valid_email(email):
+                    error = "That doesn't look like an email address."
+                else:
+                    code = otp.generate_code()
+                    try:
+                        otp.deliver_code(email, code)
+                    except ValueError as e:
+                        error = str(e)
+                    else:
+                        session["pending_email"] = email
+                        session["otp_digest"] = otp.hash_code(code)
+                        session["otp_expires"] = (
+                            datetime.now(timezone.utc) + otp.OTP_TTL
+                        ).isoformat()
+                        session["otp_tries"] = 0
+                        session["otp_verified"] = False
 
         return render_template(
-            "login.html", error=error, players=roster, selected=selected
+            "login.html",
+            error=error,
+            pending_email=session.get("pending_email", ""),
+            otp_verified=bool(session.get("otp_verified")),
         )
     finally:
         db.close()
@@ -587,76 +639,6 @@ def do_add_game():
     away = request.form["away_team"]
     target_week = int(request.form.get("week", week))
     add_game(g.db, season, target_week, home, away)
-    return redirect(url_for("index"))
-
-
-@app.route("/players/add", methods=["POST"])
-def do_add_player():
-    if not g.is_admin:
-        return jsonify({"error": "Admin only"}), 403
-    try:
-        create_player(g.db, request.form.get("username", ""), request.form.get("code", ""))
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    return redirect(url_for("index"))
-
-
-@app.route("/players/set-code", methods=["POST"])
-def do_set_code():
-    if not g.is_admin:
-        return jsonify({"error": "Admin only"}), 403
-    username = request.form.get("username", "").strip()
-    row = g.db.execute(
-        "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
-    ).fetchone()
-    if row is None:
-        return jsonify({"error": "No such player"}), 404
-    try:
-        set_user_code(g.db, row["id"], request.form.get("code", ""))
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    return redirect(url_for("index"))
-
-
-@app.route("/account/code", methods=["POST"])
-def change_my_code():
-    """Let a player change their own code.
-
-    Codes are stored only as hashes, so whoever sets one is the last person
-    who can ever read it. Without this route the admin who creates an account
-    is permanently the keeper of that player's code; with it they hand out a
-    throwaway at invite time and the player replaces it with one nobody else
-    knows.
-
-    The current code is required. A signed-in session left open on a shared
-    or borrowed phone is already enough to make picks as its owner — that is
-    the accepted trade for a family game — but it must not also be enough to
-    change the code and take the account for good.
-    """
-    try:
-        # Deliberately the sign-in path, so a wrong code here counts toward
-        # the same lockout rather than offering an unthrottled run at a
-        # 4-digit code from behind an open session.
-        authenticate(g.db, g.user["username"], request.form.get("current_code", ""))
-        set_user_code(g.db, g.user["id"], request.form.get("new_code", ""))
-    except ValueError as e:
-        flash(str(e), "code_error")
-        return redirect(url_for("index"))
-
-    # set_user_code bumps session_epoch to sign the player out everywhere,
-    # which is the point when a code changes -- but it would otherwise sign
-    # out the very session that asked for the change, so re-pin this one.
-    session["epoch"] = _col(get_user(g.db, g.user["id"]), "session_epoch", 0)
-    flash("Code changed. Any other device you were signed in on is now signed out.", "code_ok")
-    return redirect(url_for("index"))
-
-
-@app.route("/players/unlock", methods=["POST"])
-def do_unlock_player():
-    if not g.is_admin:
-        return jsonify({"error": "Admin only"}), 403
-    if not unlock_user(g.db, request.form.get("username", "")):
-        return jsonify({"error": "No such player"}), 404
     return redirect(url_for("index"))
 
 

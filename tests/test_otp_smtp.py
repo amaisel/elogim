@@ -1,0 +1,102 @@
+"""Sign-in codes go out over SMTP when an app password is set.
+
+Without SMTP_PASSWORD the digits are logged, which is how local play and
+the rest of the suite stay free of a mailbox.
+"""
+
+import logging
+import smtplib
+
+import pytest
+
+from elogim import otp
+
+
+class _FakeSMTP:
+    def __init__(self, host, port, timeout=None):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.started_tls = False
+        self.user = None
+        self.password = None
+        self.message = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self):
+        self.started_tls = True
+
+    def login(self, user, password):
+        self.user = user
+        self.password = password
+
+    def send_message(self, msg):
+        self.message = msg
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("SMTP_FROM", raising=False)
+    box = []
+
+    def factory(*args, **kwargs):
+        client = _FakeSMTP(*args, **kwargs)
+        box.append(client)
+        return client
+
+    monkeypatch.setattr(smtplib, "SMTP", factory)
+    return box
+
+
+def test_deliver_code_logs_when_smtp_is_unset(monkeypatch, caplog):
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    caplog.set_level(logging.INFO)
+
+    otp.deliver_code("player@example.test", "123456")
+
+    assert "sign-in code for player@example.test: 123456" in caplog.text
+
+
+def test_gmail_sends_the_code_over_smtp(monkeypatch, smtp):
+    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh ijkl mnop")
+
+    otp.deliver_code("player@example.test", "654321")
+
+    assert smtp, "expected an SMTP connection"
+    client = smtp[0]
+    assert client.host == "smtp.gmail.com"
+    assert client.port == 587
+    assert client.started_tls
+    assert client.user == "n4l@gmail.com"
+    assert client.password == "abcdefghijklmnop"
+    assert client.message["To"] == "player@example.test"
+    assert "n4l@gmail.com" in client.message["From"]
+    assert "654321" in client.message.get_content()
+
+
+def test_deliver_code_requires_username_when_password_is_set(monkeypatch):
+    monkeypatch.setenv("SMTP_PASSWORD", "abcdefghijklmnop")
+    monkeypatch.delenv("SMTP_USERNAME", raising=False)
+
+    with pytest.raises(ValueError, match="SMTP_USERNAME"):
+        otp.deliver_code("player@example.test", "111111")
+
+
+def test_smtp_auth_failure_is_a_user_facing_error(monkeypatch, smtp):
+    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "wrong")
+
+    def boom(self, user, password):
+        raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    monkeypatch.setattr(_FakeSMTP, "login", boom)
+
+    with pytest.raises(ValueError, match="Could not send"):
+        otp.deliver_code("player@example.test", "111111")

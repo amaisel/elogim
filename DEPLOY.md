@@ -13,17 +13,18 @@ The app is a single Flask process. It speaks two database dialects:
 | `SECRET_KEY` | **Yes, in production** | Signs session cookies. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
-| `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
+| `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated display names that can advance weeks, fetch a week from ESPN, add games, and enter manual scores. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
+| `SMTP_USERNAME` | For email codes | Gmail (or iCloud) address that will send the 6-digit codes |
+| `SMTP_PASSWORD` | For email codes | App password for that account. Unset = codes print in the server log (local play) |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
 ## Admin access
 
-`ELOGIM_ADMIN_USERS` is a comma-separated allowlist of usernames (matched
+`ELOGIM_ADMIN_USERS` is a comma-separated allowlist of display names (matched
 case-insensitively) that may advance the week, fetch a week's schedule from
-ESPN, add games, enter manual scores, and add players / reset their sign-in
-codes / clear lockouts. Everyone else sees the picks and the boards but none
-of those controls.
+ESPN, add games, and enter manual scores. Everyone else sees the picks and
+the boards but none of those controls.
 
 What happens when it is **not** set depends on where the app is running:
 
@@ -34,8 +35,8 @@ What happens when it is **not** set depends on where the app is running:
 
 The safe default matters because `render.yaml` declares the variable with
 `sync: false`, so it has to be filled in by hand in the dashboard. If it were
-ever left blank, the open default would hand every family member the button
-that resets other people's sign-in codes.
+ever left blank, the open default would hand every family member the admin
+buttons.
 
 If you lock yourself out of the admin controls, set `ELOGIM_ADMIN_USERS` to
 your username and restart. The roster CLI (`python -m elogim.roster`) works
@@ -251,41 +252,39 @@ instead. Put a TLS proxy (Caddy, nginx) in front for HTTPS.
 
 ## First boot
 
-There is no self-signup: players are a roster managed by an admin, and the
-admin panel can only be reached by someone already signed in. On a fresh
-deploy, use the roster CLI to create yourself:
+Anyone with the URL can sign up: they enter an email, get a 6-digit code, and
+pick a display name. Put that name in `ELOGIM_ADMIN_USERS` so they land with
+admin controls.
 
-```bash
-python -m elogim.roster "Alex" 1234
-```
+For email to actually arrive, set `SMTP_USERNAME` (the Gmail address) and
+`SMTP_PASSWORD` (a [Gmail app password](https://myaccount.google.com/apppasswords);
+2-Step Verification must be on). Recipients see the code coming from that
+Gmail address. Without those, the code is printed in the Render logs / local
+terminal. iCloud works the same way with an [app-specific
+password](https://support.apple.com/en-us/102654) — the host is inferred
+from the address.
 
-1. Run the command above (on the host, or locally with `DATABASE_URL`
-   pointed at your Neon database) to create the first player. Use a
-   username that's also listed in `ELOGIM_ADMIN_USERS` so you land with
-   admin controls.
-2. Open the site and sign in with that name and 4-digit code.
-3. Click **Sync ESPN**. One press catches the season up: results for any
+1. Open the site, enter your email, and type the code. Pick a display name
+   that is also listed in `ELOGIM_ADMIN_USERS`.
+2. Click **Sync ESPN**. One press catches the season up: results for any
    past week that's missing them, the week in progress, and next week's
    schedule — the slate people still have picks to make on. On a brand-new
    database it may take a few passes to work through the whole backlog; the
    button counts down the weeks left and reloads when it's done. Every week
    it pulls appears in the week nav; **Advance to Next Week** makes one of
    them the week everyone lands on.
-4. Add everyone else from the **Players** panel on the main page — each
-   gets a name and a 4-digit code you set for them. Share the URL; players
-   sign in with their name and that code.
+3. Share the URL. Everyone else signs up the same way.
 
-## Roster management
+## Roster
 
-Sign-in is a shared link plus a per-player 4-digit code. There is no invite
-code and no self-signup — players are created and managed by an admin, either
-from the **Players** panel (add, reset a code, clear a lockout) or with the
-roster CLI, which is also the recovery hatch if every account gets locked out:
+Sign-in is the private URL plus an email code. There is no PIN and no
+admin-created accounts — people join themselves. The **Players** panel is a
+read-only list. The roster CLI can still list or create a row from a shell:
 
 ```bash
 # On the host (or locally with DATABASE_URL pointed at Neon)
-python -m elogim.roster --list          # show the roster
-python -m elogim.roster "Alex" 1234     # create, or reset an existing code
+python -m elogim.roster --list
+python -m elogim.roster "Alex" alex@example.com
 ```
 
 ## Backups

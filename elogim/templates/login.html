@@ -24,31 +24,35 @@
             <div class="login-error">{{ error }}</div>
             {% endif %}
 
-            {% if selected %}
-            <h2>Hi, {{ selected }}</h2>
-            <p class="login-hint">Enter your 4-digit code.</p>
+            {% if otp_verified %}
+            <h2>What should we call you?</h2>
+            <p class="login-hint">This is the name on the leaderboard.</p>
             <form method="POST" action="/login">
-                <input type="hidden" name="username" value="{{ selected }}">
-                <input type="password" name="code" inputmode="numeric" pattern="[0-9]{4}"
-                       maxlength="4" placeholder="････" autocomplete="current-password"
-                       autofocus required>
+                <input type="hidden" name="email" value="{{ pending_email }}">
+                <input type="text" name="username" maxlength="24" placeholder="Your name"
+                       autocomplete="nickname" autofocus required>
                 <button type="submit" class="btn btn-primary">Let's Go</button>
             </form>
-            <p class="login-hint"><a href="/login">Not {{ selected }}?</a></p>
-            {% elif players %}
-            <h2>Who's picking?</h2>
-            <p class="login-hint">Tap your name.</p>
-            <div class="player-picker">
-                {% for p in players %}
-                <a class="btn btn-secondary" href="/login?name={{ p.username|urlencode }}">
-                    {{ p.username }}
-                </a>
-                {% endfor %}
-            </div>
+            <p class="login-hint"><a href="/login?reset=1">Use a different email</a></p>
+            {% elif pending_email %}
+            <h2>Check your email</h2>
+            <p class="login-hint">Enter the 6-digit code we sent to {{ pending_email }}.</p>
+            <form method="POST" action="/login">
+                <input type="hidden" name="email" value="{{ pending_email }}">
+                <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}"
+                       maxlength="6" placeholder="······" autocomplete="one-time-code"
+                       autofocus required>
+                <button type="submit" class="btn btn-primary">Continue</button>
+            </form>
+            <p class="login-hint"><a href="/login?reset=1">Use a different email</a></p>
             {% else %}
-            <h2>No players yet</h2>
-            <p class="login-hint">Nobody's on the roster. Add the first player with
-               <code>python -m elogim.roster "Your Name" 1234</code>, then reload.</p>
+            <h2>What's your email?</h2>
+            <p class="login-hint">We'll send a 6-digit code. No password.</p>
+            <form method="POST" action="/login">
+                <input type="email" name="email" placeholder="you@example.com"
+                       autocomplete="email" autofocus required>
+                <button type="submit" class="btn btn-primary">Send code</button>
+            </form>
             {% endif %}
         </div>
     </div>

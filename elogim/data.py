@@ -3,7 +3,7 @@
 import os
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from elogim.elo import INITIAL_ELO, regress_to_mean, update_ratings, win_probability, elo_spread
@@ -16,12 +16,6 @@ DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$")
-
-# Sign-in codes are exactly 4 digits, stored only as a werkzeug hash.
-CODE_RE = re.compile(r"^\d{4}$")
-
-MAX_FAILED_ATTEMPTS = 10
-LOCKOUT_MINUTES = 15
 
 
 def is_postgres() -> bool:
@@ -137,6 +131,7 @@ def _schema_statements() -> list[str]:
             id {id_pk},
             username {username_col},
             created_at TEXT NOT NULL DEFAULT {now_default},
+            email TEXT,
             pin_hash TEXT,
             failed_attempts INTEGER NOT NULL DEFAULT 0,
             locked_until TEXT,
@@ -174,6 +169,7 @@ def _schema_statements() -> list[str]:
         [
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_games_espn_id ON games(espn_id) WHERE espn_id IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (LOWER(username))",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL",
         ]
         if is_postgres()
         else []
@@ -237,6 +233,7 @@ def _migrate_sqlite(db) -> None:
     if user_cols:
         for col, defn in [
             ("pin_hash", "TEXT"),
+            ("email", "TEXT"),
             # SQLite backfills existing rows with the DEFAULT, so they land on
             # 0 rather than NULL.
             ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
@@ -245,6 +242,9 @@ def _migrate_sqlite(db) -> None:
         ]:
             if col not in user_cols:
                 db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL"
+        )
 
 
 def init_db() -> None:
@@ -262,6 +262,10 @@ def init_db() -> None:
         db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
         db.execute(
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 0"
+        )
+        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+        db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL"
         )
     else:
         _migrate_sqlite(db)
@@ -330,167 +334,74 @@ def _col(row, key, default=None):
     return row[key] if key in keys else default
 
 
-def set_user_code(db, user_id: int, code: str) -> None:
-    """Hash and store a player's 4-digit code, clearing any lockout."""
-    from werkzeug.security import generate_password_hash
-
-    if not CODE_RE.match(code or ""):
-        raise ValueError("Code must be exactly 4 digits.")
-    # Bumping session_epoch signs the player out of every device they are
-    # already on. Resetting someone's code is the lever you reach for when a
-    # device should lose access, and a year-long session cookie would
-    # otherwise ignore it completely.
-    db.execute(
-        """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL,
-                            session_epoch = session_epoch + 1
-           WHERE id = ?""",
-        (generate_password_hash(code), user_id),
-    )
-    db.commit()
+def _synthetic_email(username: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "", username.lower()) or "player"
+    return f"{slug}@example.test"
 
 
-def verify_user_code(user, code: str) -> bool:
-    from werkzeug.security import check_password_hash
+def create_player(db, username: str, email: str | None = None) -> dict:
+    """Create a roster entry. Raises ValueError on a bad name, a bad email,
+    or a name/email that already exists.
 
-    stored = _col(user, "pin_hash")
-    return bool(stored) and check_password_hash(stored, code or "")
-
-
-def create_player(db, username: str, code: str) -> dict:
-    """Create a roster entry. Raises ValueError on a bad name, a bad code,
-    or a name that already exists."""
-    from werkzeug.security import generate_password_hash
+    Tests that still pass a 4-digit code as the second argument get a
+    synthetic email derived from the name, so session-injection helpers
+    keep working without every call site changing at once.
+    """
+    from elogim.otp import normalize_email, valid_email
 
     username = (username or "").strip()
     if not USERNAME_RE.match(username):
         raise ValueError("Name must be 1-24 characters: letters, numbers, spaces, . _ -")
-    if not CODE_RE.match(code or ""):
-        raise ValueError("Code must be exactly 4 digits.")
+
+    raw = (email or "").strip()
+    if not raw or "@" not in raw:
+        raw = _synthetic_email(username)
+    email = normalize_email(raw)
+    if not valid_email(email):
+        raise ValueError("That doesn't look like an email address.")
 
     existing = db.execute(
         "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (username,)
     ).fetchone()
     if existing is not None:
         raise ValueError(f"{username} is already on the roster.")
+    taken = db.execute(
+        "SELECT id FROM users WHERE email = ?", (email,)
+    ).fetchone()
+    if taken is not None:
+        raise ValueError("That email is already on the roster.")
 
-    # Name and code go in together: a half-created player with a NULL pin_hash
-    # would be a roster entry nobody can sign in as, holding the name hostage.
     row = db.execute(
-        "INSERT INTO users (username, pin_hash) VALUES (?, ?) RETURNING *",
-        (username, generate_password_hash(code)),
+        "INSERT INTO users (username, email) VALUES (?, ?) RETURNING *",
+        (username, email),
     ).fetchone()
     db.commit()
     return dict(row)
 
 
-def _is_locked(user) -> bool:
-    """True while a player is inside their lockout window.
-
-    Tolerates NULL, malformed and offset-less values: the stored column is
-    plain TEXT, so it must never be able to raise."""
-    locked_until = _col(user, "locked_until")
-    if not locked_until:
-        return False
-    if isinstance(locked_until, datetime):
-        until = locked_until
-    else:
-        try:
-            until = datetime.fromisoformat(str(locked_until))
-        except (ValueError, TypeError):
-            return False
-    if until.tzinfo is None:
-        # Everything we write is UTC; assume that for anything else too, so
-        # the comparison below stays timezone-aware on both engines.
-        until = until.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) < until
-
-
 def list_players(db) -> list[dict]:
-    """The roster, for the sign-in name picker and the admin panel.
-
-    `has_code` distinguishes a player who can actually sign in from a legacy
-    row with no code (get_or_create_user creates those, and seed_2026 leaves
-    one behind). The sign-in picker hides them -- a name nobody can sign in
-    as is just a dead end -- while the admin panel shows them so they can be
-    given a code or removed.
-    """
+    """The roster, for the admin panel."""
     rows = db.execute(
-        """SELECT id, username, pin_hash, failed_attempts, locked_until
-           FROM users ORDER BY LOWER(username)"""
+        """SELECT id, username, email FROM users ORDER BY LOWER(username)"""
     ).fetchall()
     return [
         {
             "id": r["id"],
             "username": r["username"],
-            "locked": _is_locked(r),
-            "has_code": bool(_col(r, "pin_hash")),
+            "email": _col(r, "email") or "",
         }
         for r in rows
     ]
 
 
-def authenticate(db, username: str, code: str) -> dict:
-    """Verify a roster name and 4-digit code.
+def get_user_by_email(db, email: str) -> dict | None:
+    from elogim.otp import normalize_email
 
-    Never creates accounts — an unknown name is an error, so nobody can typo
-    themselves onto the roster. Raises ValueError on any failure.
-    """
-    row = db.execute(
-        "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", ((username or "").strip(),)
-    ).fetchone()
-    if row is None:
-        raise ValueError("That name isn't on the roster.")
-    user = dict(row)
-
-    if _is_locked(user):
-        raise ValueError(f"Too many wrong codes. Try again in {LOCKOUT_MINUTES} minutes.")
-
-    if _col(user, "locked_until") is not None:
-        # A stale lock: the window has passed (or the stored value is garbage).
-        # Clear the counter too, so the player gets a full fresh allowance —
-        # leaving it at the cap would let one typo re-lock them immediately,
-        # every time, which is the opposite of a 15-minute lockout.
-        db.execute(
-            "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
-            (user["id"],),
-        )
-        db.commit()
-        user["failed_attempts"] = 0
-        user["locked_until"] = None
-
-    if not verify_user_code(user, code):
-        attempts = (user.get("failed_attempts") or 0) + 1
-        locked_until = None
-        if attempts >= MAX_FAILED_ATTEMPTS:
-            locked_until = (
-                datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
-            ).isoformat()
-        db.execute(
-            "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?",
-            (attempts, locked_until, user["id"]),
-        )
-        db.commit()
-        raise ValueError("Wrong code.")
-
-    db.execute(
-        "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
-        (user["id"],),
-    )
-    db.commit()
-    user["failed_attempts"] = 0
-    user["locked_until"] = None
-    return user
-
-
-def unlock_user(db, username: str) -> bool:
-    """Clear a lockout. Returns False if no such player exists."""
-    row = db.execute(
-        """UPDATE users SET failed_attempts = 0, locked_until = NULL
-           WHERE LOWER(username) = LOWER(?) RETURNING id""",
-        ((username or "").strip(),),
-    ).fetchone()
-    db.commit()
-    return row is not None
+    email = normalize_email(email)
+    if not email:
+        return None
+    row = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    return dict(row) if row else None
 
 
 def get_user(db, user_id: int) -> dict | None:

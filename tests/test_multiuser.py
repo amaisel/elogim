@@ -226,3 +226,12 @@ def test_migration_from_single_user_db(tmp_path, monkeypatch):
     game = conn.execute("SELECT elo_applied FROM games").fetchone()
     assert game["elo_applied"] == 1
     conn.close()
+
+
+def test_postgres_startup_does_not_index_email_before_the_column_exists(monkeypatch):
+    """CREATE TABLE IF NOT EXISTS is a no-op on the live Neon database.
+    Indexing email in that first statement batch crashes boot with
+    UndefinedColumn before ALTER TABLE can add the column."""
+    monkeypatch.setattr(data, "DATABASE_URL", "postgresql://example/elogim")
+    stmts = data._schema_statements()
+    assert not any("idx_users_email" in s for s in stmts)

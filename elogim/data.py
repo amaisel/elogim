@@ -169,7 +169,6 @@ def _schema_statements() -> list[str]:
         [
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_games_espn_id ON games(espn_id) WHERE espn_id IS NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (LOWER(username))",
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL",
         ]
         if is_postgres()
         else []

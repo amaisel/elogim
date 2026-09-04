@@ -119,9 +119,10 @@ def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
 
 
 class _FakeResponse:
-    def __init__(self, status_code=201, text="{}"):
+    def __init__(self, status_code=201, text="{}", headers=None):
         self.status_code = status_code
         self.text = text
+        self.headers = headers or {}
 
 
 def test_brevo_sends_the_code_over_https(monkeypatch, smtp):
@@ -160,3 +161,49 @@ def test_brevo_failure_still_logs_the_code(monkeypatch, caplog):
         otp.deliver_code("player@example.test", "111111")
 
     assert "sign-in code for player@example.test: 111111" in caplog.text
+
+
+def test_gmail_webhook_is_used_before_brevo(monkeypatch, smtp):
+    monkeypatch.setenv("GMAIL_WEBHOOK_URL", "https://script.google.com/macros/s/abc/exec")
+    monkeypatch.setenv("GMAIL_WEBHOOK_SECRET", "hook-secret")
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
+    posted = []
+
+    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
+        posted.append({"url": url, "json": json, "allow_redirects": allow_redirects})
+        return _FakeResponse(status_code=200, text="ok")
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    otp.deliver_code("player@example.test", "654321")
+
+    assert not smtp
+    assert posted[0]["url"] == "https://script.google.com/macros/s/abc/exec"
+    assert posted[0]["json"]["to"] == "player@example.test"
+    assert posted[0]["json"]["secret"] == "hook-secret"
+    assert "654321" in posted[0]["json"]["body"]
+    assert all("brevo.com" not in p["url"] for p in posted)
+
+
+def test_gmail_webhook_follows_apps_script_redirect(monkeypatch):
+    monkeypatch.setenv("GMAIL_WEBHOOK_URL", "https://script.google.com/macros/s/abc/exec")
+    monkeypatch.setenv("GMAIL_WEBHOOK_SECRET", "hook-secret")
+    posted = []
+
+    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
+        posted.append(url)
+        if url.endswith("/exec"):
+            return _FakeResponse(
+                status_code=302,
+                headers={"Location": "https://script.googleusercontent.com/macros/echo"},
+            )
+        return _FakeResponse(status_code=200, text="ok")
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    otp.deliver_code("player@example.test", "654321")
+
+    assert posted == [
+        "https://script.google.com/macros/s/abc/exec",
+        "https://script.googleusercontent.com/macros/echo",
+    ]

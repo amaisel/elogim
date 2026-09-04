@@ -439,3 +439,32 @@ def test_roster_cli_rejects_bad_code(db):
     from elogim.roster import main
 
     assert main(["alice", "12"]) == 1
+
+
+def test_roster_cli_says_when_it_wrote_to_sqlite(db, capsys):
+    from elogim.roster import main
+
+    assert main(["alice", "1234"]) == 0
+    assert "local SQLite" in capsys.readouterr().out
+
+
+def test_apply_dotenv_fills_unset_database_url(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    env = tmp_path / ".env"
+    env.write_text('DATABASE_URL="postgresql://example/elogim"\n')
+
+    from elogim.roster import _apply_dotenv
+
+    _apply_dotenv(env)
+    assert os.environ["DATABASE_URL"] == "postgresql://example/elogim"
+
+
+def test_apply_dotenv_does_not_override_a_real_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://already-set/db")
+    env = tmp_path / ".env"
+    env.write_text('DATABASE_URL="postgresql://from-file/db"\n')
+
+    from elogim.roster import _apply_dotenv
+
+    _apply_dotenv(env)
+    assert os.environ["DATABASE_URL"] == "postgresql://already-set/db"

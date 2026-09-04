@@ -1,17 +1,23 @@
-"""Session hardening: resetting a code must evict that player's devices, and
-the session cookie must not ride along on cross-site requests.
-"""
+"""Session cookie flags. Sign-in itself is covered in test_email_login.py."""
 
 import os
 
 import pytest
 
 import elogim.data as data
-from elogim.data import authenticate, create_player, get_db, init_db, set_user_code
+from elogim.data import get_db, init_db
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
-ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+ALL_TABLES = [
+    "picks",
+    "model_predictions",
+    "elo_history",
+    "games",
+    "users",
+    "settings",
+    "teams",
+]
 
 
 @pytest.fixture
@@ -41,43 +47,8 @@ def client(db):
         yield c
 
 
-def test_resetting_a_code_signs_that_player_out_everywhere(client, db):
-    """Resetting someone's code is the lever you reach for when a device
-    should no longer have access. It is useless if the device stays signed
-    in on a year-long cookie."""
-    alice = create_player(db, "alice", "1234")
-    assert client.post("/login", data={"username": "alice", "code": "1234"}).status_code == 302
-    assert client.get("/").status_code == 200
-
-    set_user_code(db, alice["id"], "4321")
-
-    resp = client.get("/")
-    assert resp.status_code == 302
-    assert "/login" in resp.headers["Location"]
-
-
-def test_an_ordinary_session_survives_unrelated_code_resets(client, db):
-    alice = create_player(db, "alice", "1234")
-    bob = create_player(db, "bob", "5678")
-    client.post("/login", data={"username": "alice", "code": "1234"})
-
-    set_user_code(db, bob["id"], "9999")
-
-    assert client.get("/").status_code == 200, "resetting bob must not sign alice out"
-
-
 def test_session_cookie_is_samesite_lax(client, db):
     from elogim.app import app
 
     assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
     assert app.config["SESSION_COOKIE_HTTPONLY"] is True
-
-
-def test_signing_in_still_works_after_a_reset(client, db):
-    alice = create_player(db, "alice", "1234")
-    client.post("/login", data={"username": "alice", "code": "1234"})
-    set_user_code(db, alice["id"], "4321")
-
-    assert client.post("/login", data={"username": "alice", "code": "4321"}).status_code == 302
-    assert client.get("/").status_code == 200
-    assert authenticate(db, "alice", "4321")["username"] == "alice"

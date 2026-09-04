@@ -111,9 +111,10 @@ def test_signing_in_lands_on_the_upcoming_slate(db, monkeypatch):
         conn = get_db()
         user = create_player(conn, "alex", "1234")
         conn.close()
-        resp = c.post(
-            "/login", data={"username": "alex", "code": "1234"}, follow_redirects=True
-        )
+        with c.session_transaction() as sess:
+            sess["user_id"] = user["id"]
+            sess["epoch"] = 0
+        resp = c.get("/", follow_redirects=True)
         assert resp.status_code == 200
         body = resp.data.decode()
 

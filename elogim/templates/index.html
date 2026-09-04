@@ -26,25 +26,6 @@
                 </div>
                 {% endif %}
                 <span>Playing as <strong>{{ user.username }}</strong></span>
-                {% set code_msgs = get_flashed_messages(with_categories=true,
-                                                        category_filter=['code_ok', 'code_error']) %}
-                <details class="code-change"{% if code_msgs %} open{% endif %}>
-                    <summary class="btn btn-sm btn-secondary">Change code</summary>
-                    <div class="code-change-body">
-                        <form action="/account/code" method="POST">
-                            <input type="password" name="current_code" inputmode="numeric"
-                                   pattern="[0-9]{4}" maxlength="4" placeholder="Current"
-                                   autocomplete="current-password" required>
-                            <input type="password" name="new_code" inputmode="numeric"
-                                   pattern="[0-9]{4}" maxlength="4" placeholder="New"
-                                   autocomplete="new-password" required>
-                            <button type="submit" class="btn btn-sm btn-primary">Save</button>
-                        </form>
-                        {% for category, message in code_msgs %}
-                        <p class="code-msg {{ 'error' if category == 'code_error' else 'ok' }}">{{ message }}</p>
-                        {% endfor %}
-                    </div>
-                </details>
                 <form action="/logout" method="POST" style="display:inline">
                     <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
                 </form>
@@ -442,31 +423,12 @@
                 </div>
                 <div class="actions-panel players-panel">
                     <div class="section-title">Players</div>
-                    <form method="POST" action="/players/add" class="week-actions">
-                        <input type="text" name="username" placeholder="Name" maxlength="24" required>
-                        <input type="text" name="code" inputmode="numeric" pattern="[0-9]{4}"
-                               maxlength="4" placeholder="4-digit code" required>
-                        <button type="submit" class="btn btn-secondary">Add Player</button>
-                    </form>
                     <table class="ratings-table">
                         <tbody>
                         {% for p in players %}
                         <tr>
-                            <td>{{ p.username }}{% if p.locked %} <span class="rank-delta down">locked</span>{% endif %}{% if not p.has_code %} <span class="rank-delta down" title="No code set — this player cannot sign in and is hidden from the picker">no code</span>{% endif %}</td>
-                            <td>
-                                <form method="POST" action="/players/set-code" style="display:inline">
-                                    <input type="hidden" name="username" value="{{ p.username }}">
-                                    <input type="text" name="code" inputmode="numeric" pattern="[0-9]{4}"
-                                           maxlength="4" placeholder="new code" required style="width:6rem">
-                                    <button type="submit" class="btn btn-sm btn-secondary">Set</button>
-                                </form>
-                                {% if p.locked %}
-                                <form method="POST" action="/players/unlock" style="display:inline">
-                                    <input type="hidden" name="username" value="{{ p.username }}">
-                                    <button type="submit" class="btn btn-sm btn-secondary">Unlock</button>
-                                </form>
-                                {% endif %}
-                            </td>
+                            <td>{{ p.username }}</td>
+                            <td>{{ p.email }}</td>
                         </tr>
                         {% endfor %}
                         </tbody>

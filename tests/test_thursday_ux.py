@@ -115,11 +115,18 @@ def test_sync_week_does_not_store_a_built_in_elo_model(db, client):
 
 def test_stale_538_elo_rows_are_not_shown(db, client):
     """Rows left in model_predictions after the built-in model was retired
-    must not render next to the live Elo estimate."""
+    must not render next to the live Elo estimate.
+
+    Ratings are moved off 1500 so live Elo is not itself 56.9% — the
+    number the stale snapshot always printed for a home favorite.
+    """
     client.post("/sync-week/1")
     gid = db.execute(
         "SELECT id FROM games WHERE espn_id = ?", ("401800001",)
     ).fetchone()["id"]
+    db.execute("UPDATE games SET home_team = 'CIN', away_team = 'TB' WHERE id = ?", (gid,))
+    db.execute("UPDATE teams SET elo = 1476 WHERE abbr = 'CIN'")
+    db.execute("UPDATE teams SET elo = 1484 WHERE abbr = 'TB'")
     db.execute(
         """INSERT INTO model_predictions (model_name, game_id, home_prob, spread)
            VALUES (?, ?, ?, ?)""",
@@ -129,7 +136,10 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
 
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
+    assert "56.9" not in body
     assert "Elo Estimate" in body
+    assert "55.7" in body
+    assert "44.3" in body
 
 
 def test_sync_week_rejects_a_week_outside_the_season(db, client):

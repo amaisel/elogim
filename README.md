@@ -13,11 +13,13 @@ from ESPN; picks lock at kickoff.
 
 ```bash
 pip install .
-python -m elogim.roster "Your Name" 1234
+python -m elogim.roster "Alex" 1234
 python -m elogim.app
 ```
 
-Open http://127.0.0.1:5050, sign in with that name and 4-digit code, and
+That command creates a local player unless `.env` has `DATABASE_URL` (the
+Neon string). Open http://127.0.0.1:5050, sign in with that name and
+4-digit code, and
 click **Sync ESPN** to pull the season's results and the current and
 upcoming weeks' schedules.
 

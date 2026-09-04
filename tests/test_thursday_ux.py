@@ -117,8 +117,9 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     """Rows left in model_predictions after the built-in model was retired
     must not render next to the live Elo estimate.
 
-    Ratings are moved off 1500 so live Elo is not itself 56.9% — the
-    number the stale snapshot always printed for a home favorite.
+    Ratings are moved off 1500 so live Elo prints a number no stale row
+    carries — 56.9% is the frozen value the retired snapshot stored back
+    when home-field was 48 Elo, and nothing live produces it now.
     """
     client.post("/sync-week/1")
     gid = db.execute(
@@ -138,8 +139,8 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     assert "538 Elo" not in body
     assert "56.9" not in body
     assert "Elo Estimate" in body
-    assert "55.7" in body
-    assert "44.3" in body
+    assert "54.6" in body
+    assert "45.4" in body
 
 
 def test_sync_week_rejects_a_week_outside_the_season(db, client):

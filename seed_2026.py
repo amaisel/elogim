@@ -13,14 +13,12 @@ from elogim.data import (
     enter_score,
     get_week_games,
 )
-from elogim.app import _store_model_predictions
-from elogim.models import init_models
+
 
 def seed():
     init_db()
     db = get_db()
-    init_models(db)
-    
+
     # Set current season to 2026 and week to 1
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('current_season', '2026')")
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('current_week', '1')")
@@ -33,9 +31,6 @@ def seed():
     games_count = db.execute("SELECT count(*) FROM games WHERE season = 2026").fetchone()[0]
     if games_count == 0:
         generate_sample_schedule(db, 2026)
-    
-    # Store model predictions for week 1
-    _store_model_predictions(db, 2026, 1)
     
     games = get_week_games(db, 2026, 1, uid)
     if len(games) < 6:

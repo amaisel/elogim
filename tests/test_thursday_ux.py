@@ -94,9 +94,10 @@ def test_admin_can_fetch_a_week_that_has_no_games_yet(db, client):
     assert b"slider-" in client.get("/week/1").data
 
 
-def test_sync_week_stores_model_predictions(db, client):
-    """Otherwise the model-comparison tiles are empty for exactly the week
-    the family is about to pick."""
+def test_sync_week_does_not_store_a_built_in_elo_model(db, client):
+    """Live Elo is computed from team ratings on each render. A stored
+    '538 Elo' snapshot froze every home team at 56.9% (home-field with
+    equal ratings) and looked like a second, disagreeing model."""
     client.post("/sync-week/1")
 
     gid = db.execute(
@@ -105,7 +106,30 @@ def test_sync_week_stores_model_predictions(db, client):
     count = db.execute(
         "SELECT COUNT(*) AS c FROM model_predictions WHERE game_id = ?", (gid,)
     ).fetchone()["c"]
-    assert count > 0
+    assert count == 0
+
+    body = client.get("/week/1").data.decode()
+    assert "538 Elo" not in body
+    assert "Elo Estimate" in body
+
+
+def test_stale_538_elo_rows_are_not_shown(db, client):
+    """Rows left in model_predictions after the built-in model was retired
+    must not render next to the live Elo estimate."""
+    client.post("/sync-week/1")
+    gid = db.execute(
+        "SELECT id FROM games WHERE espn_id = ?", ("401800001",)
+    ).fetchone()["id"]
+    db.execute(
+        """INSERT INTO model_predictions (model_name, game_id, home_prob, spread)
+           VALUES (?, ?, ?, ?)""",
+        ("538 Elo", gid, 0.5687, -1.6),
+    )
+    db.commit()
+
+    body = client.get("/week/1").data.decode()
+    assert "538 Elo" not in body
+    assert "Elo Estimate" in body
 
 
 def test_sync_week_rejects_a_week_outside_the_season(db, client):

@@ -482,9 +482,8 @@ def do_sync_week(week):
 
     try:
         result = sync_week(g.db, season, week)
-        # Same order as /sync: predictions are stored for the games that are
-        # still scheduled, so the model-comparison tiles are populated for
-        # exactly the week people are about to pick.
+        # Same order as /sync: any registered custom models snapshot their
+        # pick here, before the games kick off.
         _store_model_predictions(g.db, season, week)
         _update_elo_for_completed(g.db, season, week)
         snapshot_elo(g.db, season, week)

@@ -6,7 +6,7 @@ are named `elogim`; **N4L** is the name the app wears.*
 Pick every NFL game each week by sliding a win-probability slider. Score
 538-style Brier points (+25 max for a confident correct pick, -75 for a
 confident wrong one) and compete on a leaderboard against your friends,
-family, and the 538 Elo model. Schedules and scores sync automatically
+family. Schedules and scores sync automatically
 from ESPN; picks lock at kickoff.
 
 ## Run locally

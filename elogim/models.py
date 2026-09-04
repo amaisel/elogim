@@ -2,20 +2,16 @@
 Pluggable prediction model framework.
 
 Provides a BaseModel ABC that custom models can subclass, plus a
-registry for managing active models. The built-in Elo538Model wraps
-the existing Elo engine as the baseline.
+registry for managing active models.
+
+Live Elo on each game card is computed from current team ratings
+(see elogim.data.get_week_games). There is no built-in stored model:
+a previous Elo538Model snapshotted the same engine once at sync and
+then never updated, so every home team froze at 56.9% (pure home-field
+advantage with equal ratings).
 """
 
 from abc import ABC, abstractmethod
-
-from elogim.elo import (
-    HOME_ADVANTAGE,
-    INITIAL_ELO,
-    K_FACTOR,
-    margin_of_victory_multiplier,
-    regress_to_mean,
-    win_probability,
-)
 
 
 class BaseModel(ABC):
@@ -24,7 +20,7 @@ class BaseModel(ABC):
     @property
     @abstractmethod
     def name(self) -> str:
-        """Display name for this model (e.g. '538 Elo')."""
+        """Display name for this model (e.g. 'QB-Adjusted Elo')."""
         ...
 
     @abstractmethod
@@ -55,64 +51,6 @@ class BaseModel(ABC):
         return {}
 
 
-class Elo538Model(BaseModel):
-    """
-    Faithful recreation of FiveThirtyEight's NFL Elo model.
-    Wraps the existing elo.py engine.
-    """
-
-    def __init__(self, initial_ratings: dict[str, float] | None = None):
-        self._ratings: dict[str, float] = {}
-        if initial_ratings:
-            self._ratings = dict(initial_ratings)
-
-    @property
-    def name(self) -> str:
-        return "538 Elo"
-
-    def predict(self, game: dict) -> float:
-        home = game["home_team"]
-        away = game["away_team"]
-        neutral = game.get("neutral", False) or game.get("is_neutral", False)
-
-        home_elo = self._ratings.get(home, INITIAL_ELO)
-        away_elo = self._ratings.get(away, INITIAL_ELO)
-        return win_probability(home_elo, away_elo, neutral)
-
-    def update(self, game: dict, home_score: int, away_score: int) -> None:
-        home = game["home_team"]
-        away = game["away_team"]
-        neutral = game.get("neutral", False) or game.get("is_neutral", False)
-
-        home_elo = self._ratings.get(home, INITIAL_ELO)
-        away_elo = self._ratings.get(away, INITIAL_ELO)
-
-        hfa = 0 if neutral else HOME_ADVANTAGE
-        prob = 1.0 / (1.0 + 10 ** (-(home_elo - away_elo + hfa) / 400))
-        result = 1.0 if home_score > away_score else (0.0 if home_score < away_score else 0.5)
-
-        elo_diff = abs(home_elo - away_elo + hfa)
-        margin = abs(home_score - away_score)
-        mov = margin_of_victory_multiplier(elo_diff, margin)
-
-        shift = K_FACTOR * mov * (result - prob)
-        self._ratings[home] = home_elo + shift
-        self._ratings[away] = away_elo - shift
-
-    def season_reset(self) -> None:
-        for team in self._ratings:
-            self._ratings[team] = regress_to_mean(self._ratings[team])
-
-    def get_ratings(self) -> dict[str, float]:
-        return dict(self._ratings)
-
-    def load_ratings_from_db(self, db) -> None:
-        """Load current Elo ratings from the database."""
-        rows = db.execute("SELECT abbr, elo FROM teams").fetchall()
-        for row in rows:
-            self._ratings[row["abbr"]] = row["elo"]
-
-
 # ---------------------------------------------------------------------------
 # Model Registry
 # ---------------------------------------------------------------------------
@@ -138,12 +76,14 @@ def get_model(name: str) -> BaseModel | None:
     return None
 
 
+def clear_models() -> None:
+    """Remove all registered models. Used by tests to isolate the registry."""
+    _registry.clear()
+
+
 def init_models(db) -> None:
-    """Initialize all models. Called at app startup."""
-    if not _registry:
-        elo_model = Elo538Model()
-        elo_model.load_ratings_from_db(db)
-        register_model(elo_model)
+    """Initialize models at app startup. No built-in models are registered."""
+    return
 
 
 def store_predictions(db, game_id: int, game: dict) -> None:

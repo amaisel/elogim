@@ -118,24 +118,40 @@ def test_scoreboard_defaults_to_regular_season(db):
 
 
 def test_model_accuracy_ignores_preseason(db):
-    from elogim.models import init_models
+    from elogim.models import BaseModel, clear_models, register_model
 
-    init_models(db)
-    pre = _completed_game(db, week=-2, season_type=1, home_score=31, away_score=3)
-    reg = _completed_game(db, week=1, season_type=2, home_score=24, away_score=17)
-    for gid in (pre, reg):
-        db.execute(
-            """INSERT INTO model_predictions (model_name, game_id, home_prob, spread)
-               VALUES (?, ?, ?, ?)""",
-            ("538 Elo", gid, 0.6, -3.0),
-        )
-    db.commit()
+    class Stub(BaseModel):
+        @property
+        def name(self) -> str:
+            return "Stub"
 
-    regular = get_model_accuracy(db, 2026, phase=PHASE_REGULAR)
-    preseason = get_model_accuracy(db, 2026, phase=PHASE_PRESEASON)
-    # The registered model's display name is "538 Elo" (models.py:71).
-    assert regular["538 Elo"]["total"] == 1
-    assert preseason["538 Elo"]["total"] == 1
+        def predict(self, game) -> float:
+            return 0.6
+
+        def update(self, game, home_score, away_score) -> None:
+            return None
+
+        def season_reset(self) -> None:
+            return None
+
+    register_model(Stub())
+    try:
+        pre = _completed_game(db, week=-2, season_type=1, home_score=31, away_score=3)
+        reg = _completed_game(db, week=1, season_type=2, home_score=24, away_score=17)
+        for gid in (pre, reg):
+            db.execute(
+                """INSERT INTO model_predictions (model_name, game_id, home_prob, spread)
+                   VALUES (?, ?, ?, ?)""",
+                ("Stub", gid, 0.6, -3.0),
+            )
+        db.commit()
+
+        regular = get_model_accuracy(db, 2026, phase=PHASE_REGULAR)
+        preseason = get_model_accuracy(db, 2026, phase=PHASE_PRESEASON)
+        assert regular["Stub"]["total"] == 1
+        assert preseason["Stub"]["total"] == 1
+    finally:
+        clear_models()
 
 
 def test_sync_week_stores_preseason_games(db, monkeypatch):

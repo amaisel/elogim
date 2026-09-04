@@ -624,6 +624,11 @@ def get_week_games(
         "ORDER BY kickoff IS NULL, kickoff, id",
         (season, week),
     ).fetchall()
+    # Only currently registered models. Leftover "538 Elo" rows from the
+    # retired built-in snapshot must not render next to live Elo.
+    from elogim.models import get_models
+
+    registered = {m.name for m in get_models()}
     games = []
     for row in rows:
         g = dict(row)
@@ -679,7 +684,6 @@ def get_week_games(
         else:
             g["kickoff_display"] = None
 
-        # Load model predictions
         preds = db.execute(
             "SELECT model_name, home_prob, spread FROM model_predictions WHERE game_id = ?",
             (g["id"],),
@@ -691,6 +695,7 @@ def get_week_games(
                 "spread": row["spread"],
             }
             for row in preds
+            if row["model_name"] in registered
         }
 
         games.append(g)

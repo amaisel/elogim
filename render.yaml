@@ -23,7 +23,7 @@ services:
         # REQUIRED: comma-separated display names with admin controls. Left
         # blank on a deploy, NOBODY gets them (see DEPLOY.md > Admin access).
         sync: false
-      - key: SMTP_USERNAME
-        sync: false # Gmail address that owns the app password
-      - key: SMTP_PASSWORD
-        sync: false # 16-char Gmail app password; omit locally (codes log to stdout)
+      - key: BREVO_API_KEY
+        sync: false # from brevo.com; HTTPS so it works on Render's free tier
+      - key: BREVO_FROM
+        sync: false # verified sender, e.g. the Gmail you confirmed in Brevo

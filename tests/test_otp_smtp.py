@@ -118,15 +118,43 @@ def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
     assert "sign-in code for player@example.test: 111111" in caplog.text
 
 
-def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
-    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
-    monkeypatch.setenv("SMTP_PASSWORD", "wrong")
+class _FakeResponse:
+    def __init__(self, status_code=201, text="{}"):
+        self.status_code = status_code
+        self.text = text
+
+
+def test_brevo_sends_the_code_over_https(monkeypatch, smtp):
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
+    monkeypatch.setenv("BREVO_FROM", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "should-not-be-used")
+    posted = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        posted.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+        return _FakeResponse()
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    otp.deliver_code("player@example.test", "654321")
+
+    assert not smtp
+    assert posted[0]["url"] == "https://api.brevo.com/v3/smtp/email"
+    assert posted[0]["headers"]["api-key"] == "xkeysib-test"
+    assert posted[0]["json"]["sender"]["email"] == "n4l@gmail.com"
+    assert posted[0]["json"]["to"] == [{"email": "player@example.test"}]
+    assert "654321" in posted[0]["json"]["textContent"]
+
+
+def test_brevo_failure_still_logs_the_code(monkeypatch, caplog):
+    monkeypatch.setenv("BREVO_API_KEY", "xkeysib-test")
+    monkeypatch.setenv("BREVO_FROM", "n4l@gmail.com")
     caplog.set_level(logging.INFO)
 
-    def boom(self, user, password):
-        raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+    def fake_post(url, headers=None, json=None, timeout=None):
+        return _FakeResponse(status_code=401, text="unauthorized")
 
-    monkeypatch.setattr(_FakeSMTP, "login", boom)
+    monkeypatch.setattr("requests.post", fake_post)
 
     with pytest.raises(ValueError, match="Could not send"):
         otp.deliver_code("player@example.test", "111111")

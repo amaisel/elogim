@@ -17,7 +17,7 @@ python -m elogim.app
 ```
 
 Open http://127.0.0.1:5050, enter your email, and type the 6-digit code printed
-in the terminal (or emailed, if `BREVO_API_KEY` is set). Pick a display name
+in the terminal (or emailed, if `GMAIL_WEBHOOK_URL` is set). Pick a display name
 the first time. Then click **Sync ESPN** to pull the season's results and the
 current and upcoming weeks' schedules.
 

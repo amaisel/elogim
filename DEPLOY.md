@@ -14,8 +14,8 @@ The app is a single Flask process. It speaks two database dialects:
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated display names that can advance weeks, fetch a week from ESPN, add games, and enter manual scores. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
-| `BREVO_API_KEY` | For email codes on Render | From [brevo.com](https://www.brevo.com) (free, 300/day). HTTPS, so it works on Render's free tier. Unset = codes print in the server log |
-| `BREVO_FROM` | With Brevo | The sender you verified in Brevo, e.g. your Gmail address |
+| `GMAIL_WEBHOOK_URL` | For email codes on Render | Google Apps Script web app URL. Sends as your Gmail over HTTPS (Render free cannot use SMTP, and Brevo will not send from @gmail.com) |
+| `GMAIL_WEBHOOK_SECRET` | With the webhook | Shared secret; must match the script's `SECRET` property |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
@@ -256,11 +256,20 @@ Anyone with the URL can sign up: they enter an email, get a 6-digit code, and
 pick a display name. Put that name in `ELOGIM_ADMIN_USERS` so they land with
 admin controls.
 
-For email to actually arrive on Render, set `BREVO_API_KEY` and `BREVO_FROM`
-(a [Brevo](https://www.brevo.com) free account — 300 emails/day — and a
-verified sender; your Gmail address is fine). Render's free tier blocks
-SMTP, so a Gmail app password will not send from there. Without those
-vars, the code is printed in the Render logs / local terminal.
+For email to actually arrive on Render, send through the Gmail account
+itself via a [Google Apps Script](https://script.google.com) web app
+(`scripts/n4l-gmail-webhook.gs`). Brevo and other ESPs will not deliver
+from `@gmail.com`, and Render's free tier blocks SMTP.
+
+1. Sign in to [script.google.com](https://script.google.com) as the N4L Gmail.
+2. New project, paste `scripts/n4l-gmail-webhook.gs`.
+3. Project Settings → Script properties → `SECRET` = a long random string.
+4. Deploy → New deployment → Web app → Execute as **Me** → Who has access
+   **Anyone**. Authorize, copy the URL.
+5. On Render set `GMAIL_WEBHOOK_URL` (that URL) and `GMAIL_WEBHOOK_SECRET`
+   (the same `SECRET`). Remove `BREVO_API_KEY` if you added it.
+
+Without those, the code is printed in the Render logs / local terminal.
 
 1. Open the site, enter your email, and type the code. Pick a display name
    that is also listed in `ELOGIM_ADMIN_USERS`.

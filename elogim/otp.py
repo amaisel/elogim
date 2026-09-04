@@ -1,9 +1,8 @@
 """Email one-time codes for sign-in.
 
-On Render's free tier, outbound SMTP is blocked, so production sends
-through Brevo's HTTPS API (BREVO_API_KEY). Locally, with no key, the
-digits go to the server log — or out over Gmail SMTP if SMTP_PASSWORD
-is set and the host allows it.
+On Render's free tier, outbound SMTP is blocked and freemail senders
+are rejected by ESPs, so production POSTs to a Google Apps Script
+webhook (GMAIL_WEBHOOK_URL) that sends from the Gmail account itself.
 """
 
 from __future__ import annotations
@@ -73,6 +72,39 @@ def _send_failed(email: str, code: str, why: str) -> None:
     raise ValueError("Could not send the email. Try again in a moment.")
 
 
+def _post_json(url: str, payload: dict):
+    import requests
+
+    resp = requests.post(url, json=payload, timeout=15, allow_redirects=False)
+    location = resp.headers.get("Location")
+    if resp.status_code in (301, 302, 303, 307, 308) and location:
+        resp = requests.post(location, json=payload, timeout=15, allow_redirects=False)
+    return resp
+
+
+def _send_gmail_webhook(email: str, code: str, url: str) -> None:
+    secret = os.environ.get("GMAIL_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        raise ValueError("GMAIL_WEBHOOK_SECRET is not set.")
+
+    body = _CODE_BODY.format(code=code)
+    try:
+        resp = _post_json(
+            url,
+            {
+                "secret": secret,
+                "to": email,
+                "subject": "Your N4L sign-in code",
+                "body": body,
+            },
+        )
+    except OSError as e:
+        _send_failed(email, code, f"Gmail webhook failed: {e}")
+        return
+    if resp.status_code >= 400 or (resp.text or "").strip().lower() == "forbidden":
+        _send_failed(email, code, f"Gmail webhook failed: {resp.status_code} {resp.text}")
+
+
 def _send_brevo(email: str, code: str, api_key: str) -> None:
     sender = _sender_email()
     if not sender:
@@ -107,6 +139,11 @@ def _send_brevo(email: str, code: str, api_key: str) -> None:
 
 def deliver_code(email: str, code: str) -> None:
     """Send `code` to `email`, or log it when no mail path is configured."""
+    webhook = os.environ.get("GMAIL_WEBHOOK_URL", "").strip()
+    if webhook:
+        _send_gmail_webhook(email, code, webhook)
+        return
+
     api_key = os.environ.get("BREVO_API_KEY", "").strip()
     if api_key:
         _send_brevo(email, code, api_key)

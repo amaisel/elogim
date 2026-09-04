@@ -72,15 +72,16 @@ def _send_failed(email: str, code: str, why: str) -> None:
     raise ValueError("Could not send the email. Try again in a moment.")
 
 
-def _post_json(url: str, payload: dict):
+def _post_webhook(url: str, payload: dict):
     import requests
 
-    resp = requests.post(url, json=payload, timeout=15, allow_redirects=False)
+    # Form body, not JSON: Apps Script often drops application/json, and the
+    # 302 to script.googleusercontent.com must be a GET (POST gets 405).
+    resp = requests.post(url, data=payload, timeout=15, allow_redirects=False)
     location = resp.headers.get("Location")
     if resp.status_code in (301, 302, 303, 307, 308) and location:
-        resp = requests.post(
+        resp = requests.get(
             location,
-            json=payload,
             timeout=15,
             allow_redirects=False,
             cookies=resp.cookies,
@@ -95,12 +96,12 @@ def _send_gmail_webhook(email: str, code: str, url: str) -> None:
 
     body = _CODE_BODY.format(code=code)
     try:
-        resp = _post_json(
+        resp = _post_webhook(
             url,
             {
                 "secret": secret,
                 "to": email,
-                "subject": "Your N4L sign-in code",
+                "subject": f"Your N4L code is {code}",
                 "body": body,
             },
         )

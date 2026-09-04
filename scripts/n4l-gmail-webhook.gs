@@ -2,14 +2,14 @@
 // Project Settings → Script properties → SECRET = the same value as
 // GMAIL_WEBHOOK_SECRET on Render.
 // Run testSend once in the editor to grant Gmail permission.
-// Deploy → New deployment → Web app → Execute as: Me → Who has access: Anyone.
+// Deploy → Manage deployments → pencil → New version → Deploy.
 
 function doGet() {
   return ContentService.createTextOutput("n4l mail ok");
 }
 
 function testSend() {
-  MailApp.sendEmail(
+  GmailApp.sendEmail(
     Session.getActiveUser().getEmail(),
     "N4L test",
     "If you got this, Gmail sending works."
@@ -18,18 +18,30 @@ function testSend() {
 
 function doPost(e) {
   const secret = PropertiesService.getScriptProperties().getProperty("SECRET");
-  if (!e || !e.postData || !e.postData.contents) {
-    return ContentService.createTextOutput("expected POST json");
+  const data = _payload(e);
+  if (!secret || !data.secret || data.secret !== secret) {
+    console.log("skip: missing or wrong secret");
+    throw new Error("forbidden");
   }
-  const data = JSON.parse(e.postData.contents);
-  if (!secret || data.secret !== secret) {
-    return ContentService.createTextOutput("forbidden");
+  if (!data.to) {
+    console.log("skip: no recipient");
+    throw new Error("missing to");
   }
-  MailApp.sendEmail({
-    to: data.to,
-    subject: data.subject,
-    body: data.body,
-    name: "N4L",
-  });
+  console.log("sending code to " + data.to);
+  GmailApp.sendEmail(data.to, data.subject || "N4L", data.body || "", { name: "N4L" });
   return ContentService.createTextOutput("ok");
+}
+
+function _payload(e) {
+  if (e && e.parameter && (e.parameter.to || e.parameter.secret)) {
+    return e.parameter;
+  }
+  if (e && e.postData && e.postData.contents) {
+    try {
+      return JSON.parse(e.postData.contents);
+    } catch (err) {
+      return {};
+    }
+  }
+  return {};
 }

@@ -208,6 +208,64 @@ header.topbar {
     flex-wrap: wrap;
 }
 
+/* ── Change your own sign-in code ─────────────────────── */
+.code-change {
+    position: relative;
+    display: inline-block;
+}
+
+.code-change summary {
+    cursor: pointer;
+    list-style: none;
+    display: inline-block;
+}
+
+.code-change summary::-webkit-details-marker {
+    display: none;
+}
+
+.code-change-body {
+    position: absolute;
+    right: 0;
+    z-index: 20;
+    margin-top: 6px;
+    padding: 10px;
+    min-width: 15rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-lift);
+}
+
+.code-change-body form {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+}
+
+.code-change-body input {
+    width: 4.5rem;
+    padding: 4px 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: var(--body);
+    font-size: 0.8rem;
+    text-align: center;
+}
+
+.code-msg {
+    margin: 8px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.code-msg.error { color: var(--red); }
+.code-msg.ok { color: var(--green); }
+
 /* ── Week navigation ─────────────────────────────────── */
 /* One horizontal strip that scrolls, rather than a block that wraps. A fully
    synced season is 27 weeks; wrapped, that is four or five rows of pills sitting
@@ -893,6 +951,15 @@ body.login-page {
 
 .login-card form { display: flex; flex-direction: column; gap: 10px; }
 
+.player-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 10px;
+}
+
+/* Roomy enough to hit with a thumb — this is the whole sign-in on a phone. */
+.player-picker .btn { padding: 14px 12px; font-size: 0.95rem; }
+
 .login-card input {
     padding: 10px 12px;
     background: var(--surface);
@@ -911,8 +978,8 @@ body.login-page {
     text-align: center;
     font-family: var(--mono);
     font-size: 1.4rem;
-    letter-spacing: 0.35em;
-    text-indent: 0.35em;
+    letter-spacing: 0.5em;
+    text-indent: 0.5em;
 }
 
 .login-card .btn { padding: 10px; font-size: 0.85rem; }

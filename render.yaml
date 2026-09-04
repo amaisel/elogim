@@ -20,10 +20,6 @@ services:
       - key: DATABASE_URL
         sync: false # paste your Neon connection string in the dashboard
       - key: ELOGIM_ADMIN_USERS
-        # REQUIRED: comma-separated display names with admin controls. Left
-        # blank on a deploy, NOBODY gets them (see DEPLOY.md > Admin access).
+        # REQUIRED: comma-separated usernames with admin controls. Left blank
+        # on a deploy, NOBODY gets them (see DEPLOY.md > Admin access).
         sync: false
-      - key: GMAIL_WEBHOOK_URL
-        sync: false # Apps Script web app URL (see scripts/n4l-gmail-webhook.gs)
-      - key: GMAIL_WEBHOOK_SECRET
-        sync: false # same value as the script's SECRET property

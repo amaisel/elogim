@@ -14,8 +14,8 @@ The app is a single Flask process. It speaks two database dialects:
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated display names that can advance weeks, fetch a week from ESPN, add games, and enter manual scores. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
-| `SMTP_USERNAME` | For email codes | Gmail (or iCloud) address that will send the 6-digit codes |
-| `SMTP_PASSWORD` | For email codes | App password for that account. Unset = codes print in the server log (local play) |
+| `SMTP_USERNAME` | For email codes | Gmail (or iCloud) address that will send the 6-digit codes. **Render's free tier blocks SMTP**, so this only works locally or on a paid instance |
+| `SMTP_PASSWORD` | For email codes | App password for that account. Unset = codes print in the server log (local play). On Render free, codes still print in the logs when send fails |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 

@@ -84,4 +84,5 @@ def deliver_code(email: str, code: str) -> None:
             smtp.send_message(msg)
     except (OSError, smtplib.SMTPException) as e:
         log.error("SMTP send failed: %s", e)
+        log.info("sign-in code for %s: %s", email, code)
         raise ValueError("Could not send the email. Try again in a moment.") from e

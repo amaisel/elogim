@@ -228,14 +228,13 @@ def login():
                         otp.deliver_code(email, code)
                     except ValueError as e:
                         error = str(e)
-                    else:
-                        session["pending_email"] = email
-                        session["otp_digest"] = otp.hash_code(code)
-                        session["otp_expires"] = (
-                            datetime.now(timezone.utc) + otp.OTP_TTL
-                        ).isoformat()
-                        session["otp_tries"] = 0
-                        session["otp_verified"] = False
+                    session["pending_email"] = email
+                    session["otp_digest"] = otp.hash_code(code)
+                    session["otp_expires"] = (
+                        datetime.now(timezone.utc) + otp.OTP_TTL
+                    ).isoformat()
+                    session["otp_tries"] = 0
+                    session["otp_verified"] = False
 
         return render_template(
             "login.html",

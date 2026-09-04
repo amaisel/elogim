@@ -180,3 +180,30 @@ def test_emails_are_compared_case_insensitively(client, db, caplog):
 
     resp = client.post("/login", data={"email": "Alex@Example.Test", "code": code})
     assert resp.status_code == 302
+
+
+def test_a_failed_send_still_asks_for_the_code(client, monkeypatch, caplog):
+    """Render's free tier blocks SMTP, so Gmail never gets the message.
+    The digits still have to land in the session (and the log) or nobody
+    can sign in."""
+    import smtplib
+
+    monkeypatch.setenv("SMTP_USERNAME", "n4l@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "not-used")
+    caplog.set_level(logging.INFO)
+
+    def boom(*args, **kwargs):
+        raise OSError("timed out")
+
+    monkeypatch.setattr(smtplib, "SMTP", boom)
+
+    body = client.post("/login", data={"email": "new@example.test"}).data.decode()
+    code = _code_from_logs(caplog)
+
+    assert "check your email" in body.lower()
+    with client.session_transaction() as sess:
+        assert sess["pending_email"] == "new@example.test"
+        assert sess.get("otp_digest")
+
+    resp = client.post("/login", data={"email": "new@example.test", "code": code})
+    assert b"username" in resp.data or b"call you" in resp.data.lower()

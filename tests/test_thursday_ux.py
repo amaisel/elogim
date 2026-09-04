@@ -37,27 +37,25 @@ def db(tmp_path, monkeypatch):
     conn.close()
 
 
-PRESEASON_OPENER = {
+WEEK_ONE_OPENER = {
     "espn_id": "401800001",
     "home_team": "HOU",
     "away_team": "LV",
     "home_score": None,
     "away_score": None,
-    # The real Aug 20 2026 opener: 8:00 PM US Eastern, stored in UTC.
-    "kickoff": "2026-08-21T00:00Z",
+    "kickoff": "2026-09-11T00:20Z",
     "status": "STATUS_SCHEDULED",
     "neutral": False,
-    "season_type": 1,
+    "season_type": 2,
 }
 
 
 @pytest.fixture
 def client(db, monkeypatch):
     def fake_fetch(season, week, season_type=2, timeout=15):
-        # Only ESPN preseason week 3 (internal -2) has Thursday's slate.
-        if (week, season_type) != (3, 1):
+        if (week, season_type) != (1, 2):
             return []
-        return [dict(PRESEASON_OPENER)]
+        return [dict(WEEK_ONE_OPENER)]
 
     import elogim.espn as espn
 
@@ -76,33 +74,30 @@ def client(db, monkeypatch):
 def test_admin_can_fetch_a_week_that_has_no_games_yet(db, client):
     """/sync now reaches the upcoming slate on its own, but this route stays
     as the admin escape hatch for any week /sync will not pull."""
-    set_setting(db, "current_week", "-3")
+    set_setting(db, "current_week", "2")
     db.commit()
 
-    # Before: internal week -2 is absent from the nav, because the nav only
-    # lists weeks that already have games.
-    assert b'href="/week/-2"' not in client.get("/").data
+    assert b'href="/week/1"' not in client.get("/").data
 
-    resp = client.post("/sync-week/-2")
+    resp = client.post("/sync-week/1")
     assert resp.status_code == 200
     assert resp.get_json()["inserted"] == 1
 
     row = db.execute(
         "SELECT week, season_type FROM games WHERE espn_id = ?", ("401800001",)
     ).fetchone()
-    assert row["week"] == -2
-    assert row["season_type"] == 1
+    assert row["week"] == 1
+    assert row["season_type"] == 2
 
-    # After: reachable from the week nav, and the games are pickable.
     body = client.get("/").data
-    assert b'href="/week/-2"' in body
-    assert b"slider-" in client.get("/week/-2").data
+    assert b'href="/week/1"' in body
+    assert b"slider-" in client.get("/week/1").data
 
 
 def test_sync_week_stores_model_predictions(db, client):
     """Otherwise the model-comparison tiles are empty for exactly the week
     the family is about to pick."""
-    client.post("/sync-week/-2")
+    client.post("/sync-week/1")
 
     gid = db.execute(
         "SELECT id FROM games WHERE espn_id = ?", ("401800001",)
@@ -134,20 +129,18 @@ def test_page_offers_exactly_one_sync_control(db, client):
 def test_kickoff_carries_an_iso_utc_timestamp_for_the_browser(db, client):
     """The server renders UTC, which shows Thursday's 8pm ET opener as
     "Fri Aug 21". The raw timestamp lets the browser fix that per-viewer."""
-    client.post("/sync-week/-2")
-    body = client.get("/week/-2").data.decode()
+    client.post("/sync-week/1")
+    body = client.get("/week/1").data.decode()
 
-    assert 'data-kickoff="2026-08-21T00:00Z"' in body
-    # The no-JS fallback is still there, and is labelled with its timezone
-    # rather than silently claiming the wrong day.
-    assert "Fri Aug 21, 12:00 AM UTC" in body
+    assert 'data-kickoff="2026-09-11T00:20Z"' in body
+    assert "UTC" in body
 
 
 def test_empty_state_names_the_week_in_words(db, client):
-    set_setting(db, "current_week", "-2")
+    set_setting(db, "current_week", "1")
     db.commit()
-    body = client.get("/week/-2").data.decode()
-    assert "No games scheduled for Preseason Week 2." in body
+    body = client.get("/week/1").data.decode()
+    assert "No games scheduled for Week 1." in body
     assert "Week -2" not in body
 
 

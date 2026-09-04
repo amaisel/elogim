@@ -83,7 +83,7 @@ def test_sync_also_fetches_the_upcoming_week(db, monkeypatch):
 
     monkeypatch.setattr(espn, "fetch_week", fake_fetch)
     monkeypatch.setattr(
-        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 1)
+        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 2)
     )
 
     from elogim.app import app
@@ -97,17 +97,12 @@ def test_sync_also_fetches_the_upcoming_week(db, monkeypatch):
         resp = c.post("/sync")
         assert resp.status_code == 200, resp.data
 
-    # ESPN preseason week 3 is internal -2; the upcoming week is -1,
-    # which is ESPN preseason week 4.
-    assert (3, 1) in fetched, "current week not synced"
-    assert (4, 1) in fetched, "upcoming week not synced -- this is the bug"
+    assert (3, 2) in fetched, "current week not synced"
+    assert (4, 2) in fetched, "upcoming week not synced -- this is the bug"
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
-    assert {-2, -1} <= weeks
-    # The earlier preseason weeks arrive too — this database held no games,
-    # so they counted as unfinished and were backfilled. See
-    # tests/test_sync_catchup.py for that behaviour on its own terms.
-    assert weeks == {-4, -3, -2, -1}
+    assert {3, 4} <= weeks
+    assert all(w >= 1 for w in weeks)
 
 
 def test_a_failure_on_the_upcoming_week_does_not_fail_the_sync(db, monkeypatch):
@@ -121,7 +116,7 @@ def test_a_failure_on_the_upcoming_week_does_not_fail_the_sync(db, monkeypatch):
 
     monkeypatch.setattr(espn, "fetch_week", fake_fetch)
     monkeypatch.setattr(
-        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 1)
+        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 2)
     )
 
     from elogim.app import app

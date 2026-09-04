@@ -150,7 +150,7 @@ def test_nav_group_splits_the_calendar_in_three():
 
 
 def test_every_usable_week_lands_in_exactly_one_group():
-    weeks = [w for w in range(MIN_WEEK, MAX_WEEK + 1) if w != 0]
+    weeks = [w for w in range(1, MAX_WEEK + 1)]
     grouped = group_weeks(weeks)
     assert sum(len(ws) for _, ws in grouped) == len(weeks)
     assert sorted(w for _, ws in grouped for w in ws) == weeks
@@ -159,11 +159,14 @@ def test_every_usable_week_lands_in_exactly_one_group():
 def test_groups_come_back_in_calendar_order():
     grouped = group_weeks([23, 1, -3, 19, 18])
     assert [name for name, _ in grouped] == [
-        GROUP_PRESEASON,
         GROUP_REGULAR,
         GROUP_POSTSEASON,
     ]
-    assert [ws for _, ws in grouped] == [[-3], [1, 18], [19, 23]]
+    assert [ws for _, ws in grouped] == [[1, 18], [19, 23]]
+
+
+def test_group_weeks_hides_preseason():
+    assert group_weeks([-4, -1, 1, 2]) == [(GROUP_REGULAR, [1, 2])]
 
 
 def test_empty_groups_are_dropped():
@@ -200,11 +203,10 @@ def test_the_week_nav_labels_each_phase(db, monkeypatch):
 
     body = client.get("/week/3").data.decode()
 
-    for label in (GROUP_PRESEASON, GROUP_REGULAR, GROUP_POSTSEASON):
-        assert label in body
-    # Every week stays one click away — grouping must not hide the preseason
-    # board once the pointer has moved past it.
-    assert 'href="/week/-2"' in body
+    assert GROUP_PRESEASON not in body
+    assert GROUP_REGULAR in body
+    assert GROUP_POSTSEASON in body
+    assert 'href="/week/-2"' not in body
     assert 'href="/week/19"' in body
 
 
@@ -218,20 +220,22 @@ def test_a_regular_week_names_the_teams_on_bye(db, monkeypatch):
     assert "Kansas City Chiefs" in body
 
 
-def test_a_preseason_week_shows_no_bye_line(db, monkeypatch):
+def test_a_preseason_week_is_not_on_the_site(db, monkeypatch):
     _slate(db, -2, resting=("KC", "BAL"), season_type=1)
-    client = _signed_in(monkeypatch)
-
-    assert "On bye" not in client.get("/week/-2").data.decode()
-
-
-def test_the_scoreboard_names_the_phase_it_is_counting(db, monkeypatch):
-    _slate(db, -2, season_type=1)
     _slate(db, 1)
     client = _signed_in(monkeypatch)
 
-    assert "Your Points &middot; Preseason" in client.get("/week/-2").data.decode()
+    resp = client.get("/week/-2")
+    assert resp.status_code == 302
+    assert "Preseason" not in client.get("/week/1").data.decode()
+
+
+def test_the_scoreboard_names_the_season_board(db, monkeypatch):
+    _slate(db, 1)
+    client = _signed_in(monkeypatch)
+
     assert "Your Points &middot; Season" in client.get("/week/1").data.decode()
+    assert "Your Points &middot; Preseason" not in client.get("/week/1").data.decode()
 
 
 # ── Leaderboard: the week and the season, side by side ───

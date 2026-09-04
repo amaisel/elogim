@@ -281,12 +281,12 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
 
     try:
         from elogim.espn import get_current_nfl_week, sync_scores
-        from elogim.weeks import espn_to_internal
+        from elogim.weeks import espn_to_internal, playable_week
 
         espn_season, espn_week, espn_st = get_current_nfl_week()
         if espn_st not in (1, 2, 3):
             return  # offseason
-        internal_week = espn_to_internal(espn_week, espn_st)
+        internal_week = playable_week(espn_to_internal(espn_week, espn_st))
         sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
     except Exception:
@@ -305,6 +305,8 @@ def index():
 
 @app.route("/week/<int(signed=True):week>")
 def view_week(week):
+    if week < 1:
+        return redirect(url_for("index"))
     season, _ = get_current_season_week(g.db)
     return _render_week(season, week)
 
@@ -366,8 +368,9 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     some still without a final score — so a season already on record costs
     no extra ESPN requests on every cron ping.
     """
-    from elogim.weeks import MIN_WEEK, next_week
+    from elogim.weeks import next_week, playable_week
 
+    current = playable_week(current)
     rows = db.execute(
         """SELECT week, COUNT(*) AS total,
                   SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done
@@ -376,7 +379,7 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     ).fetchall()
     finished = {r["week"] for r in rows if r["total"] > 0 and r["done"] == r["total"]}
 
-    backlog = [w for w in range(MIN_WEEK, current) if w != 0 and w not in finished]
+    backlog = [w for w in range(1, current) if w not in finished]
     remaining = max(0, len(backlog) - MAX_BACKFILL_WEEKS)
 
     weeks = backlog[:MAX_BACKFILL_WEEKS] + [current]
@@ -410,7 +413,7 @@ def do_sync():
         return jsonify({"error": "POST required, or GET with the sync token."}), 405
 
     from elogim.espn import get_current_nfl_week, sync_week
-    from elogim.weeks import espn_to_internal
+    from elogim.weeks import espn_to_internal, playable_week
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
@@ -419,7 +422,7 @@ def do_sync():
             return jsonify(
                 {"ok": True, "inserted": 0, "updated": 0, "completed": 0, "remaining": 0}
             )
-        internal_week = espn_to_internal(espn_week, espn_st)
+        internal_week = playable_week(espn_to_internal(espn_week, espn_st))
 
         weeks, remaining = _weeks_needing_sync(g.db, espn_season, internal_week)
         totals = {"inserted": 0, "updated": 0, "completed": 0}

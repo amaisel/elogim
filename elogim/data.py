@@ -541,7 +541,13 @@ def get_landing_week(db, season: int, current: int) -> int:
     never gets a final score — postponed, or dropped by ESPN — must not be
     able to strand everyone in a week from a month ago, and running off the
     end of the schedule must not land them on an empty page.
+
+    Preseason weeks are not part of the league, so a stored pointer still
+    sitting in August is treated as Week 1.
     """
+    from elogim.weeks import playable_week
+
+    current = playable_week(current)
     rows = db.execute(
         """SELECT week, COUNT(*) AS total,
                   SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done

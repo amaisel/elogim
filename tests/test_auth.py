@@ -457,6 +457,7 @@ def test_apply_dotenv_fills_unset_database_url(tmp_path, monkeypatch):
 
     _apply_dotenv(env)
     assert os.environ["DATABASE_URL"] == "postgresql://example/elogim"
+    del os.environ["DATABASE_URL"]
 
 
 def test_apply_dotenv_does_not_override_a_real_env(tmp_path, monkeypatch):

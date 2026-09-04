@@ -70,6 +70,11 @@ def is_preseason(week: int) -> bool:
     return week < 0
 
 
+def playable_week(week: int) -> int:
+    """The league starts at Week 1. Preseason pointers land there."""
+    return week if week >= 1 else 1
+
+
 def phase_for(week: int) -> str:
     """Which scoring phase an internal week belongs to."""
     return PHASE_PRESEASON if is_preseason(week) else PHASE_REGULAR
@@ -148,5 +153,7 @@ def group_weeks(weeks) -> list[tuple[str, list[int]]]:
     """
     buckets: dict[str, list[int]] = {name: [] for name in NAV_GROUPS}
     for week in sorted(weeks):
+        if week < 1:
+            continue
         buckets[nav_group(week)].append(week)
     return [(name, buckets[name]) for name in NAV_GROUPS if buckets[name]]

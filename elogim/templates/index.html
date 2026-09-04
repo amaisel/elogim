@@ -61,7 +61,7 @@
                so a player who scored well in August sees "Your Points" fall to
                zero the moment Week 1 opens; unlabelled, that reads as lost
                points rather than as a different scoreboard. #}
-            {% set phase_label = "Preseason" if is_preseason else "Season" %}
+            {% set phase_label = "Season" %}
             <div class="score-item">
                 <div class="label">Your Picks &middot; {{ phase_label }}</div>
                 <div class="value user">{{ scoreboard.user_correct }}/{{ scoreboard.total_games }}</div>
@@ -96,17 +96,13 @@
                 wrong at that same confidence gets increasingly expensive.
             </p>
             <p>
-                The preseason keeps its own board. Preseason picks score there and nowhere else, they never
-                carry into the regular-season total, and preseason results never move a team's Elo rating.
-                The regular-season board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
+                The board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
             </p>
         </details>
 
         <!-- Week Nav -->
-        {# One scrolling row, not a wrapping block: a fully synced season is 27
-           weeks, which wraps to four or five rows on a phone and pushes the
-           games themselves below the fold. Grouping by phase also keeps the
-           preseason board reachable once it is no longer where the pointer is. #}
+        {# One scrolling row, not a wrapping block: a fully synced season is
+           regular + playoff weeks, which wrap to several rows on a phone. #}
         {% if week_groups %}
         <nav class="week-nav" aria-label="Week navigation">
             {% for group_name, group_weeks_list in week_groups %}
@@ -341,13 +337,8 @@
             <!-- Sidebar -->
             <div>
                 <div class="section-title">
-                    {{ "Preseason Leaderboard" if is_preseason else "Leaderboard" }}
+                    Leaderboard
                 </div>
-                {% if is_preseason %}
-                <p class="login-hint">Preseason picks score here only — they don't
-                   carry into the regular season, and preseason results never move
-                   team Elo ratings.</p>
-                {% endif %}
                 {# Two point columns, named. One "Pts" could not say whether it
                    was the week or the season, and the season total alone hides
                    the thing people actually argue about on a Monday. Ranking
@@ -433,7 +424,7 @@
                         </div>
                         <div class="action-row">
                             <label style="font-size:0.7rem; color:var(--text-muted)">Week:</label>
-                            <input type="number" name="week" value="{{ week }}" min="-4" max="23"
+                            <input type="number" name="week" value="{{ week }}" min="1" max="23"
                                 style="width:50px; padding:4px 6px; background:var(--bg); border:1px solid var(--border);
                                 border-radius:4px; color:var(--text); font-family:var(--font); font-size:0.8rem; text-align:center;">
                             <button type="submit" class="btn btn-sm btn-primary">Add</button>

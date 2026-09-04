@@ -9,6 +9,7 @@ from elogim.weeks import (
     internal_to_espn,
     is_preseason,
     phase_for,
+    playable_week,
     season_type_for,
     week_label,
     week_title,
@@ -80,3 +81,11 @@ def test_week_title():
     assert week_title(19) == "Wild Card Round"
     assert week_title(22) == "Pro Bowl"
     assert week_title(23) == "Super Bowl"
+
+
+def test_playable_week_starts_the_league_at_week_one():
+    assert playable_week(-4) == 1
+    assert playable_week(-1) == 1
+    assert playable_week(1) == 1
+    assert playable_week(18) == 18
+    assert playable_week(23) == 23

@@ -100,10 +100,9 @@ def test_sync_backfills_past_weeks_that_were_never_pulled(db, espn, client):
     assert resp.status_code == 200, resp.data
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
-    # -4 Hall of Fame and -3 Preseason 1 are in the past, -2 is in progress,
-    # -1 is next. All four arrive from one press.
-    assert weeks == {-4, -3, -2, -1}
-    assert resp.get_json()["weeks"] == [-4, -3, -2, -1]
+    # ESPN is still in the preseason; we skip that slate and start at Week 1.
+    assert weeks == {1, 2}
+    assert resp.get_json()["weeks"] == [1, 2]
 
 
 def test_sync_skips_past_weeks_that_are_already_complete(db, espn, client):
@@ -114,12 +113,13 @@ def test_sync_skips_past_weeks_that_are_already_complete(db, espn, client):
 
     client.post("/sync")
 
-    # ESPN preseason weeks 1 and 2 are internal -4 and -3.
     assert (1, 1) not in espn
     assert (2, 1) not in espn
-    # The week in progress (ESPN 3) and the next one (ESPN 4) are always pulled.
-    assert (3, 1) in espn
-    assert (4, 1) in espn
+    assert (3, 1) not in espn
+    assert (4, 1) not in espn
+    # Clamped to regular season: Week 1 and Week 2.
+    assert (1, 2) in espn
+    assert (2, 2) in espn
 
 
 def test_sync_re_pulls_a_past_week_that_is_missing_results(db, espn, client):
@@ -135,7 +135,8 @@ def test_sync_re_pulls_a_past_week_that_is_missing_results(db, espn, client):
     db.commit()
 
     client.post("/sync")
-    assert (1, 1) in espn, "an unfinished past week must be pulled again"
+    assert (1, 1) not in espn, "preseason is no longer backfilled"
+    assert (1, 2) in espn
 
 
 def test_a_long_backlog_is_spread_across_calls(db, monkeypatch, client):
@@ -162,7 +163,7 @@ def test_one_bad_week_does_not_cost_us_the_live_one(db, monkeypatch, client):
     import elogim.espn as espn_module
 
     def fake_fetch(season, week, season_type=2, timeout=15):
-        if (week, season_type) == (1, 1):  # internal -4, first in the backlog
+        if (week, season_type) == (1, 2):  # regular Week 1, first in the backlog
             raise RuntimeError("ESPN is having a moment")
         return [
             {
@@ -180,40 +181,22 @@ def test_one_bad_week_does_not_cost_us_the_live_one(db, monkeypatch, client):
 
     monkeypatch.setattr(espn_module, "fetch_week", fake_fetch)
     monkeypatch.setattr(
-        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 1)
+        "elogim.espn.get_current_nfl_week", lambda timeout=10: (2026, 3, 2)
     )
 
     resp = client.post("/sync")
     assert resp.status_code == 200, resp.data
-    assert resp.get_json()["weeks"] == [-3, -2, -1]
+    assert resp.get_json()["weeks"] == [2, 3, 4]
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
-    assert -2 in weeks, "the live week was lost to an earlier week's failure"
+    assert 3 in weeks, "the live week was lost to an earlier week's failure"
 
 
-def test_backfilled_preseason_still_leaves_elo_alone(db, espn, client, monkeypatch):
-    """Backfilling now touches weeks the old /sync never reached, so the
-    preseason Elo guard has to hold across all of them."""
-    import elogim.espn as espn_module
-
-    def final_fetch(season, week, season_type=2, timeout=15):
-        return [
-            {
-                "espn_id": f"{season_type}-{week}",
-                "home_team": "KC",
-                "away_team": "BAL",
-                "home_score": 31,
-                "away_score": 3,
-                "kickoff": "2026-08-21T00:00Z",
-                "status": "STATUS_FINAL",
-                "neutral": False,
-                "season_type": season_type,
-            }
-        ]
-
-    monkeypatch.setattr(espn_module, "fetch_week", final_fetch)
-
+def test_sync_does_not_pull_or_rate_preseason(db, espn, client):
+    """August slates stay off the board and off Elo."""
     before = dict(db.execute("SELECT abbr, elo FROM teams").fetchall())
     client.post("/sync")
     after = dict(db.execute("SELECT abbr, elo FROM teams").fetchall())
     assert after == before
+    weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
+    assert all(w >= 1 for w in weeks)

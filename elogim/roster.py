@@ -1,15 +1,16 @@
-"""Roster: list players, or create one with a name and email.
+"""Roster bootstrap: create a player or reset a code from the command line.
 
-People normally sign up themselves by email. This is the hatch for listing
-who's on the board, or for creating a row from the command line.
+The admin panel can only be reached by someone already signed in, so this is
+how the first player gets onto a fresh deployment — and how anyone gets back
+in if every account is locked out.
 
-    python -m elogim.roster --list
-    python -m elogim.roster "Alex" alex@example.com
+    python -m elogim.roster "Alex" 1234     # create, or reset an existing code
+    python -m elogim.roster --list          # show the roster
 """
 
 import sys
 
-from elogim.data import create_player, get_db, init_db, list_players
+from elogim.data import create_player, get_db, init_db, list_players, set_user_code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,18 +21,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if argv and argv[0] == "--list":
             for p in list_players(db):
-                extra = f"  {p['email']}" if p.get("email") else ""
-                print(f"{p['username']}{extra}")
+                print(f"{p['username']}{'  [locked]' if p['locked'] else ''}")
             return 0
 
         if len(argv) != 2:
             print(__doc__)
             return 1
 
-        name, email = argv
+        name, code = argv
+        row = db.execute(
+            "SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (name.strip(),)
+        ).fetchone()
         try:
-            create_player(db, name, email)
-            print(f"Created {name.strip()}.")
+            if row is None:
+                create_player(db, name, code)
+                print(f"Created {name.strip()}.")
+            else:
+                set_user_code(db, row["id"], code)
+                print(f"Reset the code for {name.strip()}.")
         except ValueError as e:
             print(f"Error: {e}")
             return 1

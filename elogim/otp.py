@@ -78,7 +78,13 @@ def _post_json(url: str, payload: dict):
     resp = requests.post(url, json=payload, timeout=15, allow_redirects=False)
     location = resp.headers.get("Location")
     if resp.status_code in (301, 302, 303, 307, 308) and location:
-        resp = requests.post(location, json=payload, timeout=15, allow_redirects=False)
+        resp = requests.post(
+            location,
+            json=payload,
+            timeout=15,
+            allow_redirects=False,
+            cookies=resp.cookies,
+        )
     return resp
 
 
@@ -101,8 +107,13 @@ def _send_gmail_webhook(email: str, code: str, url: str) -> None:
     except OSError as e:
         _send_failed(email, code, f"Gmail webhook failed: {e}")
         return
-    if resp.status_code >= 400 or (resp.text or "").strip().lower() == "forbidden":
-        _send_failed(email, code, f"Gmail webhook failed: {resp.status_code} {resp.text}")
+    reply = (resp.text or "").strip()
+    if resp.status_code >= 400 or reply.lower() != "ok":
+        _send_failed(
+            email,
+            code,
+            f"Gmail webhook failed: {resp.status_code} {reply[:200]}",
+        )
 
 
 def _send_brevo(email: str, code: str, api_key: str) -> None:

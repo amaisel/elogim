@@ -119,10 +119,11 @@ def test_a_failed_send_still_logs_the_code(monkeypatch, smtp, caplog):
 
 
 class _FakeResponse:
-    def __init__(self, status_code=201, text="{}", headers=None):
+    def __init__(self, status_code=201, text="{}", headers=None, cookies=None):
         self.status_code = status_code
         self.text = text
         self.headers = headers or {}
+        self.cookies = cookies or {}
 
 
 def test_brevo_sends_the_code_over_https(monkeypatch, smtp):
@@ -207,3 +208,20 @@ def test_gmail_webhook_follows_apps_script_redirect(monkeypatch):
         "https://script.google.com/macros/s/abc/exec",
         "https://script.googleusercontent.com/macros/echo",
     ]
+
+
+def test_gmail_webhook_rejects_an_html_success_page(monkeypatch, caplog):
+    """A Render homepage 200 must not count as a sent email."""
+    monkeypatch.setenv("GMAIL_WEBHOOK_URL", "https://example.onrender.com/")
+    monkeypatch.setenv("GMAIL_WEBHOOK_SECRET", "hook-secret")
+    caplog.set_level(logging.INFO)
+
+    def fake_post(url, json=None, timeout=None, allow_redirects=True, **kwargs):
+        return _FakeResponse(status_code=200, text="<!DOCTYPE html><title>N4L</title>")
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    with pytest.raises(ValueError, match="Could not send"):
+        otp.deliver_code("player@example.test", "111111")
+
+    assert "sign-in code for player@example.test: 111111" in caplog.text

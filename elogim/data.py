@@ -131,7 +131,9 @@ def _schema_statements() -> list[str]:
             kickoff TEXT,
             season_type INTEGER NOT NULL DEFAULT 2,
             neutral INTEGER NOT NULL DEFAULT 0,
-            elo_applied INTEGER NOT NULL DEFAULT 0
+            elo_applied INTEGER NOT NULL DEFAULT 0,
+            pregame_home_prob REAL,
+            pregame_spread REAL
         )""",
         f"""CREATE TABLE IF NOT EXISTS users (
             id {id_pk},
@@ -190,6 +192,8 @@ def _migrate_sqlite(db) -> None:
         ("season_type", "INTEGER NOT NULL DEFAULT 2"),
         ("neutral", "INTEGER NOT NULL DEFAULT 0"),
         ("elo_applied", "INTEGER NOT NULL DEFAULT 0"),
+        ("pregame_home_prob", "REAL"),
+        ("pregame_spread", "REAL"),
     ]:
         if col not in cols:
             db.execute(f"ALTER TABLE games ADD COLUMN {col} {defn}")
@@ -637,9 +641,17 @@ def get_week_games(
         is_neutral = bool(g.get("neutral", 0))
         g["home_elo"] = round(home_elo)
         g["away_elo"] = round(away_elo)
-        g["home_prob"] = round(win_probability(home_elo, away_elo, is_neutral) * 100, 1)
-        g["away_prob"] = round((1 - win_probability(home_elo, away_elo, is_neutral)) * 100, 1)
-        g["spread"] = round(elo_spread(home_elo, away_elo, is_neutral), 1)
+        # A graded game shows the forecast the model held before kickoff; live
+        # ratings would show one that has already absorbed the result.
+        if g.get("pregame_home_prob") is not None:
+            home_win = g["pregame_home_prob"]
+            spread = g["pregame_spread"]
+        else:
+            home_win = win_probability(home_elo, away_elo, is_neutral)
+            spread = elo_spread(home_elo, away_elo, is_neutral)
+        g["home_prob"] = round(home_win * 100, 1)
+        g["away_prob"] = round((1 - home_win) * 100, 1)
+        g["spread"] = round(spread, 1)
         g["elo_pick"] = g["home_team"] if g["home_prob"] > 50 else g["away_team"]
         g["is_neutral"] = is_neutral
 
@@ -745,6 +757,41 @@ def make_pick(db, user_id: int, game_id: int, home_prob: float) -> None:
     db.commit()
 
 
+def snapshot_pregame_line(db, game) -> None:
+    """Freeze what the model thought before this game's result moves ratings.
+
+    The card's model line is computed from current team ratings, which is right
+    for a game not yet played and wrong the instant one is graded: applying the
+    result moves both teams, so a finished game showed a forecast the model had
+    never actually made -- one that had already absorbed the outcome it was
+    supposedly predicting, and drifted further for the rest of the season.
+
+    Every path that applies a result calls this immediately BEFORE
+    update_ratings, so the stored number is the one the model held going in.
+    Writes once: re-grading a game must not overwrite the original forecast
+    with a line computed from post-game ratings.
+    """
+    if game["pregame_home_prob"] is not None:
+        return
+
+    home_elo = db.execute(
+        "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
+    ).fetchone()["elo"]
+    away_elo = db.execute(
+        "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
+    ).fetchone()["elo"]
+    is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
+
+    db.execute(
+        "UPDATE games SET pregame_home_prob = ?, pregame_spread = ? WHERE id = ?",
+        (
+            win_probability(home_elo, away_elo, is_neutral),
+            elo_spread(home_elo, away_elo, is_neutral),
+            game["id"],
+        ),
+    )
+
+
 def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
     game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
@@ -761,6 +808,8 @@ def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
     if season_type == 1:
         db.commit()
         return
+
+    snapshot_pregame_line(db, game)
 
     home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
     away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]

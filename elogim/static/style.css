@@ -36,7 +36,7 @@ body {
 }
 
 /* Numbers everywhere use the data face */
-.num, .score-item .value, .team-elo, .team-prob, .slider-pct, .game-score,
+.num, .score-item .value, .team-prob, .slider-pct, .game-score,
 .spread, .points-badge, .ratings-table td, .rank-num, .game-kickoff,
 .model-pred, .all-picks {
     font-family: var(--mono);
@@ -173,9 +173,40 @@ header.topbar {
 .scoring-info p {
     margin-top: 8px;
     line-height: 1.55;
+    max-width: 78ch;
 }
 
 .scoring-info strong { color: var(--text); }
+
+/* Two questions in one panel. Side by side on a wide screen: stacked, the
+   prose ran down the left half of a full-width banner and left the right
+   half empty. Stacks again below the breakpoint, where columns cannot pay. */
+.info-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 28px;
+    margin-top: 4px;
+}
+
+.info-grid > section > h3:first-child {
+    margin-top: 12px;
+    padding-top: 0;
+    border-top: none;
+}
+
+.scoring-info h3 {
+    font-family: var(--display);
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--text);
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+
 
 /* ── Layout ──────────────────────────────────────────── */
 .main-grid {
@@ -445,26 +476,16 @@ header.topbar {
     color: var(--ink);
 }
 
-.team-elo {
-    font-size: 0.78rem;
-    color: var(--text-faint);
-    margin-top: 3px;
-}
-
 .team-prob {
-    font-size: 0.95rem;
-    font-weight: 600;
-    margin-top: 1px;
-}
-
-.prob-tag {
-    font-family: var(--body);
-    font-size: 0.64rem;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: var(--text-faint);
-    margin-right: 3px;
+    /* Deliberately quieter than .slider-pct. On a live card these two sit one
+       above the other -- the model's forecast and your own -- and unlabelled
+       they read as the same number twice. Yours is the one you act on, so it
+       stays loud; this one recedes to an annotation. The meta line names it. */
+    font-size: 0.85rem;
+    font-weight: 500;
+    opacity: 0.75;
+    margin-top: 5px;
+    cursor: help;
 }
 
 .game-vs {
@@ -493,8 +514,8 @@ header.topbar {
     color: var(--text-muted);
 }
 
-.elo-pick { color: var(--gold); font-weight: 600; }
-.elo-pick .elo-spread { color: var(--text-faint); font-weight: 500; margin-left: 2px; }
+.model-line { color: var(--gold); font-weight: 600; }
+.model-line .model-spread { color: var(--text-faint); font-weight: 500; margin-left: 2px; }
 .your-pick { color: var(--ink); font-weight: 600; }
 
 .pick-badge {
@@ -532,9 +553,10 @@ header.topbar {
 }
 
 .prob-slider-row .slider-pct {
-    font-size: 0.82rem;
-    font-weight: 600;
-    min-width: 42px;
+    /* The loud half of the pair described on .team-prob: this is your number. */
+    font-size: 0.95rem;
+    font-weight: 700;
+    min-width: 46px;
 }
 
 .prob-slider-row .slider-pct.away { text-align: right; }
@@ -990,6 +1012,12 @@ body.login-page {
 @media (max-width: 768px) {
     .container { padding: 0 14px 40px; }
     .main-grid { grid-template-columns: 1fr; }
+    .info-grid { grid-template-columns: 1fr; gap: 0; }
+    .info-grid > section + section > h3 {
+        margin-top: 18px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+    }
     header.topbar { justify-content: center; text-align: center; }
     .scoreboard-banner { flex-wrap: nowrap; }
     .score-item { padding: 10px 12px; min-width: 84px; }

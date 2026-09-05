@@ -84,8 +84,40 @@
             {% endfor %}
         </div>
 
+        {# One panel, two questions: where the percentage on each card comes
+           from, and what your own slider is worth. They were separate before,
+           and the ratings half was never explained anywhere at all. #}
         <details class="scoring-info">
-            <summary>How scoring works</summary>
+            <summary>How this works</summary>
+
+            <div class="info-grid">
+            <section>
+            <h3>The rating behind every game</h3>
+            <p>
+                Every team carries one number that stands for how good it has looked so far.
+                An average team sits at <strong>1500</strong>. Beat someone, and your number goes up;
+                lose, and it goes down &mdash; by a lot when you beat a team far better than you,
+                by very little when you beat one far worse. Blowouts move it more than nail-biters.
+                Nothing else feeds it: no rankings, no reputation, no preseason hype. Just who beat whom,
+                by how much, and how surprising it was.
+            </p>
+            <p>
+                The <em>gap</em> between two teams' numbers is the forecast. A big gap means a lopsided
+                game; a small one means a coin flip. Home teams get a small bump for playing at home.
+                That is where the percentage under each team on a card comes from, and the
+                <strong>Power Rankings</strong> in the sidebar are simply every team sorted by that number.
+            </p>
+            <p>
+                <strong>Why it matters:</strong> the model is the opponent you are actually playing.
+                It knows results and nothing else &mdash; it has never heard about a torn ACL, a rookie
+                quarterback's first start, a team on a short week, or 20&nbsp;mph wind. Beating it over a
+                season means you saw those things and it did not. That is the whole game: not
+                <em>picking winners</em>, which is easy, but <em>knowing when the number is wrong</em>.
+            </p>
+
+            </section>
+            <section>
+            <h3>What your pick is worth</h3>
             <p>
                 Each pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong> points,
                 where <em>probability</em> is how confident you were in the team that actually won, and <em>outcome</em>
@@ -96,8 +128,11 @@
                 wrong at that same confidence gets increasingly expensive.
             </p>
             <p>
-                The board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
+                So the safe play is to sit near the model's number and nudge it a few points where you
+                have a real reason. The board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
             </p>
+            </section>
+            </div>
         </details>
 
         <!-- Week Nav -->
@@ -151,8 +186,8 @@
                                 style="--team-color: {{ game.away_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
-                                <div class="team-elo">{{ game.away_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.away_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);"
+                                     title="The rating model gives {{ game.away_name }} a {{ game.away_prob }}% chance to win">{{ game.away_prob }}%</div>
                             </div>
 
                             <!-- Center -->
@@ -171,8 +206,8 @@
                                 style="--team-color: {{ game.home_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
-                                <div class="team-elo">{{ game.home_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.home_prob }}%</div>
+                                <div class="team-prob" style="color: var(--team-color);"
+                                     title="The rating model gives {{ game.home_name }} a {{ game.home_prob }}% chance to win">{{ game.home_prob }}%</div>
                             </div>
                         </div>
 
@@ -247,9 +282,11 @@
                         <div class="game-meta">
                             {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
                             {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
-                            <span class="elo-pick">
-                                Elo Estimate: {{ game.elo_pick }} {{ elo_conf }}%
-                                {% if elo_spread_abs > 0 %}<span class="elo-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
+                            {# The one place a card names its source. The percentages above
+                               are unlabelled by design -- this line says whose they are. #}
+                            <span class="model-line">
+                                Model favors {{ game.elo_pick }} {{ elo_conf }}%
+                                {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
                             </span>
                             {% if game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
@@ -381,13 +418,13 @@
                     </tbody>
                 </table>
 
-                <div class="section-title">Elo Power Rankings</div>
+                <div class="section-title">Power Rankings</div>
                 <table class="ratings-table">
                     <thead>
                         <tr>
                             <th>#</th>
                             <th>Team</th>
-                            <th>Elo</th>
+                            <th title="Elo rating: 1500 is average. See &ldquo;How this works&rdquo;.">Rating</th>
                         </tr>
                     </thead>
                     <tbody>

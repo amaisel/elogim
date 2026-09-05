@@ -110,7 +110,7 @@ def test_sync_week_does_not_store_a_built_in_elo_model(db, client):
 
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
-    assert "Elo Estimate" in body
+    assert "Model favors" in body
 
 
 def test_stale_538_elo_rows_are_not_shown(db, client):
@@ -138,7 +138,7 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
     assert "56.9" not in body
-    assert "Elo Estimate" in body
+    assert "Model favors" in body
     assert "54.6" in body
     assert "45.4" in body
 
@@ -245,3 +245,27 @@ def test_non_admin_cannot_sync_a_specific_week(db, monkeypatch):
         resp = c.post("/sync-week/-2")
     assert resp.status_code == 403
     assert db.execute("SELECT COUNT(*) AS c FROM games").fetchone()["c"] == 0
+
+
+def test_a_game_card_names_its_model_once_and_the_page_explains_it(client):
+    """Cards used to print "ELO" five times each -- twice as raw ratings,
+    twice as a tag over the percentages, once in the meta line -- which is
+    four repetitions of a word most players could not define. One card, one
+    mention; the term itself is explained in the panel above the slate."""
+    client.post("/sync-week/1")
+    body = client.get("/week/1").data.decode()
+
+    # The raw 1500-scale ratings are off the cards entirely; they still have
+    # a home in the sidebar table, which is what the explainer points at.
+    assert "ELO</div>" not in body
+    assert "Power Rankings" in body
+
+    # Exactly one naming per card, and it reads as a sentence.
+    cards = body.count('class="game-card')
+    assert cards > 0
+    assert body.count("Model favors") == cards
+
+    # ...and the panel that says what any of it means.
+    assert "How this works" in body
+    assert "The rating behind every game" in body
+    assert "Why it matters:" in body

@@ -192,14 +192,28 @@ def sync_scores(db, season: int, week: int) -> int:
     espn_games = fetch_week(season, espn_week, season_type)
     newly_completed = 0
 
+    from elogim.data import snapshot_pregame_line
+
     for g in espn_games:
         existing = db.execute(
-            "SELECT id, completed FROM games WHERE espn_id = ?", (g["espn_id"],)
+            "SELECT id, completed, home_team, away_team, neutral, pregame_home_prob "
+            "FROM games WHERE espn_id = ?",
+            (g["espn_id"],),
         ).fetchone()
         if existing is None or existing["completed"]:
             continue
 
         is_final = g["status"] == "STATUS_FINAL"
+        if is_final:
+            # The moment a game stops being a forecast, freeze the forecast.
+            # This is the only place preseason games are ever marked final --
+            # they skip the rating update, so no later path would catch them,
+            # and without this their card would drift all season on other
+            # teams' results. For regular-season games it also beats
+            # snapshotting inside the apply loop: every game in the week gets
+            # the ratings the week started with, rather than ratings already
+            # carrying the earlier games on the same slate.
+            snapshot_pregame_line(db, existing)
         db.execute(
             "UPDATE games SET home_score = ?, away_score = ?, completed = ? WHERE espn_id = ?",
             (g["home_score"], g["away_score"], 1 if is_final else 0, g["espn_id"]),

@@ -130,3 +130,52 @@ def test_the_background_paths_freeze_the_line_too(db, path):
         "SELECT elo FROM teams WHERE abbr = 'KC'"
     ).fetchone()["elo"] > 1600, "the path under test did not apply ratings"
     assert _line(db)[0] == before
+
+
+def test_a_preseason_game_freezes_its_line_too(db):
+    """A preseason result never moves ratings, so no rating path would ever
+    reach it -- but the regular season moves the same teams for months
+    afterwards, and an unfrozen preseason card drifts with them."""
+    db.execute("UPDATE teams SET elo = 1600 WHERE abbr = 'KC'")
+    db.execute("UPDATE teams SET elo = 1400 WHERE abbr = 'LV'")
+    pre_id = add_game(db, 2026, -1, "KC", "LV")
+    db.commit()
+    assert db.execute(
+        "SELECT season_type FROM games WHERE id = ?", (pre_id,)
+    ).fetchone()["season_type"] == 1, "fixture must be a preseason game"
+
+    before = get_week_games(db, 2026, -1)[0]["home_prob"]
+    enter_score(db, pre_id, 20, 17)
+
+    # Move the same teams with a regular-season blowout.
+    _blowout(db, add_game(db, 2026, 1, "KC", "LV"))
+
+    assert get_week_games(db, 2026, -1)[0]["home_prob"] == before
+
+
+def test_sync_freezes_the_line_when_it_marks_a_game_final(db, monkeypatch):
+    """ESPN sync writes completed=1 directly, without going through
+    enter_score, and it is the only path that ever finalises a preseason
+    game."""
+    import elogim.espn as espn
+
+    db.execute("UPDATE teams SET elo = 1600 WHERE abbr = 'KC'")
+    db.execute("UPDATE teams SET elo = 1400 WHERE abbr = 'LV'")
+    game_id = add_game(db, 2026, 1, "KC", "LV")
+    db.execute("UPDATE games SET espn_id = 'e1' WHERE id = ?", (game_id,))
+    db.commit()
+    before = get_week_games(db, 2026, 1)[0]["home_prob"]
+
+    monkeypatch.setattr(espn, "fetch_week", lambda *a, **k: [{
+        "espn_id": "e1", "home_score": 42, "away_score": 0,
+        "status": "STATUS_FINAL",
+    }])
+    assert espn.sync_scores(db, 2026, 1) == 1
+
+    from elogim.app import _update_elo_for_completed
+    _update_elo_for_completed(db, 2026, 1)
+
+    assert db.execute(
+        "SELECT elo FROM teams WHERE abbr = 'KC'"
+    ).fetchone()["elo"] > 1600
+    assert get_week_games(db, 2026, 1)[0]["home_prob"] == before

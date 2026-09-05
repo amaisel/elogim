@@ -802,14 +802,17 @@ def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
         (home_score, away_score, game_id),
     )
 
+    # Before the preseason branch below: a preseason game never moves ratings,
+    # so nothing downstream would ever freeze its line, and it would drift all
+    # season on other teams' results.
+    snapshot_pregame_line(db, game)
+
     # Preseason results are noise (starters barely play) and must never move
     # team ratings. Record the score, skip the Elo update.
     season_type = game["season_type"] if "season_type" in game.keys() else 2
     if season_type == 1:
         db.commit()
         return
-
-    snapshot_pregame_line(db, game)
 
     home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
     away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]

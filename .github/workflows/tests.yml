@@ -51,8 +51,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Editable, so `elogim` imports from the checkout. A plain install
+      # copies only the elogim package into site-packages, and the historical
+      # backfill resolves og/data/*.csv relative to its own __file__ -- which
+      # then points at site-packages, where og/ was never shipped.
       - name: Install
-        run: pip install .[postgres,test]
+        run: pip install -e .[postgres,test]
 
       # The Postgres fixtures drop every table between tests, so this must
       # never point at a database anyone cares about -- hence the throwaway

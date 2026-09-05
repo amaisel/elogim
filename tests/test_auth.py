@@ -441,6 +441,7 @@ def test_roster_cli_rejects_bad_code(db):
     assert main(["alice", "12"]) == 1
 
 
+@pytest.mark.skipif(bool(TEST_DATABASE_URL), reason="names the SQLite target")
 def test_roster_cli_says_when_it_wrote_to_sqlite(db, capsys):
     from elogim.roster import main
 

@@ -1,0 +1,68 @@
+# Runs the suite on both engines, because the app is developed on SQLite and
+# deployed on PostgreSQL.
+#
+# That split is what let a schema drift ship unnoticed: the frozen model line
+# reached the games CREATE TABLE and the SQLite migration but not the
+# PostgreSQL one, and since CREATE TABLE IF NOT EXISTS does nothing to a table
+# that already exists, the deployed Neon database silently went without the
+# columns while every local copy and every test run had them. Only the live
+# database could tell -- so the Postgres leg below is the one that matters.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: sqlite
+          - engine: postgres
+    name: ${{ matrix.engine }}
+
+    services:
+      # Matches the deployed Neon database's major version. pg_isready needs
+      # -U: it runs as root inside the container, and a bare pg_isready then
+      # asks for role "root", which does not exist -- the health check never
+      # passes and the job dies before any step runs.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: elogim_test
+        options: >-
+          --health-cmd "pg_isready -U postgres -d elogim_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Editable, so `elogim` imports from the checkout. A plain install
+      # copies only the elogim package into site-packages, and the historical
+      # backfill resolves og/data/*.csv relative to its own __file__ -- which
+      # then points at site-packages, where og/ was never shipped.
+      - name: Install
+        run: pip install -e .[postgres,test]
+
+      # The Postgres fixtures drop every table between tests, so this must
+      # never point at a database anyone cares about -- hence the throwaway
+      # one the service container creates, not a connection string from a
+      # secret.
+      - name: Run the suite
+        env:
+          TEST_DATABASE_URL: ${{ matrix.engine == 'postgres' && 'postgresql://postgres:postgres@localhost:5432/elogim_test' || '' }}
+        run: pytest tests/ -q

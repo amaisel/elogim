@@ -131,12 +131,12 @@
 
             <div class="info-grid">
             <section>
-            <h3>The number under each team</h3>
+            <h3>The model's number</h3>
             <p>
                 Every team carries one number for how good it has looked so far.
                 <strong>1500 is average.</strong> Win and it rises, lose and it falls &mdash;
                 further when the result was a surprise. The gap between two teams is the
-                forecast printed under them, and the sidebar is just every team sorted by it.
+                line at the foot of each card, and the sidebar is just every team sorted by it.
             </p>
             <p>
                 <strong>Why it matters:</strong> the model only knows results. It has never
@@ -222,9 +222,6 @@
                                 <div class="team-pick" id="away-pct-{{ game.id }}"
                                      style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</div>
                                 {% endif %}
-                                <div class="team-model" title="What the rating model gives {{ game.away_name }}">
-                                    model {{ game.away_prob }}%{% if game.elo_pick == game.away_team and elo_spread_abs > 0 %} <span class="team-spread">-{{ '%.1f' | format(elo_spread_abs) }}</span>{% endif %}
-                                </div>
                             </div>
 
                             <!-- Center -->
@@ -247,9 +244,6 @@
                                 <div class="team-pick" id="home-pct-{{ game.id }}"
                                      style="color: {{ game.home_color }};">{{ home_pct }}%</div>
                                 {% endif %}
-                                <div class="team-model" title="What the rating model gives {{ game.home_name }}">
-                                    model {{ game.home_prob }}%{% if game.elo_pick == game.home_team and elo_spread_abs > 0 %} <span class="team-spread">-{{ '%.1f' | format(elo_spread_abs) }}</span>{% endif %}
-                                </div>
                             </div>
                         </div>
 
@@ -318,6 +312,15 @@
 
                         <!-- Game Meta -->
                         <div class="game-meta">
+                            {# The card's one mention of the model: a single quiet line
+                               at the foot, well below your own number. Loud and gold at
+                               the top, it read as the card's headline, which is backwards
+                               -- your pick is the thing this page is about. #}
+                            {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
+                            <span class="model-line">
+                                Model favors {{ game.elo_pick }} {{ elo_conf }}%
+                                {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
+                            </span>
                             {% if game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
                                 {% set pts = 25.0 - 100.0 * (game.user_home_prob - outcome) ** 2 %}

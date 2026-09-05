@@ -149,10 +149,10 @@ header.topbar {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-card);
-    padding: 10px 16px;
+    padding: 10px 16px 16px;
     margin-bottom: 20px;
-    font-size: 0.78rem;
-    color: var(--text-muted);
+    font-size: 0.82rem;
+    color: var(--text);
 }
 
 .scoring-info summary {
@@ -491,11 +491,7 @@ header.topbar {
    get it -- otherwise a game you never opened is indistinguishable from one you
    deliberately called a coin flip, and both score 0 for very different reasons.
    JS drops this class on the first drag. */
-.team-pick.is-unset {
-    color: var(--text-faint);
-    font-weight: 500;
-    opacity: 0.55;
-}
+.team-pick.is-unset { color: #aeb4bc; }
 
 
 
@@ -522,20 +518,20 @@ header.topbar {
     margin-top: 10px;
     padding-top: 9px;
     border-top: 1px solid var(--border);
-    font-size: 0.76rem;
-    color: var(--text-muted);
+    font-size: 0.78rem;
+    color: var(--text);
 }
 
 /* Deliberately not gold and not bold. This line used to be the loudest thing
    on the card, which put the model's opinion above the reader's own -- it is a
    footnote now, and .your-pick opposite it carries the weight. */
 .model-line {
-    font-size: 0.72rem;
+    font-size: 0.78rem;
     font-weight: 500;
-    color: var(--text-faint);
+    color: var(--text-muted);
 }
 
-.model-line .model-spread { opacity: 0.8; }
+.model-line .model-spread { color: var(--text-faint); }
 
 .your-pick { color: var(--ink); font-weight: 600; }
 

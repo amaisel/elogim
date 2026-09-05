@@ -94,15 +94,15 @@
             <section>
             <h3>The model's number</h3>
             <p>
-                Every team carries one number for how good it has looked so far.
-                <strong>1500 is average.</strong> Win and it rises, lose and it falls &mdash;
-                further when the result was a surprise. The gap between two teams is the
-                line at the foot of each card, and the sidebar is just every team sorted by it.
+                Every team carries one number for how good it has looked so far &mdash;
+                <strong>1500 is average.</strong> Win and it rises, lose and it falls, further
+                when the result was a surprise. The gap between two teams is the line at the
+                foot of each card.
             </p>
             <p>
                 <strong>Why it matters:</strong> the model only knows results. It has never
                 heard about an injury, a rookie's first start, or 20&nbsp;mph wind. Beating it
-                over a season means you saw something it didn't &mdash; which is the game.
+                means you saw something it didn't.
             </p>
             </section>
             <section>
@@ -113,8 +113,8 @@
                 at <strong>+25</strong>; all-in on the loser costs <strong>&minus;75</strong>.
             </p>
             <p>
-                Because that penalty is squared, overconfidence costs far more than it pays. Weeks
-                1&ndash;18 and the playoffs both count.
+                Because that penalty is squared, overconfidence costs far more than it pays.
+                Weeks 1&ndash;18 and the playoffs both count.
             </p>
             </section>
             </div>
@@ -281,7 +281,7 @@
                                -- your pick is the thing this page is about. #}
                             {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
                             <span class="model-line">
-                                Model favors {{ game.elo_pick }} {{ elo_conf }}%
+                                Model: {{ game.elo_pick }} {{ elo_conf | round | int }}%
                                 {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
                             </span>
                             {% if game.completed and game.user_home_prob is not none %}
@@ -304,17 +304,15 @@
                                 <span class="your-pick" id="your-pick-{{ game.id }}"
                                       data-home="{{ game.home_team }}" data-away="{{ game.away_team }}">
                                     {%- if game.user_pick -%}
-                                        {%- set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) -%}
-                                        Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%
+                                        Your pick: {{ game.user_pick }}
                                     {%- else -%}
-                                        Use slider to set probability
+                                        No pick yet
                                     {%- endif -%}
                                 </span>
                             {% elif game.user_pick %}
-                                {% set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) %}
-                                <span class="your-pick">Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%</span>
+                                <span class="your-pick">Your pick: {{ game.user_pick }}</span>
                             {% else %}
-                                <span style="color: var(--text-muted);">No pick made</span>
+                                <span style="color: var(--text-muted);">No pick</span>
                             {% endif %}
                         </div>
 
@@ -566,15 +564,15 @@
             if (stakesAway) stakesAway.textContent = fmtPts(25 - 100 * Math.pow(homeProb, 2));
             if (stakesHome) stakesHome.textContent = fmtPts(25 - 100 * Math.pow(1 - homeProb, 2));
 
-            // "Your Pick" is the line people read back to check what they just
-            // did, so it has to move with the slider. The >= 50 tie-break
-            // matches make_pick exactly; anything else and the text would name
-            // a different team than the one actually stored.
+            // The pick line names the team, and has to move with the slider.
+            // The >= 50 tie-break matches make_pick exactly; anything else and
+            // the text names a different team than the one actually stored.
+            // The confidence is not repeated here -- it is the headline number
+            // above, and printing it twice was four words saying nothing new.
             const pick = document.getElementById('your-pick-' + gameId);
             if (pick) {
                 const team = homeVal >= 50 ? pick.dataset.home : pick.dataset.away;
-                pick.textContent = 'Your Pick: ' + team + ' ' +
-                                   (homeVal >= 50 ? homeVal : awayVal) + '%';
+                pick.textContent = 'Your pick: ' + team;
             }
         }
 

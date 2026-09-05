@@ -141,7 +141,7 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     assert "model " in body.lower()
     # The card names the favourite only; the underdog's share is its complement,
     # and printing both put two model numbers on a card that leads with yours.
-    assert "54.6" in body
+    assert "Model: CIN 55%" in body
     assert "45.4" not in body
 
 

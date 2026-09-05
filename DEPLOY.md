@@ -288,6 +288,31 @@ python -m elogim.roster --list          # show the roster
 python -m elogim.roster "Alex" 1234     # create, or reset an existing code
 ```
 
+## Keeping a live database in step with the code
+
+A deployed database only gains a new column through the in-place adds in
+`elogim.data`, which run on every boot. A column that reaches the schema
+without one never lands: `CREATE TABLE IF NOT EXISTS` does nothing to a table
+that already exists. That is how the deployed Neon database went a whole
+release without `pregame_home_prob` — every local SQLite copy had it, so
+nothing caught it until a query hit the live database.
+
+The reconcile CLI reports that kind of drift, and the data a removed feature
+left behind, without changing anything:
+
+```bash
+# On the host (or locally with DATABASE_URL pointed at Neon)
+python -m elogim.reconcile                                # report only
+python -m elogim.reconcile --apply                        # migrate, freeze lines
+python -m elogim.reconcile --apply --drop-retired-models  # also delete dead rows
+```
+
+`--apply` is safe to repeat: adding a column that exists, or freezing a model
+line that is already frozen, does nothing. It also refuses to invent a line
+for a finished game once a result has moved the ratings — by then the
+pre-kickoff forecast is unrecoverable, so the game keeps no line rather than a
+wrong one. `--drop-retired-models` deletes rows and is opt-in for that reason.
+
 ## Backups
 
 - **Neon:** free tier keeps point-in-time restore history; you can also

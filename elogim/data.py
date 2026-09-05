@@ -183,10 +183,16 @@ def _schema_statements() -> list[str]:
     )
 
 
-def _migrate_sqlite(db) -> None:
-    """In-place upgrades for pre-existing SQLite databases."""
-    cols = {row[1] for row in db.execute("PRAGMA table_info(games)").fetchall()}
-    for col, defn in [
+# Columns that arrived after the first release, in the order they were added.
+# CREATE TABLE IF NOT EXISTS is a no-op against a database that already has
+# the table, so each of these needs an explicit in-place add or a live
+# database quietly stays a schema behind -- which is exactly how the deployed
+# Neon database ended up without pregame_home_prob and pregame_spread while
+# every SQLite copy had them. Both engines migrate from this one list, and
+# tests/test_schema_drift.py fails if a column lands in _schema_statements()
+# without an entry here.
+ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "games": [
         ("espn_id", "TEXT"),
         ("kickoff", "TEXT"),
         ("season_type", "INTEGER NOT NULL DEFAULT 2"),
@@ -194,7 +200,64 @@ def _migrate_sqlite(db) -> None:
         ("elo_applied", "INTEGER NOT NULL DEFAULT 0"),
         ("pregame_home_prob", "REAL"),
         ("pregame_spread", "REAL"),
-    ]:
+    ],
+    "users": [
+        ("pin_hash", "TEXT"),
+        # Both engines fill existing rows with the DEFAULT when adding a NOT
+        # NULL column, so live accounts land on 0 attempts rather than NULL.
+        ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("locked_until", "TEXT"),
+        ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
+        # Vestigial: the emailed sign-in code was replaced by admin-assigned
+        # 4-digit codes. Kept so databases that carry the column keep matching
+        # the schema, and its unique index keeps holding.
+        ("email", "TEXT"),
+    ],
+}
+
+# Columns present since the first release, which therefore need no in-place
+# add. Only tests/test_schema_drift.py reads this.
+ORIGINAL_COLUMNS: dict[str, set[str]] = {
+    "games": {
+        "id", "season", "week", "home_team", "away_team",
+        "home_score", "away_score", "completed",
+    },
+    "users": {"id", "username", "created_at"},
+}
+
+
+def table_columns(db, table: str) -> set[str]:
+    """Column names a live database actually has for `table`."""
+    if is_postgres():
+        rows = db.execute(
+            "SELECT column_name AS name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (table,),
+        ).fetchall()
+        return {row["name"] for row in rows}
+    return {row[1] for row in db.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def missing_columns(db) -> dict[str, list[str]]:
+    """Columns the code expects that this database has not been given yet.
+
+    init_db() adds them; this reports them without writing, so a check can
+    run against a database that is a schema behind without erroring on the
+    very columns it is looking for.
+    """
+    behind = {}
+    for table, columns in ADDED_COLUMNS.items():
+        present = table_columns(db, table)
+        absent = [col for col, _ in columns if col not in present]
+        if absent:
+            behind[table] = absent
+    return behind
+
+
+def _migrate_sqlite(db) -> None:
+    """In-place upgrades for pre-existing SQLite databases."""
+    cols = {row[1] for row in db.execute("PRAGMA table_info(games)").fetchall()}
+    for col, defn in ADDED_COLUMNS["games"]:
         if col not in cols:
             db.execute(f"ALTER TABLE games ADD COLUMN {col} {defn}")
     db.execute(
@@ -240,15 +303,7 @@ def _migrate_sqlite(db) -> None:
 
     user_cols = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
     if user_cols:
-        for col, defn in [
-            ("pin_hash", "TEXT"),
-            ("email", "TEXT"),
-            # SQLite backfills existing rows with the DEFAULT, so they land on
-            # 0 rather than NULL.
-            ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
-            ("locked_until", "TEXT"),
-            ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
-        ]:
+        for col, defn in ADDED_COLUMNS["users"]:
             if col not in user_cols:
                 db.execute(f"ALTER TABLE users ADD COLUMN {col} {defn}")
         db.execute(
@@ -262,17 +317,9 @@ def init_db() -> None:
         db.execute(stmt)
 
     if is_postgres():
-        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash TEXT")
-        # Postgres fills existing rows with the DEFAULT when adding a NOT NULL
-        # column, so live accounts end up at 0 attempts rather than NULL.
-        db.execute(
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0"
-        )
-        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TEXT")
-        db.execute(
-            "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 0"
-        )
-        db.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+        for table, columns in ADDED_COLUMNS.items():
+            for col, defn in columns:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {defn}")
         db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email) WHERE email IS NOT NULL"
         )
@@ -790,6 +837,56 @@ def snapshot_pregame_line(db, game) -> None:
             game["id"],
         ),
     )
+
+
+def backfill_pregame_lines(db) -> int:
+    """Freeze the model line on finished games that never got one.
+
+    snapshot_pregame_line fires at the moment a game is marked final, so games
+    that finished before the columns reached this database have nothing
+    stored, and their card keeps rendering live ratings that move all season.
+
+    Current ratings are the right line to freeze only while nothing has moved
+    them since those games were played. That holds when no result in the
+    latest season has been applied to the ratings -- preseason games never
+    apply one, a regular-season result always does. Anything else raises
+    rather than guesses: a line computed from ratings that already absorbed
+    the outcome is the exact bug the freeze exists to prevent.
+
+    Returns the number of games given a line.
+    """
+    rows = db.execute(
+        """SELECT * FROM games
+           WHERE completed = 1 AND home_score IS NOT NULL
+           AND pregame_home_prob IS NULL"""
+    ).fetchall()
+    if not rows:
+        return 0
+
+    latest = db.execute("SELECT MAX(season) AS s FROM games").fetchone()["s"]
+    older = sorted({r["season"] for r in rows if r["season"] != latest})
+    if older:
+        raise ValueError(
+            f"Games in season(s) {', '.join(str(s) for s in older)} have no "
+            f"stored line, and season {latest} has been played since. Their "
+            "pre-kickoff ratings are gone; leave them unset."
+        )
+
+    applied = db.execute(
+        "SELECT COUNT(*) AS c FROM games WHERE season = ? AND elo_applied = 1",
+        (latest,),
+    ).fetchone()["c"]
+    if applied:
+        raise ValueError(
+            f"{applied} result(s) in season {latest} have already moved the "
+            "ratings, so today's ratings are not the line these games were "
+            "played under."
+        )
+
+    for row in rows:
+        snapshot_pregame_line(db, row)
+    db.commit()
+    return len(rows)
 
 
 def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:

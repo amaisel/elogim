@@ -51,6 +51,7 @@ def test_the_displayed_team_matches_what_make_pick_would_store(home_val):
     const mk = (id) => (els[id] = els[id] || {{
         textContent: '', dataset: {{home: 'KC', away: 'BAL'}},
         style: {{setProperty: () => {{}}}}, value: '{home_val}',
+        classList: {{ removed: [], remove(c) {{ this.removed.push(c); }} }},
     }});
     // Stand in for every element the function reaches for, so a missing stub
     // cannot masquerade as the behaviour under test.
@@ -59,14 +60,20 @@ def test_the_displayed_team_matches_what_make_pick_would_store(home_val):
     {js}
     updateSliderDisplay(1);
     console.log(els['your-pick-1'].textContent);
+    // Dragging is what turns the slider's default into a pick, so both
+    // headline numbers must lose their placeholder marking.
+    console.log(els['away-pct-1'].classList.removed.join(',')
+                + '|' + els['home-pct-1'].classList.removed.join(','));
     """
     out = subprocess.run(
         ["node", "-e", harness], capture_output=True, text=True, check=True
     ).stdout.strip()
+    pick_line, unset = out.splitlines()
 
     # The server's rule, from make_pick: home team at exactly 0.5 and above.
     home_prob = home_val / 100.0
     expected_team = "KC" if home_prob >= 0.5 else "BAL"
     expected_conf = home_val if home_val >= 50 else 100 - home_val
 
-    assert out == f"Your Pick: {expected_team} {expected_conf}%"
+    assert pick_line == f"Your Pick: {expected_team} {expected_conf}%"
+    assert unset == "is-unset|is-unset"

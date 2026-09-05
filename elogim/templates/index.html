@@ -84,45 +84,6 @@
             {% endfor %}
         </div>
 
-                <form action="/logout" method="POST" style="display:inline">
-                    <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
-                </form>
-            </div>
-        </header>
-
-        <!-- Scoreboard -->
-        <div class="scoreboard-banner">
-            <div class="score-item">
-                <div class="label">Season</div>
-                <div class="value neutral">{{ season }}</div>
-            </div>
-            {# Name the phase these totals cover. The two boards are separate,
-               so a player who scored well in August sees "Your Points" fall to
-               zero the moment Week 1 opens; unlabelled, that reads as lost
-               points rather than as a different scoreboard. #}
-            {% set phase_label = "Season" %}
-            <div class="score-item">
-                <div class="label">Your Picks &middot; {{ phase_label }}</div>
-                <div class="value user">{{ scoreboard.user_correct }}/{{ scoreboard.total_games }}</div>
-            </div>
-            <div class="score-item">
-                <div class="label">Your Points &middot; {{ phase_label }}</div>
-                <div class="value user">{{ scoreboard.user_points }}</div>
-            </div>
-            {% for mname in model_names|default([]) %}
-            {% if mname in model_accuracy|default({}) %}
-            <div class="score-item">
-                <div class="label">{{ mname }}</div>
-                <div class="value elo">{{ model_accuracy[mname].correct }}/{{ model_accuracy[mname].total }}</div>
-            </div>
-            <div class="score-item">
-                <div class="label">{{ mname }} Pts</div>
-                <div class="value elo">{{ model_accuracy[mname].points }}</div>
-            </div>
-            {% endif %}
-            {% endfor %}
-        </div>
-
         {# One panel, two questions a new player has: where the number under each
            team comes from, and what their own pick is worth. Short on purpose --
            an explainer nobody finishes reading explains nothing. #}
@@ -219,8 +180,9 @@
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
                                 {% if has_input %}
-                                <div class="team-pick" id="away-pct-{{ game.id }}"
-                                     style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</div>
+                                <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
+                                     id="away-pct-{{ game.id }}"
+                                     style="--pick-color: {{ game.away_color }};">{{ 100 - home_pct }}%</div>
                                 {% endif %}
                             </div>
 
@@ -241,8 +203,9 @@
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
                                 {% if has_input %}
-                                <div class="team-pick" id="home-pct-{{ game.id }}"
-                                     style="color: {{ game.home_color }};">{{ home_pct }}%</div>
+                                <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
+                                     id="home-pct-{{ game.id }}"
+                                     style="--pick-color: {{ game.home_color }};">{{ home_pct }}%</div>
                                 {% endif %}
                             </div>
                         </div>
@@ -589,8 +552,13 @@
             const homeVal = parseInt(slider.value);
             const awayVal = 100 - homeVal;
             slider.style.setProperty('--thumb-mix', homeVal + '%');
-            document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
-            document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
+            // Touching the slider is what makes the default a pick, so this is
+            // where the headline numbers stop reading as placeholders.
+            ['away-pct-', 'home-pct-'].forEach(function(prefix, i) {
+                const el = document.getElementById(prefix + gameId);
+                el.textContent = (i === 0 ? awayVal : homeVal) + '%';
+                el.classList.remove('is-unset');
+            });
 
             const homeProb = homeVal / 100;
             const stakesAway = document.getElementById('stakes-away-' + gameId);

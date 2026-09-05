@@ -138,9 +138,11 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
     assert "56.9" not in body
-    assert "model " in body
+    assert "model " in body.lower()
+    # The card names the favourite only; the underdog's share is its complement,
+    # and printing both put two model numbers on a card that leads with yours.
     assert "54.6" in body
-    assert "45.4" in body
+    assert "45.4" not in body
 
 
 def test_sync_week_rejects_a_week_outside_the_season(db, client):
@@ -259,16 +261,17 @@ def test_a_card_leads_with_your_pick_not_the_model(client):
     assert "ELO</div>" not in body
     assert "Power Rankings" in body
 
-    # Your number leads each side of a card; the model's sits under it, smaller.
+    # Your number leads each side of a card; the model gets one quiet line at
+    # the foot, so a card names it once rather than beside every team.
     cards = body.count('class="game-card')
     assert cards > 0
     assert body.count('class="team-pick"') == cards * 2
-    assert body.count('class="team-model"') == cards * 2
+    assert body.count('class="model-line"') == cards
 
     # The slider is a bare control now -- it must not restate your percentage.
     assert "slider-pct" not in body
 
     # ...and the panel that says what any of it means.
     assert "How this works" in body
-    assert "The number under each team" in body
+    assert "The model's number" in body
     assert "Why it matters:" in body

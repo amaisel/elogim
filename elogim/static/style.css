@@ -36,7 +36,7 @@ body {
 }
 
 /* Numbers everywhere use the data face */
-.num, .score-item .value, .team-pick, .team-model, .game-score,
+.num, .score-item .value, .team-pick, .model-line, .game-score,
 .spread, .points-badge, .ratings-table td, .rank-num, .game-kickoff,
 .model-pred, .all-picks {
     font-family: var(--mono);
@@ -485,17 +485,7 @@ header.topbar {
     margin-top: 6px;
 }
 
-/* The footnote. Small enough to read as an annotation on the number above,
-   and labelled, because two percentages in one column need telling apart. */
-.team-model {
-    font-size: 0.72rem;
-    font-weight: 500;
-    color: var(--text-faint);
-    margin-top: 2px;
-    cursor: help;
-}
 
-.team-model .team-spread { opacity: 0.8; }
 
 .game-vs {
     font-size: 0.76rem;
@@ -514,7 +504,7 @@ header.topbar {
 
 .game-meta {
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
     gap: 10px;
     align-items: center;
     margin-top: 10px;
@@ -523,6 +513,18 @@ header.topbar {
     font-size: 0.76rem;
     color: var(--text-muted);
 }
+
+/* Deliberately not gold and not bold. This line used to be the loudest thing
+   on the card, which put the model's opinion above the reader's own -- it is a
+   footnote now, and .your-pick opposite it carries the weight. */
+.model-line {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-faint);
+    cursor: help;
+}
+
+.model-line .model-spread { opacity: 0.8; }
 
 .your-pick { color: var(--ink); font-weight: 600; }
 

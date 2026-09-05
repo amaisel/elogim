@@ -39,6 +39,12 @@ def test_the_pick_line_is_addressable_by_the_slider_script():
     assert "your-pick-" in js
     assert "dataset.home" in js and "dataset.away" in js
 
+    # The server renders this line too, until the first drag replaces it. A
+    # wording change applied to only one of them shows up as the text shifting
+    # under the reader the moment they touch the slider.
+    assert "Your pick: {{ game.user_pick }}" in html
+    assert "'Your pick: '" in js
+
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 @pytest.mark.parametrize("home_val", [0, 1, 33, 49, 50, 51, 67, 99, 100])
@@ -73,7 +79,8 @@ def test_the_displayed_team_matches_what_make_pick_would_store(home_val):
     # The server's rule, from make_pick: home team at exactly 0.5 and above.
     home_prob = home_val / 100.0
     expected_team = "KC" if home_prob >= 0.5 else "BAL"
-    expected_conf = home_val if home_val >= 50 else 100 - home_val
 
-    assert pick_line == f"Your Pick: {expected_team} {expected_conf}%"
+    # The confidence is not repeated here: it is the headline number on the
+    # card. Only the team belongs on this line, and it must be the stored one.
+    assert pick_line == f"Your pick: {expected_team}"
     assert unset == "is-unset|is-unset"

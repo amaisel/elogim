@@ -84,52 +84,76 @@
             {% endfor %}
         </div>
 
-        {# One panel, two questions: where the percentage on each card comes
-           from, and what your own slider is worth. They were separate before,
-           and the ratings half was never explained anywhere at all. #}
+                <form action="/logout" method="POST" style="display:inline">
+                    <button type="submit" class="btn btn-sm btn-secondary">Switch player</button>
+                </form>
+            </div>
+        </header>
+
+        <!-- Scoreboard -->
+        <div class="scoreboard-banner">
+            <div class="score-item">
+                <div class="label">Season</div>
+                <div class="value neutral">{{ season }}</div>
+            </div>
+            {# Name the phase these totals cover. The two boards are separate,
+               so a player who scored well in August sees "Your Points" fall to
+               zero the moment Week 1 opens; unlabelled, that reads as lost
+               points rather than as a different scoreboard. #}
+            {% set phase_label = "Season" %}
+            <div class="score-item">
+                <div class="label">Your Picks &middot; {{ phase_label }}</div>
+                <div class="value user">{{ scoreboard.user_correct }}/{{ scoreboard.total_games }}</div>
+            </div>
+            <div class="score-item">
+                <div class="label">Your Points &middot; {{ phase_label }}</div>
+                <div class="value user">{{ scoreboard.user_points }}</div>
+            </div>
+            {% for mname in model_names|default([]) %}
+            {% if mname in model_accuracy|default({}) %}
+            <div class="score-item">
+                <div class="label">{{ mname }}</div>
+                <div class="value elo">{{ model_accuracy[mname].correct }}/{{ model_accuracy[mname].total }}</div>
+            </div>
+            <div class="score-item">
+                <div class="label">{{ mname }} Pts</div>
+                <div class="value elo">{{ model_accuracy[mname].points }}</div>
+            </div>
+            {% endif %}
+            {% endfor %}
+        </div>
+
+        {# One panel, two questions a new player has: where the number under each
+           team comes from, and what their own pick is worth. Short on purpose --
+           an explainer nobody finishes reading explains nothing. #}
         <details class="scoring-info">
             <summary>How this works</summary>
 
             <div class="info-grid">
             <section>
-            <h3>The rating behind every game</h3>
+            <h3>The number under each team</h3>
             <p>
-                Every team carries one number that stands for how good it has looked so far.
-                An average team sits at <strong>1500</strong>. Beat someone, and your number goes up;
-                lose, and it goes down &mdash; by a lot when you beat a team far better than you,
-                by very little when you beat one far worse. Blowouts move it more than nail-biters.
-                Nothing else feeds it: no rankings, no reputation, no preseason hype. Just who beat whom,
-                by how much, and how surprising it was.
+                Every team carries one number for how good it has looked so far.
+                <strong>1500 is average.</strong> Win and it rises, lose and it falls &mdash;
+                further when the result was a surprise. The gap between two teams is the
+                forecast printed under them, and the sidebar is just every team sorted by it.
             </p>
             <p>
-                The <em>gap</em> between two teams' numbers is the forecast. A big gap means a lopsided
-                game; a small one means a coin flip. Home teams get a small bump for playing at home.
-                That is where the percentage under each team on a card comes from, and the
-                <strong>Power Rankings</strong> in the sidebar are simply every team sorted by that number.
+                <strong>Why it matters:</strong> the model only knows results. It has never
+                heard about an injury, a rookie's first start, or 20&nbsp;mph wind. Beating it
+                over a season means you saw something it didn't &mdash; which is the game.
             </p>
-            <p>
-                <strong>Why it matters:</strong> the model is the opponent you are actually playing.
-                It knows results and nothing else &mdash; it has never heard about a torn ACL, a rookie
-                quarterback's first start, a team on a short week, or 20&nbsp;mph wind. Beating it over a
-                season means you saw those things and it did not. That is the whole game: not
-                <em>picking winners</em>, which is easy, but <em>knowing when the number is wrong</em>.
-            </p>
-
             </section>
             <section>
             <h3>What your pick is worth</h3>
             <p>
-                Each pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong> points,
-                where <em>probability</em> is how confident you were in the team that actually won, and <em>outcome</em>
-                is 1 if they won or 0 if they lost. A coin-flip 50% pick always scores <strong>0</strong>. Going all-in
-                at 100% on the winner tops out at <strong>+25</strong> &mdash; but going all-in on the loser costs
-                <strong>&minus;75</strong>. Because the penalty is squared, overconfidence is punished far harder than
-                it's rewarded: pushing your slider toward 100% only adds a little upside near the top, while being
-                wrong at that same confidence gets increasingly expensive.
+                A pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong>
+                points. A 50% coin flip scores <strong>0</strong>. All-in on the winner tops out
+                at <strong>+25</strong>; all-in on the loser costs <strong>&minus;75</strong>.
             </p>
             <p>
-                So the safe play is to sit near the model's number and nudge it a few points where you
-                have a real reason. The board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
+                Because that penalty is squared, overconfidence costs far more than it pays. Weeks
+                1&ndash;18 and the playoffs both count.
             </p>
             </section>
             </div>
@@ -178,6 +202,14 @@
                             {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
                         </div>
                         {% endif %}
+                        {# Your number is the card's headline, so it is computed before
+                           the team columns that show it -- the slider below only
+                           edits what those columns already display. has_input is the
+                           same condition the slider row uses: a live game, or a
+                           locked one you got a pick in before kickoff. #}
+                        {% set home_pct = (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 %}
+                        {% set has_input = (not game.locked) or (game.user_home_prob is not none) %}
+                        {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
                         <div class="game-matchup">
                             <!-- Away Team -->
                             <div class="team-side away
@@ -186,8 +218,13 @@
                                 style="--team-color: {{ game.away_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
-                                <div class="team-prob" style="color: var(--team-color);"
-                                     title="The rating model gives {{ game.away_name }} a {{ game.away_prob }}% chance to win">{{ game.away_prob }}%</div>
+                                {% if has_input %}
+                                <div class="team-pick" id="away-pct-{{ game.id }}"
+                                     style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</div>
+                                {% endif %}
+                                <div class="team-model" title="What the rating model gives {{ game.away_name }}">
+                                    model {{ game.away_prob }}%{% if game.elo_pick == game.away_team and elo_spread_abs > 0 %} <span class="team-spread">-{{ '%.1f' | format(elo_spread_abs) }}</span>{% endif %}
+                                </div>
                             </div>
 
                             <!-- Center -->
@@ -206,17 +243,21 @@
                                 style="--team-color: {{ game.home_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
-                                <div class="team-prob" style="color: var(--team-color);"
-                                     title="The rating model gives {{ game.home_name }} a {{ game.home_prob }}% chance to win">{{ game.home_prob }}%</div>
+                                {% if has_input %}
+                                <div class="team-pick" id="home-pct-{{ game.id }}"
+                                     style="color: {{ game.home_color }};">{{ home_pct }}%</div>
+                                {% endif %}
+                                <div class="team-model" title="What the rating model gives {{ game.home_name }}">
+                                    model {{ game.home_prob }}%{% if game.elo_pick == game.home_team and elo_spread_abs > 0 %} <span class="team-spread">-{{ '%.1f' | format(elo_spread_abs) }}</span>{% endif %}
+                                </div>
                             </div>
                         </div>
 
-                        <!-- Probability Slider -->
-                        {% set home_pct = (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 %}
+                        <!-- Probability Slider: a bare control now. The numbers it
+                             moves are the headline percentages in the team columns. -->
                         {% if not game.locked %}
                         <div class="prob-slider-row" id="slider-row-{{ game.id }}">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" id="away-pct-{{ game.id }}" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}"
                                 id="slider-{{ game.id }}"
@@ -224,17 +265,14 @@
                                 aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
-                            <span class="slider-pct home" id="home-pct-{{ game.id }}" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% elif game.user_home_prob is not none %}
                         <div class="prob-slider-row">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}" disabled
                                 style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;">
-                            <span class="slider-pct home" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% endif %}
@@ -280,14 +318,6 @@
 
                         <!-- Game Meta -->
                         <div class="game-meta">
-                            {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
-                            {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
-                            {# The one place a card names its source. The percentages above
-                               are unlabelled by design -- this line says whose they are. #}
-                            <span class="model-line">
-                                Model favors {{ game.elo_pick }} {{ elo_conf }}%
-                                {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
-                            </span>
                             {% if game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
                                 {% set pts = 25.0 - 100.0 * (game.user_home_prob - outcome) ** 2 %}

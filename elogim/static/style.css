@@ -36,7 +36,7 @@ body {
 }
 
 /* Numbers everywhere use the data face */
-.num, .score-item .value, .team-prob, .slider-pct, .game-score,
+.num, .score-item .value, .team-pick, .team-model, .game-score,
 .spread, .points-badge, .ratings-table td, .rank-num, .game-kickoff,
 .model-pred, .all-picks {
     font-family: var(--mono);
@@ -476,17 +476,26 @@ header.topbar {
     color: var(--ink);
 }
 
-.team-prob {
-    /* Deliberately quieter than .slider-pct. On a live card these two sit one
-       above the other -- the model's forecast and your own -- and unlabelled
-       they read as the same number twice. Yours is the one you act on, so it
-       stays loud; this one recedes to an annotation. The meta line names it. */
-    font-size: 0.85rem;
+/* The card's headline: YOUR number, in the team's colour. This is the thing
+   the page is actually about -- the model's guess is a footnote under it. */
+.team-pick {
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.1;
+    margin-top: 6px;
+}
+
+/* The footnote. Small enough to read as an annotation on the number above,
+   and labelled, because two percentages in one column need telling apart. */
+.team-model {
+    font-size: 0.72rem;
     font-weight: 500;
-    opacity: 0.75;
-    margin-top: 5px;
+    color: var(--text-faint);
+    margin-top: 2px;
     cursor: help;
 }
+
+.team-model .team-spread { opacity: 0.8; }
 
 .game-vs {
     font-size: 0.76rem;
@@ -505,7 +514,8 @@ header.topbar {
 
 .game-meta {
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-end;
+    gap: 10px;
     align-items: center;
     margin-top: 10px;
     padding-top: 9px;
@@ -514,8 +524,6 @@ header.topbar {
     color: var(--text-muted);
 }
 
-.model-line { color: var(--gold); font-weight: 600; }
-.model-line .model-spread { color: var(--text-faint); font-weight: 500; margin-left: 2px; }
 .your-pick { color: var(--ink); font-weight: 600; }
 
 .pick-badge {
@@ -552,15 +560,7 @@ header.topbar {
     border-top: 1px solid var(--border);
 }
 
-.prob-slider-row .slider-pct {
-    /* The loud half of the pair described on .team-prob: this is your number. */
-    font-size: 0.95rem;
-    font-weight: 700;
-    min-width: 46px;
-}
 
-.prob-slider-row .slider-pct.away { text-align: right; }
-.prob-slider-row .slider-pct.home { text-align: left; }
 
 .prob-slider-row .slider-team {
     font-family: var(--display);

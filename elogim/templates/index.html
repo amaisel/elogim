@@ -297,20 +297,14 @@
                                     </span>
                                 </span>
                             {% elif not game.completed and not game.locked %}
-                                {# The slider is live for this game, so JavaScript owns this
-                                   line from here on -- see updateSliderDisplay. Server-rendering
-                                   it and never touching it again left it contradicting the
-                                   percentages directly above it as soon as anyone dragged. #}
-                                <span class="your-pick" id="your-pick-{{ game.id }}"
-                                      data-home="{{ game.home_team }}" data-away="{{ game.away_team }}">
-                                    {%- if game.user_pick -%}
-                                        Your pick: {{ game.user_pick }}
-                                    {%- else -%}
-                                        No pick yet
-                                    {%- endif -%}
+                                {# Only the empty state needs words: once a pick exists the
+                                   coloured number above the slider names it, and a line
+                                   repeating the team read as filler. JavaScript clears this
+                                   on the first drag -- see updateSliderDisplay. #}
+                                <span class="your-pick" id="your-pick-{{ game.id }}">
+                                    {%- if not game.user_pick %}No pick yet{% endif -%}
                                 </span>
                             {% elif game.user_pick %}
-                                <span class="your-pick">Your pick: {{ game.user_pick }}</span>
                             {% else %}
                                 <span style="color: var(--text-muted);">No pick</span>
                             {% endif %}
@@ -564,16 +558,10 @@
             if (stakesAway) stakesAway.textContent = fmtPts(25 - 100 * Math.pow(homeProb, 2));
             if (stakesHome) stakesHome.textContent = fmtPts(25 - 100 * Math.pow(1 - homeProb, 2));
 
-            // The pick line names the team, and has to move with the slider.
-            // The >= 50 tie-break matches make_pick exactly; anything else and
-            // the text names a different team than the one actually stored.
-            // The confidence is not repeated here -- it is the headline number
-            // above, and printing it twice was four words saying nothing new.
+            // "No pick yet" stops being true the moment the slider moves, and
+            // nothing replaces it: the coloured numbers above are the answer.
             const pick = document.getElementById('your-pick-' + gameId);
-            if (pick) {
-                const team = homeVal >= 50 ? pick.dataset.home : pick.dataset.away;
-                pick.textContent = 'Your pick: ' + team;
-            }
+            if (pick) pick.textContent = '';
         }
 
         let pendingTimers = {};

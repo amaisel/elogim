@@ -38,6 +38,7 @@ from elogim.data import (
     list_players,
     make_pick,
     set_setting,
+    snapshot_pregame_line,
     set_user_code,
     snapshot_elo,
     unlock_user,
@@ -548,6 +549,9 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
     ).fetchall()
 
     for game in games:
+        # Before the ratings move -- see snapshot_pregame_line.
+        snapshot_pregame_line(db, game)
+
         home_elo = db.execute(
             "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
         ).fetchone()["elo"]

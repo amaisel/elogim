@@ -17,6 +17,7 @@ from elogim.data import (
     init_db,
     set_current_season_week,
     set_setting,
+    snapshot_pregame_line,
 )
 from elogim.elo import update_ratings
 
@@ -82,6 +83,9 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
     ).fetchall()
 
     for game in games:
+        # Before the ratings move -- see snapshot_pregame_line.
+        snapshot_pregame_line(db, game)
+
         home_elo = db.execute(
             "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
         ).fetchone()["elo"]

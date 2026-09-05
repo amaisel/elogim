@@ -84,20 +84,40 @@
             {% endfor %}
         </div>
 
+        {# One panel, two questions a new player has: where the number under each
+           team comes from, and what their own pick is worth. Short on purpose --
+           an explainer nobody finishes reading explains nothing. #}
         <details class="scoring-info">
-            <summary>How scoring works</summary>
+            <summary>How this works</summary>
+
+            <div class="info-grid">
+            <section>
+            <h3>The model's number</h3>
             <p>
-                Each pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong> points,
-                where <em>probability</em> is how confident you were in the team that actually won, and <em>outcome</em>
-                is 1 if they won or 0 if they lost. A coin-flip 50% pick always scores <strong>0</strong>. Going all-in
-                at 100% on the winner tops out at <strong>+25</strong> &mdash; but going all-in on the loser costs
-                <strong>&minus;75</strong>. Because the penalty is squared, overconfidence is punished far harder than
-                it's rewarded: pushing your slider toward 100% only adds a little upside near the top, while being
-                wrong at that same confidence gets increasingly expensive.
+                Every team carries one number for how good it has looked so far &mdash;
+                <strong>1500 is average.</strong> Win and it rises, lose and it falls, further
+                when the result was a surprise. The gap between two teams is the line at the
+                foot of each card.
             </p>
             <p>
-                The board covers Weeks 1&ndash;18 <em>and</em> the playoffs.
+                <strong>Why it matters:</strong> the model only knows results. It has never
+                heard about an injury, a rookie's first start, or 20&nbsp;mph wind. Beating it
+                means you saw something it didn't.
             </p>
+            </section>
+            <section>
+            <h3>What your pick is worth</h3>
+            <p>
+                A pick earns <strong>25 &minus; 100 &times; (probability &minus; outcome)&sup2;</strong>
+                points. A 50% coin flip scores <strong>0</strong>. All-in on the winner tops out
+                at <strong>+25</strong>; all-in on the loser costs <strong>&minus;75</strong>.
+            </p>
+            <p>
+                Because that penalty is squared, overconfidence costs far more than it pays.
+                Weeks 1&ndash;18 and the playoffs both count.
+            </p>
+            </section>
+            </div>
         </details>
 
         <!-- Week Nav -->
@@ -143,6 +163,14 @@
                             {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
                         </div>
                         {% endif %}
+                        {# Your number is the card's headline, so it is computed before
+                           the team columns that show it -- the slider below only
+                           edits what those columns already display. has_input is the
+                           same condition the slider row uses: a live game, or a
+                           locked one you got a pick in before kickoff. #}
+                        {% set home_pct = (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 %}
+                        {% set has_input = (not game.locked) or (game.user_home_prob is not none) %}
+                        {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
                         <div class="game-matchup">
                             <!-- Away Team -->
                             <div class="team-side away
@@ -151,8 +179,11 @@
                                 style="--team-color: {{ game.away_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
                                 <div class="team-name">{{ game.away_name }}</div>
-                                <div class="team-elo">{{ game.away_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.away_prob }}%</div>
+                                {% if has_input %}
+                                <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
+                                     id="away-pct-{{ game.id }}"
+                                     style="--pick-color: {{ game.away_color }};">{{ 100 - home_pct }}%</div>
+                                {% endif %}
                             </div>
 
                             <!-- Center -->
@@ -171,17 +202,19 @@
                                 style="--team-color: {{ game.home_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
                                 <div class="team-name">{{ game.home_name }}</div>
-                                <div class="team-elo">{{ game.home_elo }} ELO</div>
-                                <div class="team-prob" style="color: var(--team-color);"><span class="prob-tag">Elo</span>{{ game.home_prob }}%</div>
+                                {% if has_input %}
+                                <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
+                                     id="home-pct-{{ game.id }}"
+                                     style="--pick-color: {{ game.home_color }};">{{ home_pct }}%</div>
+                                {% endif %}
                             </div>
                         </div>
 
-                        <!-- Probability Slider -->
-                        {% set home_pct = (game.user_home_prob * 100) | round | int if game.user_home_prob is not none else 50 %}
+                        <!-- Probability Slider: a bare control now. The numbers it
+                             moves are the headline percentages in the team columns. -->
                         {% if not game.locked %}
                         <div class="prob-slider-row" id="slider-row-{{ game.id }}">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" id="away-pct-{{ game.id }}" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}"
                                 id="slider-{{ game.id }}"
@@ -189,17 +222,14 @@
                                 aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
-                            <span class="slider-pct home" id="home-pct-{{ game.id }}" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% elif game.user_home_prob is not none %}
                         <div class="prob-slider-row">
                             <span class="slider-team">{{ game.away_team }}</span>
-                            <span class="slider-pct away" style="color: {{ game.away_color }};">{{ 100 - home_pct }}%</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}" disabled
                                 style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;">
-                            <span class="slider-pct home" style="color: {{ game.home_color }};">{{ home_pct }}%</span>
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% endif %}
@@ -245,11 +275,14 @@
 
                         <!-- Game Meta -->
                         <div class="game-meta">
+                            {# The card's one mention of the model: a single quiet line
+                               at the foot, well below your own number. Loud and gold at
+                               the top, it read as the card's headline, which is backwards
+                               -- your pick is the thing this page is about. #}
                             {% set elo_conf = game.home_prob if game.home_prob >= game.away_prob else game.away_prob %}
-                            {% set elo_spread_abs = game.spread if game.spread >= 0 else -game.spread %}
-                            <span class="elo-pick">
-                                Elo Estimate: {{ game.elo_pick }} {{ elo_conf }}%
-                                {% if elo_spread_abs > 0 %}<span class="elo-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
+                            <span class="model-line">
+                                Model: {{ game.elo_pick }} {{ elo_conf | round | int }}%
+                                {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
                             </span>
                             {% if game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
@@ -264,24 +297,16 @@
                                     </span>
                                 </span>
                             {% elif not game.completed and not game.locked %}
-                                {# The slider is live for this game, so JavaScript owns this
-                                   line from here on -- see updateSliderDisplay. Server-rendering
-                                   it and never touching it again left it contradicting the
-                                   percentages directly above it as soon as anyone dragged. #}
-                                <span class="your-pick" id="your-pick-{{ game.id }}"
-                                      data-home="{{ game.home_team }}" data-away="{{ game.away_team }}">
-                                    {%- if game.user_pick -%}
-                                        {%- set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) -%}
-                                        Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%
-                                    {%- else -%}
-                                        Use slider to set probability
-                                    {%- endif -%}
+                                {# Only the empty state needs words: once a pick exists the
+                                   coloured number above the slider names it, and a line
+                                   repeating the team read as filler. JavaScript clears this
+                                   on the first drag -- see updateSliderDisplay. #}
+                                <span class="your-pick" id="your-pick-{{ game.id }}">
+                                    {%- if not game.user_pick %}No pick yet{% endif -%}
                                 </span>
                             {% elif game.user_pick %}
-                                {% set user_conf = (game.user_home_prob * 100) if game.user_pick == game.home_team else (100 - game.user_home_prob * 100) %}
-                                <span class="your-pick">Your Pick: {{ game.user_pick }} {{ user_conf | round | int }}%</span>
                             {% else %}
-                                <span style="color: var(--text-muted);">No pick made</span>
+                                <span style="color: var(--text-muted);">No pick</span>
                             {% endif %}
                         </div>
 
@@ -381,13 +406,13 @@
                     </tbody>
                 </table>
 
-                <div class="section-title">Elo Power Rankings</div>
+                <div class="section-title">Power Rankings</div>
                 <table class="ratings-table">
                     <thead>
                         <tr>
                             <th>#</th>
                             <th>Team</th>
-                            <th>Elo</th>
+                            <th title="Elo rating: 1500 is average. See &ldquo;How this works&rdquo;.">Rating</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -519,8 +544,13 @@
             const homeVal = parseInt(slider.value);
             const awayVal = 100 - homeVal;
             slider.style.setProperty('--thumb-mix', homeVal + '%');
-            document.getElementById('away-pct-' + gameId).textContent = awayVal + '%';
-            document.getElementById('home-pct-' + gameId).textContent = homeVal + '%';
+            // Touching the slider is what makes the default a pick, so this is
+            // where the headline numbers stop reading as placeholders.
+            ['away-pct-', 'home-pct-'].forEach(function(prefix, i) {
+                const el = document.getElementById(prefix + gameId);
+                el.textContent = (i === 0 ? awayVal : homeVal) + '%';
+                el.classList.remove('is-unset');
+            });
 
             const homeProb = homeVal / 100;
             const stakesAway = document.getElementById('stakes-away-' + gameId);
@@ -528,16 +558,10 @@
             if (stakesAway) stakesAway.textContent = fmtPts(25 - 100 * Math.pow(homeProb, 2));
             if (stakesHome) stakesHome.textContent = fmtPts(25 - 100 * Math.pow(1 - homeProb, 2));
 
-            // "Your Pick" is the line people read back to check what they just
-            // did, so it has to move with the slider. The >= 50 tie-break
-            // matches make_pick exactly; anything else and the text would name
-            // a different team than the one actually stored.
+            // "No pick yet" stops being true the moment the slider moves, and
+            // nothing replaces it: the coloured numbers above are the answer.
             const pick = document.getElementById('your-pick-' + gameId);
-            if (pick) {
-                const team = homeVal >= 50 ? pick.dataset.home : pick.dataset.away;
-                pick.textContent = 'Your Pick: ' + team + ' ' +
-                                   (homeVal >= 50 ? homeVal : awayVal) + '%';
-            }
+            if (pick) pick.textContent = '';
         }
 
         let pendingTimers = {};

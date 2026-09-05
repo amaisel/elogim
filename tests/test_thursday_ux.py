@@ -110,7 +110,7 @@ def test_sync_week_does_not_store_a_built_in_elo_model(db, client):
 
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
-    assert "Elo Estimate" in body
+    assert "model " in body
 
 
 def test_stale_538_elo_rows_are_not_shown(db, client):
@@ -138,9 +138,11 @@ def test_stale_538_elo_rows_are_not_shown(db, client):
     body = client.get("/week/1").data.decode()
     assert "538 Elo" not in body
     assert "56.9" not in body
-    assert "Elo Estimate" in body
-    assert "54.6" in body
-    assert "45.4" in body
+    assert "model " in body.lower()
+    # The card names the favourite only; the underdog's share is its complement,
+    # and printing both put two model numbers on a card that leads with yours.
+    assert "Model: CIN 55%" in body
+    assert "45.4" not in body
 
 
 def test_sync_week_rejects_a_week_outside_the_season(db, client):
@@ -245,3 +247,76 @@ def test_non_admin_cannot_sync_a_specific_week(db, monkeypatch):
         resp = c.post("/sync-week/-2")
     assert resp.status_code == 403
     assert db.execute("SELECT COUNT(*) AS c FROM games").fetchone()["c"] == 0
+
+
+def test_a_card_leads_with_your_pick_not_the_model(client):
+    """Cards used to print "ELO" five times each and never define it once.
+    The model is now a labelled footnote under your own number, which is the
+    card's headline -- and the term is explained in the panel above the slate."""
+    client.post("/sync-week/1")
+    body = client.get("/week/1").data.decode()
+
+    # Raw 1500-scale ratings are off the cards; the sidebar still carries them,
+    # which is where the explainer points.
+    assert "ELO</div>" not in body
+    assert "Power Rankings" in body
+
+    # Your number leads each side of a card; the model gets one quiet line at
+    # the foot, so a card names it once rather than beside every team.
+    cards = body.count('class="game-card')
+    assert cards > 0
+    assert body.count('class="team-pick') == cards * 2
+    assert body.count('class="model-line"') == cards
+
+    # The slider is a bare control now -- it must not restate your percentage.
+    assert "slider-pct" not in body
+
+    # ...and the panel that says what any of it means.
+    assert "How this works" in body
+    assert "The model's number" in body
+    assert "Why it matters:" in body
+
+
+def test_an_untouched_card_does_not_look_like_a_coin_flip_pick(db, client):
+    """The headline percentage is the slider's position, and an untouched
+    slider sits at 50. Rendered in team colour that is indistinguishable from
+    a deliberate 50/50 -- two very different things that both score 0 -- so it
+    stays grey until a pick actually exists."""
+    client.post("/sync-week/1")
+    body = client.get("/week/1").data.decode()
+
+    # Nothing picked yet: every headline number is marked as a placeholder.
+    assert body.count('class="team-pick is-unset"') == 2
+    assert body.count('class="team-pick"') == 0
+
+    gid = db.execute(
+        "SELECT id FROM games WHERE espn_id = ?", ("401800001",)
+    ).fetchone()["id"]
+    assert client.post(
+        "/api/pick", json={"game_id": gid, "home_prob": 0.68}
+    ).status_code == 200
+
+    # Picked: both sides now carry the colour that marks a number as yours.
+    # Match the attribute, not the bare word -- the slider script names the
+    # class too, and would mask the markup regressing.
+    body = client.get("/week/1").data.decode()
+    assert 'class="team-pick is-unset"' not in body
+    assert body.count('class="team-pick"') == 2
+
+
+def test_the_page_renders_each_chrome_element_exactly_once(client):
+    """A bad edit once left the header, the scoreboard and the explainer
+    duplicated in the body. Every assertion here still passed, because they
+    all check that a string is present -- none of them could see it twice."""
+    client.post("/sync-week/1")
+    body = client.get("/week/1").data.decode()
+
+    for fragment, label in [
+        ("<header", "header"),
+        ("</header>", "header close"),
+        ('class="scoreboard-banner"', "scoreboard"),
+        ('class="scoring-info"', "explainer panel"),
+        ('action="/logout"', "sign-out form"),
+        ('class="week-nav"', "week nav"),
+    ]:
+        assert body.count(fragment) == 1, f"{label} rendered {body.count(fragment)}x"

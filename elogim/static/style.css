@@ -479,10 +479,22 @@ header.topbar {
 /* The card's headline: YOUR number, in the team's colour. This is the thing
    the page is actually about -- the model's guess is a footnote under it. */
 .team-pick {
+    color: var(--pick-color);
     font-size: 1.6rem;
     font-weight: 700;
     line-height: 1.1;
     margin-top: 6px;
+}
+
+/* No pick stored yet: the number shown is the slider's default, not a choice.
+   Team colour is what marks a number as yours, so an untouched card does not
+   get it -- otherwise a game you never opened is indistinguishable from one you
+   deliberately called a coin flip, and both score 0 for very different reasons.
+   JS drops this class on the first drag. */
+.team-pick.is-unset {
+    color: var(--text-faint);
+    font-weight: 500;
+    opacity: 0.55;
 }
 
 
@@ -521,7 +533,6 @@ header.topbar {
     font-size: 0.72rem;
     font-weight: 500;
     color: var(--text-faint);
-    cursor: help;
 }
 
 .model-line .model-spread { opacity: 0.8; }

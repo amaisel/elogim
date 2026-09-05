@@ -1,0 +1,64 @@
+# Runs the suite on both engines, because the app is developed on SQLite and
+# deployed on PostgreSQL.
+#
+# That split is what let a schema drift ship unnoticed: the frozen model line
+# reached the games CREATE TABLE and the SQLite migration but not the
+# PostgreSQL one, and since CREATE TABLE IF NOT EXISTS does nothing to a table
+# that already exists, the deployed Neon database silently went without the
+# columns while every local copy and every test run had them. Only the live
+# database could tell -- so the Postgres leg below is the one that matters.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: sqlite
+          - engine: postgres
+    name: ${{ matrix.engine }}
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install .[postgres,test]
+
+      - name: Create the scratch database
+        if: matrix.engine == 'postgres'
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -c 'CREATE DATABASE elogim_test;'
+
+      # The Postgres fixtures drop every table between tests, so this must
+      # never point at a database anyone cares about -- hence the scratch one
+      # created above, not a connection string from a secret.
+      - name: Run the suite
+        env:
+          TEST_DATABASE_URL: ${{ matrix.engine == 'postgres' && 'postgresql://postgres:postgres@localhost:5432/elogim_test' || '' }}
+        run: pytest tests/ -q

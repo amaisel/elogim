@@ -38,6 +38,18 @@ pip install pytest
 pytest tests/
 ```
 
+That runs against SQLite. The app is deployed on PostgreSQL, so run it there
+too before shipping anything that touches the schema — a scratch database,
+never a real one, since the fixtures drop every table:
+
+```bash
+createdb elogim_test
+TEST_DATABASE_URL=postgresql://localhost/elogim_test pytest tests/
+```
+
+CI runs both on every push. See DEPLOY.md for `python -m elogim.reconcile`,
+which reports what a deployed database and the code disagree about.
+
 ## Attribution and scope
 
 N4L is a private, free game among friends. It is **not affiliated with,

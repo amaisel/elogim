@@ -353,10 +353,17 @@ def submit_score():
     return redirect(url_for("index"))
 
 
-# One /sync call must stay short enough for the game-day cron, which allows
-# 90 seconds for the whole request including a cold start. A long backlog of
-# never-synced weeks is therefore pulled a few at a time across successive
-# calls rather than in one request that would run past that budget.
+# One /sync call must stay short enough for the game-day cron, which cuts the
+# connection at 30 seconds -- cron-job.org's free-tier maximum, not a number we
+# chose. (The retired GitHub Actions ping allowed 90 s; that budget left with
+# it.) A cold start alone costs 30-60 s, so a request that arrives while the
+# free instance is asleep can never finish inside the timeout: the cron windows
+# in DEPLOY.md open hours early so the wake-up happens long before kickoff,
+# and every ping that matters lands on a warm process.
+#
+# A long backlog of never-synced weeks is therefore pulled a few at a time
+# across successive calls rather than in one request that would run past the
+# 30 s a warm request actually gets.
 MAX_BACKFILL_WEEKS = 6
 
 

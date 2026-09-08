@@ -99,21 +99,52 @@ morning. Eastern is UTC-4 until the start of November and UTC-5 after it,
 which is why these windows are an hour wider at each end than any single date
 needs.
 
+Each window opens **hours before the first kickoff it covers**. That padding is
+not slack, it is the whole trick: see *Why the windows open early* below.
+
 | Day (UTC) | Window | Covers |
 |-----------|--------------|--------|
-| Thu | 16:00-23:59 | Thanksgiving afternoon games |
-| Fri | 00:00-05:59 | Thursday Night Football |
-| Fri | 16:00-23:59 | Black Friday, and Christmas when it lands on a Friday |
-| Sat | 00:00-05:59 | Friday-night finishes |
-| Sat | 16:00-23:59 | the December Saturday slates (Weeks 15-18) |
 | Sun | 00:00-05:59 | Saturday-night finishes |
-| Sun | 13:00-23:59 | London games, then the Sunday afternoon slate |
+| Sun | 08:00-23:59 | warm-up, then London games and the Sunday slate |
 | Mon | 00:00-05:59 | Sunday Night Football |
+| Mon | 19:00-23:59 | warm-up for Monday Night Football |
 | Tue | 00:00-05:59 | Monday Night Football |
+| Tue | 19:00-23:59 | warm-up for any Tuesday makeup game |
+| Wed | 00:00-03:59 | Tuesday-night finishes |
+| Wed | 19:00-23:59 | warm-up for Thursday Night Football's eve |
+| Thu | 00:00-03:59 | Wednesday-night finishes |
+| Thu | 13:00-23:59 | warm-up, then Thanksgiving afternoon games |
+| Fri | 00:00-05:59 | Thursday Night Football |
+| Fri | 13:00-23:59 | warm-up, then Black Friday and a Friday Christmas |
+| Sat | 00:00-05:59 | Friday-night finishes |
+| Sat | 13:00-23:59 | warm-up, then the December Saturday slates (Weeks 15-18) |
 
-That is ~65 hours a week, ~280 a month, comfortably inside Render's 750. It
-leaves Wednesday untouched and Tuesday clear after 06:00 — the NFL plays on
-neither — so the service still sleeps for well over half the week.
+That is ~102 hours a week, ~440 a month. Render's free allowance is 750 a
+month **shared across every free service in the workspace**, so this leaves
+roughly 300 hours of headroom — enough to absorb browser traffic and restarts.
+
+Do **not** close the gaps and ping around the clock. A 31-day month at 24/7 is
+744 hours against a 750 limit, and blowing the limit suspends *every* free
+service in the workspace until the 1st of the next month. That trades a
+five-minute sync delay for a multi-week outage.
+
+### Why the windows open early
+
+A cold start costs 30-60 seconds. cron-job.org's free tier cuts every request
+at 30 seconds and will not let you raise it. So a ping that lands on a sleeping
+instance **cannot** succeed — the only question is whether it at least wakes
+the service for the ping after it, and that is not reliable:
+
+- **Tue 2026-09-08, 22:00** — first ping 503'd, but it did trigger the wake;
+  the instance was live 65 s later and the 22:05 ping returned 200.
+- **Sun 2026-09-06, 13:00** — 26 consecutive pings over two hours never woke
+  it. The instance stayed down from 06:10 until 16:31, when ordinary browser
+  traffic finally brought it up. The whole Sunday afternoon slate went
+  un-synced, and the job disabled itself partway through (see below).
+
+Since you cannot count on the second ping, do not try. Open the window early
+enough that a wake-up failure that long still resolves before anything is at
+stake, and let the pings that matter arrive at an instance that is already up.
 
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
 23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
@@ -144,37 +175,68 @@ covers everything below.
     a tokenless GET is refused, so the URL fails closed if the token is ever
     dropped, and a crawler or a link prefetcher cannot drive a state change.
   - **Headers** — add `Authorization` with the value `Bearer <the token from
-    step a>`. A `?token=...` query string also works, but the header keeps the
-    token out of cron-job.org's dashboard and Render's access logs.
+    step a>`. The `Bearer ` prefix is **required**: `_has_sync_token` in
+    `app.py` only reads a header that starts with it, so pasting the bare token
+    leaves the header inert. Worse, it fails silently if the URL still carries
+    `?token=...` — the query string satisfies the check on its own, everything
+    looks fine, and the token keeps landing in Render's access logs, which is
+    the one thing the header exists to prevent. Use the header **and** leave
+    the query string off the URL. (Note the precedence if you ever set both:
+    the query string wins, so a stale `?token=` will out-vote a correct
+    header and break the sync the moment you rotate.)
   - **Schedule** — custom: the days and hours of **job 1** from the table in
     step d, minutes every 5 (`0,5,10,…,55`).
+  - **Timeout** — 30 s, which is the free-tier maximum and cannot be raised.
+    Plan around it rather than against it; see *Why the windows open early*.
   - **Notifications** — turn on failure notifications. `/sync` answers 500 when
     it cannot reach ESPN, so the cron doubles as an alarm on a broken sync.
+    **Also turn on the notification for the job being disabled.** cron-job.org
+    disables a job automatically after 25 consecutive failures, and a sleeping
+    free instance can produce 25 failures in about two hours. That is exactly
+    how the Sunday 2026-09-06 slate was lost: the job switched itself off at
+    15:05 with the window open until 23:59, and nothing said so. This alert is
+    the difference between a five-minute blip and a silently dead afternoon.
 
-**d. Repeat for jobs 2 and 3.** A cron schedule is a cross-product of the days
+**d. Repeat for jobs 2 to 5.** A cron schedule is a cross-product of the days
 and the hours you tick, so one job cannot hold a different window on different
-days. These three are exactly the windows above, grouped by the window they
+days. These five are exactly the windows above, grouped by the window they
 share:
 
 | Job | Days (UTC) | Hours (UTC) | Covers |
 |---|---|---|---|
-| 1 | Thu, Fri, Sat | 16:00-23:59 | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
+| 1 | Thu, Fri, Sat | 13:00-23:59 | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
 | 2 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
-| 3 | Sun | 13:00-23:59 | London games, then the Sunday afternoon slate |
+| 3 | Sun | 08:00-23:59 | London games, then the Sunday afternoon slate |
+| 4 | Mon, Tue, Wed | 19:00-23:59 | the run-up to Monday night, and midweek makeups |
+| 5 | Wed, Thu | 00:00-03:59 | Tuesday- and Wednesday-night finishes |
 
 As cron expressions, for a service that takes them (`0` = Sunday):
 
 ```
-*/5 16-23 * * 4,5,6
+*/5 13-23 * * 4,5,6
 */5 0-5   * * 5,6,0,1,2
-*/5 13-23 * * 0
+*/5 8-23  * * 0
+*/5 19-23 * * 1,2,3
+*/5 0-3   * * 3,4
 ```
 
-**e. Check it works.** Fire one job by hand (*Test run*, or wait for the next
-firing) and read the response body: a working sync answers with JSON
-containing `"ok"`. A 405, or a redirect to `/login`, means the token is not
-reaching the endpoint. Free-tier cold starts take 30-60 s, so allow a generous
-timeout before concluding anything is wrong.
+Jobs 2 and 5 are the two that never need their own warm-up: every window they
+open is preceded by an evening window on the day before, so the instance is
+already awake when midnight comes round.
+
+**e. Check it works.** Turn on *Save responses* first — without it a failure
+leaves you nothing but a status line, which is most of why the 2026-09-06
+outage took a log dig to reconstruct. Then fire one job by hand (*Test run*,
+or wait for the next firing) and read the response body: a working sync
+answers with JSON containing `"ok"`. A 405, or a redirect to `/login`, means
+the token is not reaching the endpoint — check the `Bearer ` prefix in step c.
+
+A 503 that comes back in well under a second is not a broken sync: it is
+Render's router turning away a request for a sleeping instance. Test-run it
+again a minute later and it should answer 200. If it still 503s after several
+minutes, the instance is refusing to wake and only browser traffic or a manual
+deploy will bring it back — that is the failure the early windows exist to keep
+away from kickoff, not something a longer timeout would have fixed.
 
 The repo keeps a second smoke test for this: the **Sync scores now** workflow
 in GitHub Actions (`.github/workflows/sync-ping.yml`, manual trigger only). It

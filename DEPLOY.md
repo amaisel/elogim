@@ -141,6 +141,8 @@ the service for the ping after it, and that is not reliable:
   it. The instance stayed down from 06:10 until 16:31, when ordinary browser
   traffic finally brought it up. The whole Sunday afternoon slate went
   un-synced, and the job disabled itself partway through (see below).
+- **Thu 2026-09-10, 13:00** — the same two hours again, and this time with
+  the response headers saved. See below.
 
 Since you cannot count on the second ping, do not try. Open the window early
 enough that a wake-up failure that long still resolves before anything is at
@@ -148,6 +150,69 @@ stake, and let the pings that matter arrive at an instance that is already up.
 
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
 23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
+
+### There are two different 503s, and only one is a cold start
+
+Turning on *Save responses* paid for itself on 2026-09-10. Every one of that
+afternoon's 26 failures carried the same header:
+
+```
+x-render-routing: hibernate-wake-error
+```
+
+That is not a cold start that ran out of clock. `hibernate-wake` is the router
+holding your request while the instance boots; `hibernate-wake-error` is the
+router giving up on the wake itself. The tell is the timing: these answered in
+440-1000 ms, far too fast to be 30 seconds of anything, and Render's log for
+the service is **completely empty** from the 04:10 shutdown to 15:15 — across
+all 26 pings no container was ever started. Nothing about the app was involved.
+It cannot be fixed in the app, and re-deploying will not clear it.
+
+So read the saved header before theorising:
+
+| Header | What happened | What to do |
+|---|---|---|
+| `x-render-routing: dynamic` | request reached the app | it is an app problem — read the body |
+| `hibernate-wake` | instance was booting, 30 s ran out | normal; the sacrificial first ping |
+| `hibernate-wake-error` | Render could not wake the instance at all | nothing app-side; see below |
+
+The wake outage ends on its own, and the recorded ones ran long: 2026-09-06
+went at least 3 h 31 m (until browser traffic landed), 2026-09-10 at least
+2 h 15 m (until a manual request at 15:15 woke it in ~30 s and the 15:20 sync
+returned 200 in 1.6 s). Both were ended by an *outside* request rather than by
+the cron, so the true length of each is unknown — they may have gone on longer.
+
+### Opening early does not stop the job killing itself
+
+This is the part 2026-09-10 made clear. Opening the window hours early works
+exactly as intended for the pings that matter: nothing was at stake at 13:00
+on a Thursday, and the Thursday-night kickoff was still nine hours out. It does
+nothing at all about the **25-consecutive-failure auto-disable**, because the
+warm-up leg fires every five minutes just like the live leg does. 25 failures
+at 5-minute spacing is 2 h 05 m, which is shorter than either wake outage on
+record. So a long enough outage during the warm-up hours will reliably switch
+the job off — and it stays off for the live hours, which is the actual damage.
+On 2026-09-10 the job disabled itself at 15:05 with the window open to 23:59.
+
+The lever is the ping interval on the warm-up leg, and it is nearly free:
+
+- Warm-up hours do not need five-minute scores. They need the process awake.
+- Render hibernates after **15 idle minutes**, so anything under 15 works.
+  **10 minutes** is the sensible floor to leave room for scheduler jitter —
+  15 sits exactly on the boundary and will sometimes lose the race.
+- At 10-minute spacing the auto-disable takes 4 h 10 m instead of 2 h 05 m,
+  which covers both outages on record.
+
+Splitting each window into a 10-minute warm-up job and a 5-minute live job
+doubles the job count (cron-job.org's free tier has room). Setting *every* leg
+to 10 minutes is simpler and costs only score freshness during games — and
+`_sync_if_stale` already refreshes on page load at the 10-minute mark anyway,
+so anyone actually watching the board pulls fresh scores regardless.
+
+None of this is a fix, only a longer fuse. The fix is to stop hibernating:
+Render's Starter tier does not sleep, so there is no wake to fail and no
+failure spiral to survive. Until then, the disable-notification is what keeps
+an outage to one afternoon instead of one season.
 
 ### Setting up cron-job.org from scratch
 
@@ -196,6 +261,11 @@ covers everything below.
     how the Sunday 2026-09-06 slate was lost: the job switched itself off at
     15:05 with the window open until 23:59, and nothing said so. This alert is
     the difference between a five-minute blip and a silently dead afternoon.
+    It is also the only thing that caught the identical 2026-09-10 recurrence
+    — same job, same 15:05, same open window. Re-enabling is a toggle in the
+    dashboard, but nothing re-enables it for you — and the toggle alone is not
+    proof of anything, because the next ping may still land on a hibernating
+    instance. Watch one run go green before you call it fixed.
 
 **d. Repeat for jobs 2 to 5.** A cron schedule is a cross-product of the days
 and the hours you tick, so one job cannot hold a different window on different

@@ -105,7 +105,7 @@ not slack, it is the whole trick: see *Why the windows open early* below.
 | Day (UTC) | Window | Ping | Covers |
 |-----------|--------------|------|--------|
 | Sun | 00:00-05:59 | 5 min | Saturday-night finishes |
-| Sun | 08:00-12:59 | 10 min | warm-up |
+| Sun | 06:00-12:59 | 10 min | keep-awake, then warm-up |
 | Sun | 13:00-23:59 | 5 min | London games, then the Sunday slate |
 | Mon | 00:00-05:59 | 5 min | Sunday Night Football |
 | Mon | 19:00-23:59 | 10 min | warm-up for Monday Night Football |
@@ -114,22 +114,27 @@ not slack, it is the whole trick: see *Why the windows open early* below.
 | Wed | 00:00-03:59 | 5 min | Tuesday-night finishes |
 | Wed | 19:00-23:59 | 10 min | warm-up for Thursday Night Football's eve |
 | Thu | 00:00-03:59 | 5 min | Wednesday-night finishes |
-| Thu | 13:00-15:59 | 10 min | warm-up |
+| Thu | 04:00-15:59 | 10 min | keep-awake, then warm-up |
 | Thu | 16:00-23:59 | 5 min | Thanksgiving afternoon games |
 | Fri | 00:00-05:59 | 5 min | Thursday Night Football |
-| Fri | 13:00-15:59 | 10 min | warm-up |
+| Fri | 06:00-15:59 | 10 min | keep-awake, then warm-up |
 | Fri | 16:00-23:59 | 5 min | Black Friday and a Friday Christmas |
 | Sat | 00:00-05:59 | 5 min | Friday-night finishes |
-| Sat | 13:00-15:59 | 10 min | warm-up |
+| Sat | 06:00-15:59 | 10 min | keep-awake, then warm-up |
 | Sat | 16:00-23:59 | 5 min | the December Saturday slates (Weeks 15-18) |
 
-The hours are unchanged from the original five-window layout, so the
-instance-hour cost below is unchanged too. Only the spacing differs, and only
-on the warm-up legs — see *Opening early does not stop the job killing itself*.
+Thursday through Sunday there are no gaps at all: the instance is awake
+continuously from Wed 19:00 to Mon 05:59. That is deliberate, and it is the
+only thing that actually prevents a cold open — see *Why the warm-up leg
+cannot warm anything* below.
 
-That is ~102 hours a week, ~440 a month. Render's free allowance is 750 a
+That is ~127 hours a week, ~550 a month. Render's free allowance is 750 a
 month **shared across every free service in the workspace**, so this leaves
-roughly 300 hours of headroom — enough to absorb browser traffic and restarts.
+roughly 200 hours of headroom. Check the other free services in the workspace
+before spending any more of it: as of 2026-09-11 `baisball` was the only other
+one, and it is password-gated and effectively idle apart from one daily deploy,
+so call it ~30 hours a month. That is the whole basis for the 200 being safe —
+if another free service appears, this budget is wrong.
 
 Do **not** close the gaps and ping around the clock. A 31-day month at 24/7 is
 744 hours against a 750 limit, and blowing the limit suspends *every* free
@@ -238,6 +243,46 @@ wake to fail and no failure spiral to survive. Until then, the
 disable-notification is what keeps an outage to one afternoon instead of one
 season.
 
+### Why the warm-up leg cannot warm anything
+
+Three cold opens, three failures, none of them ended by the cron:
+
+| Window opened | Outage | Ended by |
+|---|---|---|
+| Sun 2026-09-06 13:00 | ≥3 h 31 m | browser traffic at 16:31 |
+| Thu 2026-09-10 13:00 | ≥2 h 15 m | a manual request at 15:15 |
+| Fri 2026-09-11 13:00 | ~1 h 35 m | a manual request at ~14:35 |
+
+That is the whole design assumption falsified. "Open the window early so the
+sacrificial ping wakes the instance for the ones that matter" only works if a
+ping can wake it. These get `hibernate-wake-error` in 400-1000 ms and no
+container is ever started, however many of them you send. A held request from
+a browser does wake it; a cron ping never has. Why the two differ is
+Render-side and not visible from the dashboard.
+
+It is *not* a Cloudflare edge problem — worth recording, because it looks like
+one. Every cron ping routes through Paris (`CF-RAY: ...-CDG`), so a broken edge
+is the obvious theory. It is wrong: the successful pings come through the same
+CDG edge. Warm instance, 200 from CDG; hibernating instance, wake-error from
+CDG. The edge is not the variable.
+
+So the padding hours are not a warm-up in any meaningful sense — they are just
+where the failures are cheapest. **The only thing that prevents a cold open is
+never going to sleep in the first place**, which is why the Thu-Sun windows
+were joined up on 2026-09-11 into one continuous stretch from Wed 19:00 to
+Mon 05:59. Across those four days no wake is ever needed, so there is no wake
+to fail. They cover Thursday Night Football, the whole Sunday slate, Sunday
+Night Football, the December Saturday slates, Thanksgiving and Black Friday.
+
+Mon, Tue and Wed still open cold at 19:00, and deliberately so: closing those
+three gaps as well means 24/7, which is ~730 hours against a 750 cap that
+another service is also drawing on. The exposure is understood and ranked
+last — each of those evenings is warm-up for a kickoff after midnight UTC, so
+an outage of the length seen so far has hours to clear before anything is at
+stake. **Monday is the one to watch**, because Monday Night Football sits
+behind it; if a Monday outage ever runs past 23:59, pull that window's opening
+back from 19:00 to 15:00 (~4 hours a week) rather than closing the gap.
+
 ### Setting up cron-job.org from scratch
 
 [cron-job.org](https://cron-job.org) is the recommendation because it is free,
@@ -292,17 +337,18 @@ covers everything below.
     proof of anything, because the next ping may still land on a hibernating
     instance. Watch one run go green before you call it fixed.
 
-**d. Repeat for jobs 2 to 7.** A cron schedule is a cross-product of the days
+**d. Repeat for jobs 2 to 8.** A cron schedule is a cross-product of the days
 and the hours you tick, so one job cannot hold a different window on different
-days. These seven are exactly the windows above, grouped by the window they
+days. These eight are exactly the windows above, grouped by the window they
 share:
 
 | Job | Days (UTC) | Hours (UTC) | Ping | Covers |
 |---|---|---|---|---|
+| 0 | Thu, Fri, Sat | 04:00-12:59 | 10 min | keep-awake |
 | 1 | Thu, Fri, Sat | 13:00-15:59 | 10 min | warm-up |
 | 2 | Thu, Fri, Sat | 16:00-23:59 | 5 min | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
 | 3 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | 5 min | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
-| 4 | Sun | 08:00-12:59 | 10 min | warm-up |
+| 4 | Sun | 06:00-12:59 | 10 min | keep-awake, then warm-up |
 | 5 | Sun | 13:00-23:59 | 5 min | London games, then the Sunday afternoon slate |
 | 6 | Mon, Tue, Wed | 19:00-23:59 | 10 min | the run-up to Monday night, and midweek makeups |
 | 7 | Wed, Thu | 00:00-03:59 | 5 min | Tuesday- and Wednesday-night finishes |
@@ -310,19 +356,26 @@ share:
 As cron expressions, for a service that takes them (`0` = Sunday):
 
 ```
+*/10 4-12  * * 4,5,6
 */10 13-15 * * 4,5,6
 */5  16-23 * * 4,5,6
 */5  0-5   * * 5,6,0,1,2
-*/10 8-12  * * 0
+*/10 6-12  * * 0
 */5  13-23 * * 0
 */10 19-23 * * 1,2,3
 */5  0-3   * * 3,4
 ```
 
-Jobs 3 and 7 are the two that never need their own warm-up: every window they
-open is preceded by an evening window on the day before, so the instance is
-already awake when midnight comes round. That is also why they are 5-minute
-legs with no 10-minute sibling — they never meet a hibernating instance.
+Job 0 is the keep-awake leg. On Fri and Sat its 04:00-05:59 hours overlap the
+overnight leg, which is deliberate and free: those hours are already awake, so
+the duplicate pings cost no instance time and let one job cover Thursday's
+04:00 start (the late leg ends at 03:55) and Fri/Sat's 06:00 start in a single
+cross-product.
+
+Jobs 3 and 7 never need their own warm-up: every window they open is preceded
+by a window on the day before, so the instance is already awake when midnight
+comes round. That is also why they are 5-minute legs with no 10-minute
+sibling — they never meet a hibernating instance.
 
 Job 6 has no live sibling either, for the opposite reason: every Mon/Tue/Wed
 evening kickoff lands after midnight UTC, inside job 3's window. The whole

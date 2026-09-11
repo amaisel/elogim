@@ -102,22 +102,30 @@ needs.
 Each window opens **hours before the first kickoff it covers**. That padding is
 not slack, it is the whole trick: see *Why the windows open early* below.
 
-| Day (UTC) | Window | Covers |
-|-----------|--------------|--------|
-| Sun | 00:00-05:59 | Saturday-night finishes |
-| Sun | 08:00-23:59 | warm-up, then London games and the Sunday slate |
-| Mon | 00:00-05:59 | Sunday Night Football |
-| Mon | 19:00-23:59 | warm-up for Monday Night Football |
-| Tue | 00:00-05:59 | Monday Night Football |
-| Tue | 19:00-23:59 | warm-up for any Tuesday makeup game |
-| Wed | 00:00-03:59 | Tuesday-night finishes |
-| Wed | 19:00-23:59 | warm-up for Thursday Night Football's eve |
-| Thu | 00:00-03:59 | Wednesday-night finishes |
-| Thu | 13:00-23:59 | warm-up, then Thanksgiving afternoon games |
-| Fri | 00:00-05:59 | Thursday Night Football |
-| Fri | 13:00-23:59 | warm-up, then Black Friday and a Friday Christmas |
-| Sat | 00:00-05:59 | Friday-night finishes |
-| Sat | 13:00-23:59 | warm-up, then the December Saturday slates (Weeks 15-18) |
+| Day (UTC) | Window | Ping | Covers |
+|-----------|--------------|------|--------|
+| Sun | 00:00-05:59 | 5 min | Saturday-night finishes |
+| Sun | 08:00-12:59 | 10 min | warm-up |
+| Sun | 13:00-23:59 | 5 min | London games, then the Sunday slate |
+| Mon | 00:00-05:59 | 5 min | Sunday Night Football |
+| Mon | 19:00-23:59 | 10 min | warm-up for Monday Night Football |
+| Tue | 00:00-05:59 | 5 min | Monday Night Football |
+| Tue | 19:00-23:59 | 10 min | warm-up for any Tuesday makeup game |
+| Wed | 00:00-03:59 | 5 min | Tuesday-night finishes |
+| Wed | 19:00-23:59 | 10 min | warm-up for Thursday Night Football's eve |
+| Thu | 00:00-03:59 | 5 min | Wednesday-night finishes |
+| Thu | 13:00-15:59 | 10 min | warm-up |
+| Thu | 16:00-23:59 | 5 min | Thanksgiving afternoon games |
+| Fri | 00:00-05:59 | 5 min | Thursday Night Football |
+| Fri | 13:00-15:59 | 10 min | warm-up |
+| Fri | 16:00-23:59 | 5 min | Black Friday and a Friday Christmas |
+| Sat | 00:00-05:59 | 5 min | Friday-night finishes |
+| Sat | 13:00-15:59 | 10 min | warm-up |
+| Sat | 16:00-23:59 | 5 min | the December Saturday slates (Weeks 15-18) |
+
+The hours are unchanged from the original five-window layout, so the
+instance-hour cost below is unchanged too. Only the spacing differs, and only
+on the warm-up legs — see *Opening early does not stop the job killing itself*.
 
 That is ~102 hours a week, ~440 a month. Render's free allowance is 750 a
 month **shared across every free service in the workspace**, so this leaves
@@ -194,25 +202,41 @@ record. So a long enough outage during the warm-up hours will reliably switch
 the job off — and it stays off for the live hours, which is the actual damage.
 On 2026-09-10 the job disabled itself at 15:05 with the window open to 23:59.
 
-The lever is the ping interval on the warm-up leg, and it is nearly free:
+So on 2026-09-11 every mixed window was **split into two jobs**: a warm-up leg
+on 10-minute spacing and a live leg on 5. The hours did not move. Two things
+come out of that, and the second matters more than the first.
 
-- Warm-up hours do not need five-minute scores. They need the process awake.
-- Render hibernates after **15 idle minutes**, so anything under 15 works.
-  **10 minutes** is the sensible floor to leave room for scheduler jitter —
-  15 sits exactly on the boundary and will sometimes lose the race.
-- At 10-minute spacing the auto-disable takes 4 h 10 m instead of 2 h 05 m,
-  which covers both outages on record.
+**The fuse is twice as long.** Warm-up hours need the process awake, not
+five-minute scores. Render hibernates after **15 idle minutes**, so anything
+under 15 keeps it up; 10 is the floor worth using, because 15 sits exactly on
+the boundary and will sometimes lose the race to scheduler jitter. At
+10-minute spacing 25 failures takes 4 h 10 m instead of 2 h 05 m.
 
-Splitting each window into a 10-minute warm-up job and a 5-minute live job
-doubles the job count (cron-job.org's free tier has room). Setting *every* leg
-to 10 minutes is simpler and costs only score freshness during games — and
-`_sync_if_stale` already refreshes on page load at the 10-minute mark anyway,
-so anyone actually watching the board pulls fresh scores regardless.
+**The blast radius is now one leg, not the whole day.** This is the real win.
+Each job counts its own failures, so a warm-up leg that kills itself no longer
+takes the live hours with it — the live leg is a separate job that still fires
+on schedule. Under the old single-job layout, 13:00 killing itself at 15:05
+silenced everything through 23:59. Under the split, the same outage costs the
+warm-up hours and the afternoon still syncs.
 
-None of this is a fix, only a longer fuse. The fix is to stop hibernating:
-Render's Starter tier does not sleep, so there is no wake to fail and no
-failure spiral to survive. Until then, the disable-notification is what keeps
-an outage to one afternoon instead of one season.
+How much each leg can actually absorb in one day:
+
+| Leg | Pings in window | Can it self-disable in one day? |
+|---|---|---|
+| Thu/Fri/Sat warm-up 13:00-15:59 | 18 | **No** — the window ends first |
+| Sun warm-up 08:00-12:59 | 30 | Yes, at ~12:10 — but the 13:00 live leg is untouched |
+| Mon/Tue/Wed warm-up 19:00-23:59 | 30 | Yes, at ~23:10 — but the overnight leg is untouched |
+| Live legs (5 min) | 96-132 | Only if a wake outage outlives the whole warm-up leg |
+
+The live legs are the ones that would hurt, and they are also the ones least
+exposed: each opens onto an instance its warm-up leg has been pinging for
+three to five hours, so it should never meet a cold start at all.
+
+None of this is a fix, only a longer fuse and a smaller blast radius. The fix
+is to stop hibernating: Render's Starter tier does not sleep, so there is no
+wake to fail and no failure spiral to survive. Until then, the
+disable-notification is what keeps an outage to one afternoon instead of one
+season.
 
 ### Setting up cron-job.org from scratch
 
@@ -250,7 +274,8 @@ covers everything below.
     the query string wins, so a stale `?token=` will out-vote a correct
     header and break the sync the moment you rotate.)
   - **Schedule** — custom: the days and hours of **job 1** from the table in
-    step d, minutes every 5 (`0,5,10,…,55`).
+    step d, with that row's minute list — every 5 (`0,5,10,…,55`) on a live
+    leg, every 10 (`0,10,…,50`) on a warm-up leg.
   - **Timeout** — 30 s, which is the free-tier maximum and cannot be raised.
     Plan around it rather than against it; see *Why the windows open early*.
   - **Notifications** — turn on failure notifications. `/sync` answers 500 when
@@ -267,32 +292,48 @@ covers everything below.
     proof of anything, because the next ping may still land on a hibernating
     instance. Watch one run go green before you call it fixed.
 
-**d. Repeat for jobs 2 to 5.** A cron schedule is a cross-product of the days
+**d. Repeat for jobs 2 to 7.** A cron schedule is a cross-product of the days
 and the hours you tick, so one job cannot hold a different window on different
-days. These five are exactly the windows above, grouped by the window they
+days. These seven are exactly the windows above, grouped by the window they
 share:
 
-| Job | Days (UTC) | Hours (UTC) | Covers |
-|---|---|---|---|
-| 1 | Thu, Fri, Sat | 13:00-23:59 | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
-| 2 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
-| 3 | Sun | 08:00-23:59 | London games, then the Sunday afternoon slate |
-| 4 | Mon, Tue, Wed | 19:00-23:59 | the run-up to Monday night, and midweek makeups |
-| 5 | Wed, Thu | 00:00-03:59 | Tuesday- and Wednesday-night finishes |
+| Job | Days (UTC) | Hours (UTC) | Ping | Covers |
+|---|---|---|---|---|
+| 1 | Thu, Fri, Sat | 13:00-15:59 | 10 min | warm-up |
+| 2 | Thu, Fri, Sat | 16:00-23:59 | 5 min | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
+| 3 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | 5 min | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
+| 4 | Sun | 08:00-12:59 | 10 min | warm-up |
+| 5 | Sun | 13:00-23:59 | 5 min | London games, then the Sunday afternoon slate |
+| 6 | Mon, Tue, Wed | 19:00-23:59 | 10 min | the run-up to Monday night, and midweek makeups |
+| 7 | Wed, Thu | 00:00-03:59 | 5 min | Tuesday- and Wednesday-night finishes |
 
 As cron expressions, for a service that takes them (`0` = Sunday):
 
 ```
-*/5 13-23 * * 4,5,6
-*/5 0-5   * * 5,6,0,1,2
-*/5 8-23  * * 0
-*/5 19-23 * * 1,2,3
-*/5 0-3   * * 3,4
+*/10 13-15 * * 4,5,6
+*/5  16-23 * * 4,5,6
+*/5  0-5   * * 5,6,0,1,2
+*/10 8-12  * * 0
+*/5  13-23 * * 0
+*/10 19-23 * * 1,2,3
+*/5  0-3   * * 3,4
 ```
 
-Jobs 2 and 5 are the two that never need their own warm-up: every window they
+Jobs 3 and 7 are the two that never need their own warm-up: every window they
 open is preceded by an evening window on the day before, so the instance is
-already awake when midnight comes round.
+already awake when midnight comes round. That is also why they are 5-minute
+legs with no 10-minute sibling — they never meet a hibernating instance.
+
+Job 6 has no live sibling either, for the opposite reason: every Mon/Tue/Wed
+evening kickoff lands after midnight UTC, inside job 3's window. The whole
+19:00-23:59 stretch is warm-up, so all of it runs at 10 minutes.
+
+The split points are set so no kickoff can ever land on a 10-minute leg. The
+earliest Sunday kickoff is the London 09:30 Eastern slot (13:30 UTC), so
+Sunday goes live at 13:00. The earliest Thu/Fri/Sat kickoff is 12:30 Eastern,
+which is 17:30 UTC in November and December when those slates actually happen,
+so those days go live at 16:00 — an hour and a half of margin, and still
+correct if one ever lands during EDT.
 
 **e. Check it works.** Turn on *Save responses* first — without it a failure
 leaves you nothing but a status line, which is most of why the 2026-09-06

@@ -8,6 +8,7 @@
 
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -37,13 +38,25 @@ def db(tmp_path, monkeypatch):
     conn.close()
 
 
+# Picks lock from the kickoff timestamp at request time, and a locked card with
+# no pick on it renders without the slider at all (see has_input in
+# index.html). So an opener whose kickoff is in the past drops the very markup
+# the card tests below assert on.
+#
+# This was the literal "2026-09-11T00:20Z". It passed for as long as that
+# moment was in the future and then failed permanently the instant it was not
+# -- green on the 16:14 run of 2026-09-10 and red on the 00:49 run of
+# 2026-09-11, with no code change in between. Anchor it to the clock instead,
+# once, so every run gets an opener that is still upcoming.
+KICKOFF = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%MZ")
+
 WEEK_ONE_OPENER = {
     "espn_id": "401800001",
     "home_team": "HOU",
     "away_team": "LV",
     "home_score": None,
     "away_score": None,
-    "kickoff": "2026-09-11T00:20Z",
+    "kickoff": KICKOFF,
     "status": "STATUS_SCHEDULED",
     "neutral": False,
     "season_type": 2,
@@ -169,7 +182,7 @@ def test_kickoff_carries_an_iso_utc_timestamp_for_the_browser(db, client):
     client.post("/sync-week/1")
     body = client.get("/week/1").data.decode()
 
-    assert 'data-kickoff="2026-09-11T00:20Z"' in body
+    assert f'data-kickoff="{KICKOFF}"' in body
     assert "UTC" in body
 
 

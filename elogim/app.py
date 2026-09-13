@@ -320,8 +320,14 @@ def view_season(season_year):
 
 @app.route("/pick", methods=["POST"])
 def submit_pick():
-    game_id = int(request.form["game_id"])
-    home_prob = float(request.form["home_prob"])
+    # Parsed defensively: a missing or non-numeric field is a bad request, not
+    # a server error. Unguarded, "game_id=abc" raised ValueError out of the
+    # view and answered 500.
+    try:
+        game_id = int(request.form["game_id"])
+        home_prob = float(request.form["home_prob"])
+    except (KeyError, ValueError):
+        return jsonify({"error": "game_id and home_prob are required"}), 400
     try:
         make_pick(g.db, g.user["id"], game_id, home_prob)
     except ValueError as e:
@@ -331,9 +337,20 @@ def submit_pick():
 
 @app.route("/api/pick", methods=["POST"])
 def api_pick():
+    # get_json() still answers 415 for a body that is not JSON at all; what is
+    # caught here is JSON that is missing a field or carrying the wrong type,
+    # which used to raise KeyError out of the view and answer 500. The page
+    # reports a 500 as "Failed to save pick" and keeps the unsaved marker, so
+    # the player is told the truth either way -- but the log said the server
+    # broke when the request was simply incomplete.
     data = request.get_json()
     try:
-        make_pick(g.db, g.user["id"], data["game_id"], float(data["home_prob"]))
+        game_id = int(data["game_id"])
+        home_prob = float(data["home_prob"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "game_id and home_prob are required"}), 400
+    try:
+        make_pick(g.db, g.user["id"], game_id, home_prob)
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

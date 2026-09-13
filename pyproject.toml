@@ -13,6 +13,10 @@ dependencies = [
 deploy = ["gunicorn>=21"]
 postgres = ["psycopg[binary]>=3.1"]
 test = ["pytest>=8"]
+# The browser suite under tests/e2e. Kept out of `test` so the engine matrix
+# installs neither Playwright nor a browser: without them tests/e2e/conftest.py
+# ignores the whole package, and `pytest tests/` stays green and fast.
+e2e = ["playwright>=1.45"]
 
 [build-system]
 requires = ["setuptools>=68"]

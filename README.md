@@ -47,8 +47,31 @@ createdb elogim_test
 TEST_DATABASE_URL=postgresql://localhost/elogim_test pytest tests/
 ```
 
-CI runs both on every push. See DEPLOY.md for `python -m elogim.reconcile`,
-which reports what a deployed database and the code disagree about.
+The pick slider, the save-and-retry, the sync button and the phone layout are
+only testable in a browser, so those live in `tests/e2e` and need Playwright:
+
+```bash
+pip install .[e2e]
+playwright install chromium
+pytest tests/e2e
+```
+
+Without Playwright installed that directory ignores itself, so a plain
+`pytest tests/` stays green — and stays fast.
+
+One test is deliberately *not* run by default: `tests/test_espn_contract.py`
+makes a real call to ESPN and checks the response still has the fields
+`elogim/espn.py` reads. Everything else stubs ESPN, which means a field ESPN
+renames would leave the whole suite green and the live site silently not
+syncing. Run it when a sync looks wrong:
+
+```bash
+ELOGIM_LIVE_ESPN=1 pytest tests/test_espn_contract.py
+```
+
+CI runs the SQLite and PostgreSQL legs plus the browser suite on every push.
+See DEPLOY.md for `python -m elogim.reconcile`, which reports what a deployed
+database and the code disagree about.
 
 ## Attribution and scope
 

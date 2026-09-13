@@ -157,6 +157,40 @@ def test_every_page_can_be_added_to_a_home_screen(page):
         )
 
 
+def test_the_pane_switch_announces_as_two_views(client):
+    """It shows and hides two panes, so it is a tablist -- not two toggle
+    buttons, which is what aria-pressed would have announced."""
+    body = _slate(client)
+
+    assert 'role="tablist"' in body
+    assert body.count('role="tab"') == 2
+    assert body.count('role="tabpanel"') == 2
+    assert 'aria-controls="pane-picks"' in body
+    assert 'aria-labelledby="tab-picks"' in body
+    # aria-pressed would contradict aria-selected on the same control.
+    assert "aria-pressed" not in body
+
+
+def test_the_toast_is_announced_not_only_shown():
+    """It is the only confirmation that a pick reached the server. Without a
+    live region a screen-reader user gets silence and no way to tell a saved
+    pick from a lost one."""
+    script = (TEMPLATES / "index.html").read_text()
+
+    assert "'role', 'status'" in script
+    assert "'aria-live', 'polite'" in script
+
+
+def test_the_jump_respects_a_request_for_less_motion():
+    """The stylesheet drops every transition under prefers-reduced-motion
+    (style.css). A jump that then flings the page down the slate breaks the
+    same promise in JavaScript."""
+    script = (TEMPLATES / "index.html").read_text()
+
+    assert "prefers-reduced-motion" in script
+    assert "behavior: calm ? 'auto' : 'smooth'" in script
+
+
 def test_the_manifest_names_icons_that_exist():
     manifest = json.loads((STATIC / "manifest.webmanifest").read_text())
     assert manifest["icons"], "a manifest with no icons is not installable"

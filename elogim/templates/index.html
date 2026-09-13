@@ -132,9 +132,11 @@
            at the top of the screen. One .week-nav, shown in both layouts: a
            second copy for mobile would be a second thing to keep in step. #}
         <div class="sticky-bar">
-            <nav class="pane-tabs" aria-label="Section">
-                <button type="button" class="pane-tab active" data-pane="picks" aria-pressed="true">Picks</button>
-                <button type="button" class="pane-tab" data-pane="standings" aria-pressed="false">Standings</button>
+            <nav class="pane-tabs" role="tablist" aria-label="Section">
+                <button type="button" class="pane-tab active" id="tab-picks" role="tab"
+                        data-pane="picks" aria-selected="true" aria-controls="pane-picks">Picks</button>
+                <button type="button" class="pane-tab" id="tab-standings" role="tab"
+                        data-pane="standings" aria-selected="false" aria-controls="pane-standings">Standings</button>
             </nav>
 
             <!-- Week Nav -->
@@ -161,7 +163,7 @@
 
         <div class="main-grid">
             <!-- Games Column -->
-            <div id="pane-picks">
+            <div id="pane-picks" role="tabpanel" aria-labelledby="tab-picks">
                 {# Both counts come off the slate already in hand: an open game
                    is one that has not kicked off, and a picked one carries a
                    stored team. JavaScript keeps the number honest as you go. #}
@@ -399,7 +401,7 @@
             </div>
 
             <!-- Sidebar -->
-            <div id="pane-standings">
+            <div id="pane-standings" role="tabpanel" aria-labelledby="tab-standings">
                 <div class="section-title">
                     Leaderboard
                 </div>
@@ -558,6 +560,12 @@
             if (!el) {
                 el = document.createElement('div');
                 el.id = 'toast';
+                // The only confirmation that a pick reached the server, so it
+                // has to be announced rather than merely shown. polite, not
+                // assertive: it should follow what the player is doing, not
+                // interrupt it mid-drag.
+                el.setAttribute('role', 'status');
+                el.setAttribute('aria-live', 'polite');
                 document.body.appendChild(el);
             }
             el.textContent = message;
@@ -626,7 +634,11 @@
                 showToast('Every open game is picked');
                 return;
             }
-            card.scrollIntoView({behavior: 'smooth', block: 'center'});
+            // The stylesheet drops every transition under prefers-reduced-motion;
+            // a page that then flings itself down the slate is the same promise
+            // broken in JavaScript.
+            const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            card.scrollIntoView({behavior: calm ? 'auto' : 'smooth', block: 'center'});
         }
 
         function submitProb(gameId) {
@@ -765,7 +777,7 @@
                 tabs.forEach(function (t) {
                     const on = t.dataset.pane === pane;
                     t.classList.toggle('active', on);
-                    t.setAttribute('aria-pressed', on ? 'true' : 'false');
+                    t.setAttribute('aria-selected', on ? 'true' : 'false');
                 });
                 try { sessionStorage.setItem('n4l-pane', pane); } catch (e) { /* private mode */ }
             };

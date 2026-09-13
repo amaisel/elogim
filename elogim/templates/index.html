@@ -2,15 +2,22 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#111417">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="N4L">
     <title>N4L - National Forecasting League</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2216%22 fill=%22%23111417%22/><text x=%2250%22 y=%2258%22 font-family=%22Helvetica,Arial,sans-serif%22 font-size=%2266%22 font-weight=%22700%22 text-anchor=%22middle%22 dominant-baseline=%22middle%22 fill=%22%23ffffff%22>N<tspan fill=%22%23ce3a2f%22>4</tspan></text></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body data-pane="picks">
     <div class="container">
         <header class="topbar">
             <div class="brand">
@@ -120,33 +127,57 @@
             </div>
         </details>
 
-        <!-- Week Nav -->
-        {# One scrolling row, not a wrapping block: a fully synced season is
-           regular + playoff weeks, which wrap to several rows on a phone. #}
-        {% if week_groups %}
-        <nav class="week-nav" aria-label="Week navigation">
-            {% for group_name, group_weeks_list in week_groups %}
-            <div class="week-group">
-                <span class="week-group-label">{{ group_name }}</span>
-                <div class="week-group-links">
-                    {% for w in group_weeks_list %}
-                    <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}"
-                       {% if w == week %}aria-current="page"{% endif %}>
-                        {{ week_label(w) }}
-                    </a>
-                    {% endfor %}
+        {# The week strip and -- on a phone -- the pane switch travel together
+           at the top of the screen. One .week-nav, shown in both layouts: a
+           second copy for mobile would be a second thing to keep in step. #}
+        <div class="sticky-bar">
+            <nav class="pane-tabs" aria-label="Section">
+                <button type="button" class="pane-tab active" data-pane="picks" aria-pressed="true">Picks</button>
+                <button type="button" class="pane-tab" data-pane="standings" aria-pressed="false">Standings</button>
+            </nav>
+
+            <!-- Week Nav -->
+            {# One scrolling row, not a wrapping block: a fully synced season is
+               regular + playoff weeks, which wrap to several rows on a phone. #}
+            {% if week_groups %}
+            <nav class="week-nav" aria-label="Week navigation">
+                {% for group_name, group_weeks_list in week_groups %}
+                <div class="week-group">
+                    <span class="week-group-label">{{ group_name }}</span>
+                    <div class="week-group-links">
+                        {% for w in group_weeks_list %}
+                        <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}"
+                           {% if w == week %}aria-current="page"{% endif %}>
+                            {{ week_label(w) }}
+                        </a>
+                        {% endfor %}
+                    </div>
                 </div>
-            </div>
-            {% endfor %}
-        </nav>
-        {% endif %}
+                {% endfor %}
+            </nav>
+            {% endif %}
+        </div>
 
         <div class="main-grid">
             <!-- Games Column -->
-            <div>
+            <div id="pane-picks">
+                {# Both counts come off the slate already in hand: an open game
+                   is one that has not kicked off, and a picked one carries a
+                   stored team. JavaScript keeps the number honest as you go. #}
+                {% set open_games = games | rejectattr('locked') | list %}
+                {% set picked_open = open_games | selectattr('user_pick') | list %}
                 <div class="section-title">
                     {{ week_title(week) }}
                     <div class="section-tools">
+                        {% if open_games %}
+                        <button type="button" id="pick-progress"
+                                class="pick-progress {{ 'done' if picked_open|length == open_games|length else '' }}"
+                                onclick="jumpToNextUnpicked()"
+                                title="Jump to the next game you haven't called">
+                            <span class="count" id="pick-progress-count"
+                                  data-open="{{ open_games|length }}">{{ picked_open|length }}/{{ open_games|length }}</span>&nbsp;picked
+                        </button>
+                        {% endif %}
                         <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn"
                                 title="Catch up from ESPN: past results, this week's scores, and next week's schedule">Sync ESPN</button>
                     </div>
@@ -155,6 +186,7 @@
                 {% if games %}
                     {% for game in games %}
                     <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}"
+                        {% if not game.locked and not game.user_pick %}data-unpicked="1"{% endif %}
                         style="--away-color: {{ game.away_color }}; --home-color: {{ game.home_color }};">
                         {% if game.kickoff_display or game.is_neutral %}
                         <div class="game-kickoff">
@@ -178,7 +210,8 @@
                                 {{ 'loser' if game.completed and game.away_score is not none and game.away_score < game.home_score else '' }}"
                                 style="--team-color: {{ game.away_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.away_team }}</div>
-                                <div class="team-name">{{ game.away_name }}</div>
+                                {% set away_parts = game.away_name.rsplit(' ', 1) %}
+                                <div class="team-name"><span class="team-city">{{ away_parts[0] }}</span> <span class="team-nick">{{ away_parts[1] }}</span></div>
                                 {% if has_input %}
                                 <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
                                      id="away-pct-{{ game.id }}"
@@ -201,7 +234,8 @@
                                 {{ 'loser' if game.completed and game.home_score is not none and game.home_score < game.away_score else '' }}"
                                 style="--team-color: {{ game.home_color }};">
                                 <div class="team-crest" aria-hidden="true">{{ game.home_team }}</div>
-                                <div class="team-name">{{ game.home_name }}</div>
+                                {% set home_parts = game.home_name.rsplit(' ', 1) %}
+                                <div class="team-name"><span class="team-city">{{ home_parts[0] }}</span> <span class="team-nick">{{ home_parts[1] }}</span></div>
                                 {% if has_input %}
                                 <div class="team-pick{% if game.user_home_prob is none %} is-unset{% endif %}"
                                      id="home-pct-{{ game.id }}"
@@ -218,8 +252,10 @@
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}"
                                 id="slider-{{ game.id }}"
-                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;"
+                                style="--thumb-mix: {{ home_pct }}%;"
+                                data-away="{{ game.away_team }}" data-home="{{ game.home_team }}"
                                 aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
+                                aria-valuetext="{{ game.away_team }} {{ 100 - home_pct }}%, {{ game.home_team }} {{ home_pct }}%"
                                 oninput="updateSliderDisplay({{ game.id }})"
                                 onchange="submitProb({{ game.id }})">
                             <span class="slider-team">{{ game.home_team }}</span>
@@ -229,7 +265,9 @@
                             <span class="slider-team">{{ game.away_team }}</span>
                             <input type="range" min="0" max="100" step="1"
                                 value="{{ home_pct }}" disabled
-                                style="background: linear-gradient(to right, {{ game.away_color }} 0%, {{ game.away_color }} 30%, {{ game.home_color }} 70%, {{ game.home_color }} 100%); --thumb-mix: {{ home_pct }}%;">
+                                style="--thumb-mix: {{ home_pct }}%;"
+                                aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
+                                aria-valuetext="{{ game.away_team }} {{ 100 - home_pct }}%, {{ game.home_team }} {{ home_pct }}%">
                             <span class="slider-team">{{ game.home_team }}</span>
                         </div>
                         {% endif %}
@@ -360,7 +398,7 @@
             </div>
 
             <!-- Sidebar -->
-            <div>
+            <div id="pane-standings">
                 <div class="section-title">
                     Leaderboard
                 </div>
@@ -513,13 +551,6 @@
             });
         })();
 
-        (function() {
-            const cards = document.querySelectorAll('.game-card:not(.completed)');
-            if (cards.length > 0) {
-                setTimeout(() => location.reload(), 60000);
-            }
-        })();
-
         let toastTimer = null;
         function showToast(message, isError) {
             let el = document.getElementById('toast');
@@ -564,29 +595,111 @@
             if (pick) pick.textContent = '';
         }
 
-        let pendingTimers = {};
-        async function submitProb(gameId) {
+        // What is still owed to the server. A phone gets locked, backgrounded
+        // and driven through tunnels mid-slate, so a pick is not "saved"
+        // because the slider moved -- it is saved when the server says so.
+        const pendingTimers = {};   // debounces not yet fired
+        const pendingPicks = {};    // game id -> probability the server has not confirmed
+        let savesInFlight = 0;
+
+        function pickCard(gameId) {
+            const row = document.getElementById('slider-row-' + gameId);
+            return row ? row.closest('.game-card') : null;
+        }
+
+        // "9/16 picked" counts the cards still flagged unpicked, so it stays
+        // true as you go without a round trip.
+        function refreshProgress() {
+            const count = document.getElementById('pick-progress-count');
+            if (!count) return;
+            const open = parseInt(count.dataset.open, 10) || 0;
+            const left = document.querySelectorAll('.game-card[data-unpicked]').length;
+            count.textContent = (open - left) + '/' + open;
+            const btn = document.getElementById('pick-progress');
+            if (btn) btn.classList.toggle('done', left === 0);
+        }
+
+        function jumpToNextUnpicked() {
+            const card = document.querySelector('.game-card[data-unpicked]');
+            if (!card) {
+                showToast('Every open game is picked');
+                return;
+            }
+            card.scrollIntoView({behavior: 'smooth', block: 'center'});
+        }
+
+        function submitProb(gameId) {
+            const slider = document.getElementById('slider-' + gameId);
+            const homeProb = parseInt(slider.value) / 100.0;
+            pendingPicks[gameId] = homeProb;
             if (pendingTimers[gameId]) clearTimeout(pendingTimers[gameId]);
-            pendingTimers[gameId] = setTimeout(async () => {
-                const slider = document.getElementById('slider-' + gameId);
-                const homeProb = parseInt(slider.value) / 100.0;
+            pendingTimers[gameId] = setTimeout(() => sendPick(gameId, homeProb, 1), 300);
+        }
+
+        async function sendPick(gameId, homeProb, attempt) {
+            delete pendingTimers[gameId];
+            savesInFlight++;
+            let ok = false, offline = false, message = 'Failed to save pick';
+            try {
+                const res = await fetch('/api/pick', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({game_id: gameId, home_prob: homeProb})
+                });
+                ok = res.ok;
+                if (!ok) {
+                    const data = await res.json().catch(() => ({}));
+                    message = data.error || message;
+                }
+            } catch (e) {
+                offline = true;
+                message = 'Pick not saved \u2014 no connection';
+            }
+            savesInFlight--;
+
+            const card = pickCard(gameId);
+            if (ok) {
+                if (pendingPicks[gameId] === homeProb) delete pendingPicks[gameId];
+                if (card) {
+                    card.classList.remove('pick-unsaved');
+                    card.removeAttribute('data-unpicked');
+                }
+                refreshProgress();
+                showToast('Pick saved');
+                return;
+            }
+            // One quiet retry: a dropped request on a phone is usually the
+            // network blinking, not a rejected pick.
+            if (offline && attempt < 2) {
+                return sendPick(gameId, homeProb, attempt + 1);
+            }
+            if (card) card.classList.add('pick-unsaved');
+            showToast(message, true);
+        }
+
+        // A backgrounded tab may never run its debounce, and closing the page
+        // mid-flight drops the request. keepalive lets this one outlive both.
+        function flushPendingPicks() {
+            Object.keys(pendingPicks).forEach(function (gameId) {
+                if (pendingTimers[gameId]) {
+                    clearTimeout(pendingTimers[gameId]);
+                    delete pendingTimers[gameId];
+                }
                 try {
-                    const res = await fetch('/api/pick', {
+                    fetch('/api/pick', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({game_id: gameId, home_prob: homeProb})
+                        body: JSON.stringify({game_id: Number(gameId), home_prob: pendingPicks[gameId]}),
+                        keepalive: true
                     });
-                    if (res.ok) {
-                        showToast('Pick saved');
-                    } else {
-                        const data = await res.json();
-                        showToast(data.error || 'Failed to save pick', true);
-                    }
-                } catch (e) {
-                    showToast('Failed to save pick', true);
-                }
-            }, 300);
+                } catch (e) { /* nothing useful left to do from a closing page */ }
+            });
         }
+
+        window.addEventListener('pagehide', flushPendingPicks);
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) flushPendingPicks();
+        });
 
         // Catches the whole season up: past results, the week in progress,
         // and next week's schedule. The server pulls a bounded number of
@@ -639,6 +752,135 @@
             const target =
                 nav.scrollLeft + (pill.left - navBox.left) - (nav.clientWidth - pill.width) / 2;
             nav.scrollLeft = Math.max(0, target);
+        })();
+
+        // Picks or Standings on a phone. Desktop shows both columns and the
+        // switch is hidden, so this is inert there.
+        (function panes() {
+            const tabs = document.querySelectorAll('.pane-tab');
+            if (!tabs.length) return;
+            const show = (pane) => {
+                document.body.dataset.pane = pane;
+                tabs.forEach(function (t) {
+                    const on = t.dataset.pane === pane;
+                    t.classList.toggle('active', on);
+                    t.setAttribute('aria-pressed', on ? 'true' : 'false');
+                });
+                try { sessionStorage.setItem('n4l-pane', pane); } catch (e) { /* private mode */ }
+            };
+            let saved = null;
+            try { saved = sessionStorage.getItem('n4l-pane'); } catch (e) { /* private mode */ }
+            if (saved === 'standings') show(saved);
+            tabs.forEach(function (t) {
+                t.addEventListener('click', () => show(t.dataset.pane));
+            });
+        })();
+
+        // Say the pick out loud. Left to itself a range announces "65", which
+        // is only half of what the number means.
+        (function labelSliders() {
+            document.querySelectorAll('.prob-slider-row input[type="range"]').forEach(function (slider) {
+                if (!slider.dataset.away) return;
+                slider.addEventListener('input', function () {
+                    const home = parseInt(slider.value, 10);
+                    slider.setAttribute('aria-valuetext',
+                        slider.dataset.away + ' ' + (100 - home) + '%, ' +
+                        slider.dataset.home + ' ' + home + '%');
+                });
+            });
+        })();
+
+        // iOS will not move a stepped range by tapping its track -- the thumb
+        // has to be caught and dragged -- and the thumb is small. On a touch
+        // screen we drive the value ourselves: a tap anywhere sets it, a
+        // sideways drag scrubs it, and a vertical drag is left alone so the
+        // page still scrolls under a finger that landed on a slider.
+        (function touchSliders() {
+            if (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches) return;
+            document.querySelectorAll('.prob-slider-row input[type="range"]:not(:disabled)').forEach(function (slider) {
+                let pid = null, startX = 0, startY = 0, scrubbing = false;
+
+                const setFrom = (clientX) => {
+                    const box = slider.getBoundingClientRect();
+                    if (!box.width) return;
+                    const pct = Math.round(((clientX - box.left) / box.width) * 100);
+                    const next = Math.max(0, Math.min(100, pct));
+                    if (next === parseInt(slider.value, 10)) return;
+                    slider.value = next;
+                    slider.dispatchEvent(new Event('input', {bubbles: true}));
+                };
+
+                slider.addEventListener('pointerdown', function (e) {
+                    pid = e.pointerId;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    scrubbing = false;
+                });
+
+                slider.addEventListener('pointermove', function (e) {
+                    if (e.pointerId !== pid) return;
+                    if (!scrubbing) {
+                        // Wait until the gesture commits to an axis: a mostly
+                        // vertical one is somebody scrolling past this card.
+                        const dx = Math.abs(e.clientX - startX);
+                        const dy = Math.abs(e.clientY - startY);
+                        if (dx < 5 || dx <= dy) return;
+                        scrubbing = true;
+                        try { slider.setPointerCapture(pid); } catch (err) { /* capture is a nicety */ }
+                    }
+                    setFrom(e.clientX);
+                    e.preventDefault();
+                });
+
+                slider.addEventListener('pointerup', function (e) {
+                    if (e.pointerId !== pid) return;
+                    const still = Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 8;
+                    if (!scrubbing && still) setFrom(e.clientX);   // a tap picks that spot
+                    if (scrubbing || still) slider.dispatchEvent(new Event('change', {bubbles: true}));
+                    pid = null;
+                    scrubbing = false;
+                });
+
+                slider.addEventListener('pointercancel', function () {
+                    pid = null;
+                    scrubbing = false;
+                });
+            });
+        })();
+
+        // Live scores need refreshing; a reload under a moving thumb does not.
+        // So the page only reloads when it is actually being watched, nothing
+        // is owed to the server, and nobody has touched it for a while.
+        (function autoRefresh() {
+            if (!document.querySelector('.game-card:not(.completed)')) return;
+            const INTERVAL = 60000;
+            const QUIET = 30000;
+            let lastTouch = Date.now();
+            let hiddenSince = 0;
+
+            ['pointerdown', 'input', 'change', 'keydown', 'scroll'].forEach(function (evt) {
+                document.addEventListener(evt, () => { lastTouch = Date.now(); }, {passive: true});
+            });
+
+            const busy = () => savesInFlight > 0 ||
+                Object.keys(pendingTimers).length > 0 ||
+                Object.keys(pendingPicks).length > 0;
+
+            setInterval(function () {
+                if (document.hidden || busy()) return;
+                if (Date.now() - lastTouch < QUIET) return;
+                location.reload();
+            }, INTERVAL);
+
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    hiddenSince = Date.now();
+                    return;
+                }
+                // Back from a locked screen: the scores on display are stale.
+                if (hiddenSince && Date.now() - hiddenSince > INTERVAL && !busy()) location.reload();
+                lastTouch = Date.now();
+            });
         })();
     </script>
 </body>

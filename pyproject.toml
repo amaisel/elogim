@@ -22,7 +22,7 @@ build-backend = "setuptools.build_meta"
 include = ["elogim*"]
 
 [tool.setuptools.package-data]
-elogim = ["templates/*.html", "static/*.css"]
+elogim = ["templates/*.html", "static/*.css", "static/*.webmanifest", "static/icons/*.png"]
 
 [project.scripts]
 elogim = "elogim.app:main"

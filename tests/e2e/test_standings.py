@@ -7,7 +7,9 @@ out as yours -- the difference between a correct total and a correct total
 nobody can read.
 """
 
-from .conftest import ALEX, SAM, sign_in
+from elogim.data import get_db
+
+from .conftest import ALEX, RILEY, RILEY_CODE, SAM, sign_in
 
 
 def _row(pg, username):
@@ -74,6 +76,55 @@ def test_the_strip_says_where_you_stand(page, slate):
     rank = page.locator(".score-item:has-text('Your Rank')")
     assert rank.count() == 1
     assert rank.locator(".value").inner_text().replace("\n", "") == "1/3"
+
+
+def test_a_player_who_has_picked_nothing_still_has_a_rank(page, slate):
+    """get_leaderboard selects FROM users with a LEFT JOIN onto picks, so
+    everyone on the roster is ranked whether they have played or not. Riley has
+    no picks at all and is still ranked -- which also means the "no rank"
+    branch in the template is defensive rather than reachable, and the strip's
+    tile count cannot go odd the way I first assumed.
+
+    Second, not third: Sam backed the losing side at 65% for -17.3, and under
+    Brier scoring having made no pick at all beats having been confidently
+    wrong."""
+    sign_in(page, slate, RILEY, RILEY_CODE)
+
+    rank = page.locator(".score-item:has-text('Your Rank')")
+    assert rank.count() == 1
+    assert rank.locator(".value").inner_text().replace("\n", "") == "2/3"
+
+    # Four tiles, so the two-column strip on a phone stays square.
+    assert page.locator(".score-item").count() % 2 == 0
+
+
+def test_the_hide_control_is_absent_when_nothing_is_finished(page, slate):
+    """A button that would hide nothing is just a button to wonder about."""
+    conn = get_db()
+    conn.execute(
+        "UPDATE games SET completed = 0, home_score = NULL, away_score = NULL "
+        "WHERE season = ?",
+        (slate.season,),
+    )
+    conn.commit()
+    conn.close()
+
+    sign_in(page, slate)
+    assert page.locator("#hide-finished").count() == 0
+
+
+def test_hiding_finished_games_survives_a_trip_to_the_standings(phone, slate):
+    """The two preferences live side by side in sessionStorage, so the obvious
+    way to break either is to change the other."""
+    sign_in(phone, slate)
+    phone.click("#hide-finished")
+    assert phone.locator(".game-card.completed").first.is_hidden()
+
+    phone.click(".pane-tab[data-pane=standings]")
+    phone.click(".pane-tab[data-pane=picks]")
+
+    assert phone.locator(".game-card.completed").first.is_hidden()
+    assert phone.locator("#hide-finished").get_attribute("aria-pressed") == "true"
 
 
 def test_finished_games_can_be_put_away_and_the_choice_sticks(page, slate):

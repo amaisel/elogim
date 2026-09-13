@@ -140,9 +140,11 @@
         <div class="sticky-bar">
             <nav class="pane-tabs" role="tablist" aria-label="Section">
                 <button type="button" class="pane-tab active" id="tab-picks" role="tab"
-                        data-pane="picks" aria-selected="true" aria-controls="pane-picks">Picks</button>
+                        data-pane="picks" aria-selected="true" aria-controls="pane-picks"
+                        tabindex="0">Picks</button>
                 <button type="button" class="pane-tab" id="tab-standings" role="tab"
-                        data-pane="standings" aria-selected="false" aria-controls="pane-standings">Standings</button>
+                        data-pane="standings" aria-selected="false" aria-controls="pane-standings"
+                        tabindex="-1">Standings</button>
             </nav>
 
             <!-- Week Nav -->
@@ -798,23 +800,46 @@
 
         // Picks or Standings on a phone. Desktop shows both columns and the
         // switch is hidden, so this is inert there.
+        // A tablist is a keyboard contract as much as a label: arrows move
+        // between the tabs, and only the selected one is in the tab order, so
+        // Tab steps over the switch rather than through it. Declaring the roles
+        // without this is a promise the keyboard does not keep.
         (function panes() {
-            const tabs = document.querySelectorAll('.pane-tab');
+            const tabs = Array.from(document.querySelectorAll('.pane-tab'));
             if (!tabs.length) return;
-            const show = (pane) => {
+
+            const show = (pane, moveFocus) => {
                 document.body.dataset.pane = pane;
                 tabs.forEach(function (t) {
                     const on = t.dataset.pane === pane;
                     t.classList.toggle('active', on);
                     t.setAttribute('aria-selected', on ? 'true' : 'false');
+                    t.tabIndex = on ? 0 : -1;
+                    if (on && moveFocus) t.focus();
                 });
                 try { sessionStorage.setItem('n4l-pane', pane); } catch (e) { /* private mode */ }
             };
+
             let saved = null;
             try { saved = sessionStorage.getItem('n4l-pane'); } catch (e) { /* private mode */ }
-            if (saved === 'standings') show(saved);
-            tabs.forEach(function (t) {
-                t.addEventListener('click', () => show(t.dataset.pane));
+            if (saved === 'standings') show(saved, false);
+
+            tabs.forEach(function (t, index) {
+                t.addEventListener('click', () => show(t.dataset.pane, false));
+                t.addEventListener('keydown', function (e) {
+                    // Selection follows focus, which is the expected behaviour
+                    // for a small tablist whose panels are already in the page.
+                    const to = {
+                        ArrowRight: index + 1,
+                        ArrowLeft: index - 1,
+                        Home: 0,
+                        End: tabs.length - 1,
+                    }[e.key];
+                    if (to === undefined) return;
+                    e.preventDefault();
+                    const wrapped = (to + tabs.length) % tabs.length;
+                    show(tabs[wrapped].dataset.pane, true);
+                });
             });
         })();
 

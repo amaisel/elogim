@@ -584,8 +584,15 @@ body.hide-finished .game-card.completed { display: none; }
    white, invisible on black. */
 .team-side.loser { opacity: 0.45; filter: grayscale(0.5); }
 
+/* On a light page, dimming with opacity fades toward white and still reads.
+   On a dark one it fades toward the background, and it compounds: a losing
+   side on a completed card was carrying 0.45 x 0.92 and measured 2.15:1. So
+   in dark the completed card stops dimming wholesale -- it is already marked
+   by its muted colours and its score -- and the losing side gives back more
+   of itself. Both numbers come from tests/e2e/test_dark.py. */
 @media (prefers-color-scheme: dark) {
-    .team-side.loser { opacity: 0.62; filter: grayscale(0.35); }
+    .team-side.loser { opacity: 0.82; filter: grayscale(0.3); }
+    .game-card.completed { opacity: 1; }
 }
 
 .team-name {

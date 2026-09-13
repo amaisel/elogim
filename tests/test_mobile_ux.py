@@ -143,13 +143,18 @@ def test_a_team_name_can_shed_its_city_on_a_narrow_screen(client):
 @pytest.mark.parametrize("page", ["index.html", "login.html"])
 def test_every_page_can_be_added_to_a_home_screen(page):
     head = (TEMPLATES / page).read_text()
-    for tag in [
-        'rel="manifest"',
-        'rel="apple-touch-icon"',
-        'name="theme-color"',
-        "viewport-fit=cover",
+    # theme-color is twice on purpose: one per colour scheme, so the browser
+    # chrome matches the page instead of staying light behind a dark one.
+    for tag, expected in [
+        ('rel="manifest"', 1),
+        ('rel="apple-touch-icon"', 1),
+        ('name="theme-color"', 2),
+        ('media="(prefers-color-scheme: dark)"', 1),
+        ("viewport-fit=cover", 1),
     ]:
-        assert head.count(tag) == 1, f"{tag} appears {head.count(tag)}x in {page}"
+        assert head.count(tag) == expected, (
+            f"{tag} appears {head.count(tag)}x in {page}, expected {expected}"
+        )
 
 
 def test_the_manifest_names_icons_that_exist():

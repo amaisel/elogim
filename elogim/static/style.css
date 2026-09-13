@@ -10,6 +10,22 @@
     --green: #0b7a3e;
     --red: #ce3a2f;
     --gold: #96690a;
+    /* Text drawn ON an --ink fill (the active week pill, the primary button,
+       your own leaderboard row). This has to be a token of its own: --ink
+       inverts in dark mode, and without a matching inverse for what sits on
+       top, every one of those becomes white text on a white fill. */
+    --on-ink: #ffffff;
+    --ink-hover: #2e3540;
+    /* How far a team's own colour is lifted toward white before being used as
+       foreground. Zero here: on white, the 32 palettes are already readable
+       as they ship. On a dark ground the darkest of them -- Cowboys navy,
+       Ravens purple -- vanish, so the dark block raises it. */
+    --team-lift: 0%;
+    /* A pick nobody has made yet -- deliberately not --text-faint, which is
+       for text that means something. */
+    --text-placeholder: #aeb4bc;
+    --shadow-thumb: rgba(17, 20, 23, 0.25);
+    --field-line: rgba(17, 20, 23, 0.035);
     --display: "Barlow Condensed", "Arial Narrow", sans-serif;
     --body: "Inter", -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", "SF Mono", "Menlo", monospace;
@@ -19,6 +35,44 @@
     --gutter: max(24px, env(safe-area-inset-left), env(safe-area-inset-right));
     --shadow-card: 0 1px 2px rgba(17, 20, 23, 0.04);
     --shadow-lift: 0 4px 14px rgba(17, 20, 23, 0.08);
+}
+
+/* ── Dark ────────────────────────────────────────────── */
+/* Sunday night, on a couch, on a phone, is how this game is mostly read, and
+   a white page at that hour is a torch. Only the tokens change: everything
+   downstream is derived from them, including the 32 team colours, which
+   color-mix toward --surface and so re-tint themselves.
+
+   --ink and --on-ink swap roles rather than both going light. --ink is the
+   "strongest thing on the page" -- text, and the fill behind the active week
+   pill -- so in dark it is near-white, and --on-ink, the text drawn on that
+   fill, becomes the dark ground. */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #101317;
+        --surface: #171b21;
+        --surface-hover: #1d222a;
+        --border: #2b313a;
+        --ink: #eef1f5;
+        --text: #dfe4ea;
+        --text-muted: #9aa4b1;
+        --text-faint: #808b98;
+        /* Lifted off the light-ground values, which read as mud on dark:
+           these are the same hues at higher lightness. */
+        --green: #4ade80;
+        --red: #f87171;
+        --gold: #e3b341;
+        --on-ink: #101317;
+        --ink-hover: #cbd3dc;
+        --text-placeholder: #5a6572;
+        /* A black shadow on a dark ground is invisible; depth here comes from
+           a deeper black plus the surface being lighter than the page. */
+        --shadow-thumb: rgba(0, 0, 0, 0.6);
+        --field-line: rgba(255, 255, 255, 0.03);
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --shadow-lift: 0 4px 14px rgba(0, 0, 0, 0.5);
+        --team-lift: 40%;
+    }
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -105,7 +159,7 @@ header.topbar {
 @media (hover: hover) {
     .season-selector a:hover { background: var(--border); color: var(--text); }
 }
-.season-selector a.active { background: var(--ink); color: #fff; }
+.season-selector a.active { background: var(--ink); color: var(--on-ink); }
 
 /* ── Scoreboard strip ────────────────────────────────── */
 .scoreboard-banner {
@@ -397,7 +451,7 @@ header.topbar {
 @media (hover: hover) {
     .week-nav a:hover { border-color: var(--text-faint); color: var(--text); }
 }
-.week-nav a.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.week-nav a.active { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 
 /* ── Sticky bar (week nav + phone pane switch) ───────── */
 /* Desktop: a plain wrapper, nothing sticks. Phone: the one row you need while
@@ -407,6 +461,11 @@ header.topbar {
 
 /* ── Game cards ──────────────────────────────────────── */
 .game-card {
+    /* The card's two team colours, lifted for the current scheme. Everything
+       below uses these rather than the raw --away-color/--home-color the
+       template sets. */
+    --away: color-mix(in srgb, #fff var(--team-lift), var(--away-color, var(--border)));
+    --home: color-mix(in srgb, #fff var(--team-lift), var(--home-color, var(--border)));
     position: relative;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -425,10 +484,10 @@ header.topbar {
     top: 0; left: 0; right: 0;
     height: 3px;
     background: linear-gradient(90deg,
-        var(--away-color, var(--border)) 0%,
-        var(--away-color, var(--border)) 38%,
-        var(--home-color, var(--border)) 62%,
-        var(--home-color, var(--border)) 100%);
+        var(--away) 0%,
+        var(--away) 38%,
+        var(--home) 62%,
+        var(--home) 100%);
 }
 
 @media (hover: hover) {
@@ -468,6 +527,7 @@ header.topbar {
 }
 
 .team-side {
+    --team: color-mix(in srgb, #fff var(--team-lift), var(--team-color, var(--ink)));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -489,9 +549,9 @@ header.topbar {
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    border: 2px solid var(--team-color, var(--ink));
-    background: color-mix(in srgb, var(--team-color, var(--ink)) 12%, var(--surface));
-    color: color-mix(in srgb, var(--team-color, var(--ink)) 45%, var(--ink));
+    border: 2px solid var(--team);
+    background: color-mix(in srgb, var(--team) 12%, var(--surface));
+    color: color-mix(in srgb, var(--team) 45%, var(--ink));
     font-family: var(--display);
     font-size: 1.2rem;
     font-weight: 700;
@@ -500,10 +560,17 @@ header.topbar {
 }
 
 .team-side.winner {
-    border-color: var(--team-color, var(--green));
-    background: color-mix(in srgb, var(--team-color, var(--green)) 7%, var(--surface));
+    border-color: var(--team);
+    background: color-mix(in srgb, var(--team) 7%, var(--surface));
 }
+/* Faded toward the page, whichever way that is. At 0.45 on a dark ground the
+   losing side faded into the background entirely -- readable as "dimmed" on
+   white, invisible on black. */
 .team-side.loser { opacity: 0.45; filter: grayscale(0.5); }
+
+@media (prefers-color-scheme: dark) {
+    .team-side.loser { opacity: 0.62; filter: grayscale(0.35); }
+}
 
 .team-name {
     /* The tracks can be narrower than a single long word, so let one break
@@ -524,7 +591,7 @@ header.topbar {
 /* The card's headline: YOUR number, in the team's colour. This is the thing
    the page is actually about -- the model's guess is a footnote under it. */
 .team-pick {
-    color: var(--pick-color);
+    color: color-mix(in srgb, #fff var(--team-lift), var(--pick-color));
     font-size: 1.6rem;
     font-weight: 700;
     line-height: 1.1;
@@ -536,7 +603,7 @@ header.topbar {
    get it -- otherwise a game you never opened is indistinguishable from one you
    deliberately called a coin flip, and both score 0 for very different reasons.
    JS drops this class on the first drag. */
-.team-pick.is-unset { color: #aeb4bc; }
+.team-pick.is-unset { color: var(--text-placeholder); }
 
 
 
@@ -649,12 +716,12 @@ header.topbar {
     touch-action: pan-y;
     --lean-from: min(50%, var(--thumb-mix, 50%));
     --lean-to: max(50%, var(--thumb-mix, 50%));
-    --lean-color: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
+    --lean-color: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
     --track-base: linear-gradient(to right,
-        color-mix(in srgb, var(--away-color, var(--ink)) 26%, var(--border)) 0%,
+        color-mix(in srgb, var(--away) 26%, var(--border)) 0%,
         var(--border) 46%,
         var(--border) 54%,
-        color-mix(in srgb, var(--home-color, var(--ink)) 26%, var(--border)) 100%);
+        color-mix(in srgb, var(--home) 26%, var(--border)) 100%);
     --track-fill: linear-gradient(to right,
         transparent 0 var(--lean-from),
         var(--lean-color) var(--lean-from) var(--lean-to),
@@ -679,6 +746,12 @@ header.topbar {
     touch-action: auto;
 }
 
+/* Same reasoning as .team-side.loser: fading toward a dark page is fading to
+   nothing, so a locked pick needs more of itself left to stay readable. */
+@media (prefers-color-scheme: dark) {
+    .prob-slider-row input[type="range"]:disabled { opacity: 0.75; }
+}
+
 /* Thumb fill blends the two team colors by how far the pick leans,
    so the puck itself visibly shows who you're favoring as you drag. */
 .prob-slider-row input[type="range"]::-webkit-slider-thumb {
@@ -690,10 +763,10 @@ header.topbar {
     /* Centre the puck on a 10px track: (10 - 26) / 2. */
     margin-top: -8px;
     border-radius: 7px;
-    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
+    background: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
     border: 2px solid var(--ink);
     cursor: ew-resize;
-    box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
+    box-shadow: 0 1px 4px var(--shadow-thumb);
     transition: transform 0.12s;
 }
 
@@ -706,10 +779,10 @@ header.topbar {
     width: 14px;
     height: 26px;
     border-radius: 7px;
-    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
+    background: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
     border: 2px solid var(--ink);
     cursor: ew-resize;
-    box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
+    box-shadow: 0 1px 4px var(--shadow-thumb);
 }
 
 .prob-slider-row input[type="range"]:focus-visible {
@@ -751,8 +824,8 @@ header.topbar {
     font-weight: 600;
 }
 
-.stakes-row .away { color: var(--away-color, var(--text-muted)); }
-.stakes-row .home { color: var(--home-color, var(--text-muted)); }
+.stakes-row .away { color: var(--away); }
+.stakes-row .home { color: var(--home); }
 
 /* ── Model predictions & everyone's picks ────────────── */
 .model-preds, .all-picks {
@@ -787,12 +860,12 @@ header.topbar {
 
 .btn-primary {
     background: var(--ink);
-    color: #fff;
+    color: var(--on-ink);
     border-color: var(--ink);
 }
 
 @media (hover: hover) {
-    .btn-primary:hover { background: #2e3540; border-color: #2e3540; }
+    .btn-primary:hover { background: var(--ink-hover); border-color: var(--ink-hover); }
 }
 .btn-primary:disabled { opacity: 0.6; cursor: default; }
 
@@ -1037,7 +1110,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
     bottom: calc(28px + env(safe-area-inset-bottom));
     transform: translate(-50%, 16px);
     background: var(--ink);
-    color: #fff;
+    color: var(--on-ink);
     font-size: 0.78rem;
     padding: 9px 18px;
     border-radius: 999px;
@@ -1061,8 +1134,8 @@ body.login-page {
        reads as a deliberate field, not dead space. */
     background-image: repeating-linear-gradient(
         to bottom,
-        rgba(17, 20, 23, 0.035) 0,
-        rgba(17, 20, 23, 0.035) 1px,
+        var(--field-line) 0,
+        var(--field-line) 1px,
         transparent 1px,
         transparent 64px
     );

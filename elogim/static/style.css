@@ -310,6 +310,22 @@ header.topbar {
 }
 
 .pick-progress .count { font-family: var(--mono); color: var(--ink); font-weight: 600; }
+
+/* Pressed reads as pressed, so the state is visible and not only announced. */
+.pick-progress[aria-pressed="true"] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--on-ink);
+}
+
+body.hide-finished .game-card.completed { display: none; }
+
+/* "/5" is context for the rank, not part of it. */
+.score-item .value .rank-of {
+    font-size: 0.8em;
+    color: var(--text-faint);
+    font-weight: 500;
+}
 .pick-progress.done .count { color: var(--green); }
 
 /* Admin tools that sit on the games section heading */
@@ -1247,11 +1263,19 @@ body.login-page {
        -coloured background draws the hairlines a flex row got from borders. */
     .scoreboard-banner {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+        /* Two columns, not auto-fit: the tile count is small and even in the
+           usual case, so a fixed pair tiles evenly instead of leaving the last
+           one stranded on a row of its own. */
+        grid-template-columns: 1fr 1fr;
         gap: 1px;
         overflow: hidden;
-        background: var(--border);
+        /* Surface, not border: the gaps still draw the hairlines because each
+           tile paints its own background over this, but an odd tile count now
+           leaves a gap that looks like the card rather than like a hole. */
+        background: var(--surface);
+        box-shadow: inset 0 0 0 1px var(--border);
     }
+    .score-item { box-shadow: 0 0 0 1px var(--border); }
     .score-item {
         background: var(--surface);
         padding: 9px 8px;
@@ -1260,6 +1284,11 @@ body.login-page {
     .score-item + .score-item { border-left: none; }
     .score-item .label { white-space: normal; font-size: 0.62rem; letter-spacing: 0.8px; }
     .score-item .value { font-size: 1.15rem; }
+
+    /* The heading keeps its own line and the controls get theirs, rather than
+       three buttons and a title fighting over one row. */
+    .section-title { flex-wrap: wrap; }
+    .section-tools { width: 100%; justify-content: flex-end; }
 
     .team-crest { width: 46px; height: 46px; font-size: 1rem; }
     /* Two names have to fit either side of the score in a third of a phone.

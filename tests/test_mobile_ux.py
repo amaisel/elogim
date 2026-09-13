@@ -167,8 +167,13 @@ def test_the_pane_switch_announces_as_two_views(client):
     assert body.count('role="tabpanel"') == 2
     assert 'aria-controls="pane-picks"' in body
     assert 'aria-labelledby="tab-picks"' in body
-    # aria-pressed would contradict aria-selected on the same control.
-    assert "aria-pressed" not in body
+
+    # aria-pressed would contradict aria-selected on the same control -- but
+    # only on the tabs. Elsewhere it is right: the hide-finished control is a
+    # real toggle, so the check is scoped to the tablist rather than the page.
+    tablist = re.search(r'<nav class="pane-tabs".*?</nav>', body, re.S)
+    assert tablist, "the pane switch is not where this test thinks it is"
+    assert "aria-pressed" not in tablist.group(0)
 
 
 def test_the_toast_is_announced_not_only_shown():

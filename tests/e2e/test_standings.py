@@ -67,6 +67,37 @@ def test_the_scoreboard_counts_your_graded_picks_not_your_open_ones(page, slate)
     assert "21.0" in tiles
 
 
+def test_the_strip_says_where_you_stand(page, slate):
+    """The one number the strip did not carry. Alex leads three players."""
+    sign_in(page, slate)
+
+    rank = page.locator(".score-item:has-text('Your Rank')")
+    assert rank.count() == 1
+    assert rank.locator(".value").inner_text().replace("\n", "") == "1/3"
+
+
+def test_finished_games_can_be_put_away_and_the_choice_sticks(page, slate):
+    """Mid-week the slate is half results, sitting in kickoff order between you
+    and anything still pickable. Opt-in, so the default stays chronological."""
+    sign_in(page, slate)
+    total = page.locator(".game-card").count()
+    finished = page.locator(".game-card.completed").count()
+    assert finished, "the fixture has no finished game to hide"
+
+    page.click("#hide-finished")
+    assert page.locator(".game-card:visible").count() == total - finished
+    assert page.locator("#hide-finished").get_attribute("aria-pressed") == "true"
+    assert "Show finished" in page.locator("#hide-finished").inner_text()
+
+    # Survives the reload the page performs on itself every minute.
+    page.reload()
+    page.wait_for_selector(".game-card", state="attached")
+    assert page.locator(".game-card.completed").first.is_hidden()
+
+    page.click("#hide-finished")
+    assert page.locator(".game-card:visible").count() == total
+
+
 def test_the_power_rankings_are_ordered_and_the_model_line_is_on_every_card(page, slate):
     sign_in(page, slate)
 

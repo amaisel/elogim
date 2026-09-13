@@ -70,6 +70,12 @@
                zero the moment Week 1 opens; unlabelled, that reads as lost
                points rather than as a different scoreboard. #}
             {% set phase_label = "Season" %}
+            {% if user_rank %}
+            <div class="score-item">
+                <div class="label">Your Rank</div>
+                <div class="value user">{{ user_rank }}<span class="rank-of">/{{ player_count }}</span></div>
+            </div>
+            {% endif %}
             <div class="score-item">
                 <div class="label">Your Picks &middot; {{ phase_label }}</div>
                 <div class="value user">{{ scoreboard.user_correct }}/{{ scoreboard.total_games }}</div>
@@ -180,6 +186,11 @@
                             <span class="count" id="pick-progress-count"
                                   data-open="{{ open_games|length }}">{{ picked_open|length }}/{{ open_games|length }}</span>&nbsp;picked
                         </button>
+                        {% endif %}
+                        {% if games | selectattr('completed') | list %}
+                        <button type="button" id="hide-finished" class="pick-progress"
+                                aria-pressed="false"
+                                onclick="toggleFinished()">Hide finished</button>
                         {% endif %}
                         <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn"
                                 title="Catch up from ESPN: past results, this week's scores, and next week's schedule">Sync ESPN</button>
@@ -627,6 +638,24 @@
             const btn = document.getElementById('pick-progress');
             if (btn) btn.classList.toggle('done', left === 0);
         }
+
+        // Mid-week the slate is half results, and they sit in kickoff order
+        // between you and anything you can still pick. Opt-in, so the
+        // chronological slate stays the default, and remembered alongside the
+        // pane so a refresh does not undo it.
+        function toggleFinished() {
+            const btn = document.getElementById('hide-finished');
+            const hiding = document.body.classList.toggle('hide-finished');
+            btn.setAttribute('aria-pressed', hiding ? 'true' : 'false');
+            btn.textContent = hiding ? 'Show finished' : 'Hide finished';
+            try { sessionStorage.setItem('n4l-hide-finished', hiding ? '1' : ''); } catch (e) {}
+        }
+
+        (function restoreFinishedPreference() {
+            let hiding = null;
+            try { hiding = sessionStorage.getItem('n4l-hide-finished'); } catch (e) {}
+            if (hiding && document.getElementById('hide-finished')) toggleFinished();
+        })();
 
         function jumpToNextUnpicked() {
             const card = document.querySelector('.game-card[data-unpicked]');

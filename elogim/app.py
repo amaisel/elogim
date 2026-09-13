@@ -228,6 +228,17 @@ def _render_week(season: int, week: int | None = None):
 
     phase = phase_for(week)
 
+    # Where you stand is the number people open the app for, and it is the one
+    # the scoreboard strip did not carry. Computed here rather than in the
+    # template: the ordering is already in hand, and finding your own position
+    # in Jinja means .index(), which raises into a 500 for a player who has no
+    # graded picks yet rather than simply having no rank.
+    standings = get_leaderboard(g.db, season, phase=phase, week=week)
+    user_rank = next(
+        (i for i, p in enumerate(standings, start=1) if p["username"] == g.user["username"]),
+        None,
+    )
+
     return render_template(
         "index.html",
         season=season,
@@ -242,7 +253,9 @@ def _render_week(season: int, week: int | None = None):
         bye_teams=get_bye_teams(g.db, season, week),
         ratings=get_team_ratings(g.db),
         scoreboard=get_scoreboard(g.db, season, g.user["id"], phase=phase),
-        leaderboard=get_leaderboard(g.db, season, phase=phase, week=week),
+        leaderboard=standings,
+        user_rank=user_rank,
+        player_count=len(standings),
         model_accuracy=get_model_accuracy(g.db, season, phase=phase),
         model_names=[m.name for m in get_models()],
         # Grouped, not flat: the nav renders the phases separately. Nothing

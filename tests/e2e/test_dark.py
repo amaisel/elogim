@@ -18,7 +18,7 @@ from .conftest import ALEX, ALEX_CODE, sign_in
 # Relative luminance and contrast, straight from the WCAG definition, run
 # inside the page so the values are the ones actually painted -- after
 # color-mix, after opacity, after the cascade.
-CONTRAST_JS = """
+CONTRAST_JS = r"""
 (selector) => {
     const el = document.querySelector(selector);
     if (!el) return null;
@@ -173,7 +173,7 @@ def test_the_unsaved_marker_is_visible_against_a_dark_card(browser, slate):
         pg.wait_for_selector(".game-card.pick-unsaved")
 
         found = pg.evaluate(
-            """() => {
+            r"""() => {
                 const card = document.querySelector('.game-card.pick-unsaved');
                 const parse = (c) => {
                     const n = (c.match(/[\d.]+(?=[\s,)\/])|[\d.]+$/g) || []).map(Number);
@@ -277,7 +277,7 @@ def test_light_mode_leaves_a_team_colour_exactly_as_it_arrived(page, slate):
     sign_in(page, slate)
 
     painted = page.evaluate(
-        """() => {
+        r"""() => {
             // A picked card, so the colour is the team's and not the
             // placeholder grey an untouched one wears.
             const pick = document.querySelector('.game-card.completed .team-pick');

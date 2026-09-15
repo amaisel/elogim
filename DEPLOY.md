@@ -102,26 +102,30 @@ needs.
 Each window opens **hours before the first kickoff it covers**. That padding is
 not slack, it is the whole trick: see *Why the windows open early* below.
 
-| Day (UTC) | Window | Covers |
-|-----------|--------------|--------|
-| Sun | 00:00-05:59 | Saturday-night finishes |
-| Sun | 08:00-23:59 | warm-up, then London games and the Sunday slate |
-| Mon | 00:00-05:59 | Sunday Night Football |
-| Mon | 19:00-23:59 | warm-up for Monday Night Football |
-| Tue | 00:00-05:59 | Monday Night Football |
-| Tue | 19:00-23:59 | warm-up for any Tuesday makeup game |
-| Wed | 00:00-03:59 | Tuesday-night finishes |
-| Wed | 19:00-23:59 | warm-up for Thursday Night Football's eve |
-| Thu | 00:00-03:59 | Wednesday-night finishes |
-| Thu | 13:00-23:59 | warm-up, then Thanksgiving afternoon games |
-| Fri | 00:00-05:59 | Thursday Night Football |
-| Fri | 13:00-23:59 | warm-up, then Black Friday and a Friday Christmas |
-| Sat | 00:00-05:59 | Friday-night finishes |
-| Sat | 13:00-23:59 | warm-up, then the December Saturday slates (Weeks 15-18) |
+| Day (UTC) | Awake | Asleep | Covers |
+|---|---|---|---|
+| Sun | 00:00-23:59 | — | Saturday-night finishes, London games, the Sunday slate |
+| Mon | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Sunday Night Football, then warm-up for Monday night |
+| Tue | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Monday Night Football, then warm-up for a Tuesday makeup |
+| Wed | 00:00-03:59, 19:00-23:59 | 04:00-18:59 | Tuesday-night finishes, then warm-up for Thursday's eve |
+| Thu | 00:00-23:59 | — | Wednesday-night finishes, Thanksgiving afternoon |
+| Fri | 00:00-23:59 | — | Thursday Night Football, Black Friday, a Friday Christmas |
+| Sat | 00:00-23:59 | — | Friday-night finishes, the December Saturday slates |
 
-That is ~102 hours a week, ~440 a month. Render's free allowance is 750 a
-month **shared across every free service in the workspace**, so this leaves
-roughly 300 hours of headroom — enough to absorb browser traffic and restarts.
+Four days are covered end to end; only Mon/Tue/Wed have a daytime gap, and the
+gap is 02:00-14:00 Eastern, when the league never plays. Every kickoff and
+every finish in the season — TNF, the Sunday slate, SNF, MNF, London,
+Thanksgiving, Black Friday, the Saturday slates — falls inside an awake window.
+
+That is **127 hours a week, ~554 a month** (three sleep gaps, so three
+spin-down tails of 15 min on top of the pinged hours). Render's free allowance
+is 750 a month **shared across every free service in the workspace**, which
+leaves ~196 hours — about 26% headroom for browser traffic and restarts.
+
+Before adding a window, check the workspace, not just this service: the only
+other free service here (`baisball`) is dormant and served no requests at all
+in the week this was measured, so effectively all 750 are elogim's. That stops
+being true the moment something else in the workspace starts staying awake.
 
 Do **not** close the gaps and ping around the clock. A 31-day month at 24/7 is
 744 hours against a 750 limit, and blowing the limit suspends *every* free
@@ -141,10 +145,81 @@ the service for the ping after it, and that is not reliable:
   it. The instance stayed down from 06:10 until 16:31, when ordinary browser
   traffic finally brought it up. The whole Sunday afternoon slate went
   un-synced, and the job disabled itself partway through (see below).
+- **Mon 2026-09-14, 19:00** — the same thing for five hours. The instance slept
+  at 06:10 and every ping from 19:00 to 00:10 came back 503 in under a second.
+  *Fast* is the tell: a cold start that is merely slow burns the full 30 s and
+  times out, so a sub-second 503 is not a timeout at all — it is Render
+  declining to wake the instance. The 19:00-23:59 job hit 25 failures and
+  switched itself off at 23:10; the 00:15 ping finally woke it in 26.5 s.
 
 Since you cannot count on the second ping, do not try. Open the window early
 enough that a wake-up failure that long still resolves before anything is at
 stake, and let the pings that matter arrive at an instance that is already up.
+
+**Check the routing header before you dig.** Render says which of these you
+are looking at, in a response header the dashboard does not show:
+
+```
+curl -sS -D - -o /dev/null https://<name>.onrender.com/health | grep -i x-render-routing
+```
+
+`x-render-routing: hibernate-wake-error` means Render tried to wake the
+hibernating instance and the wake itself failed — nothing is wrong with the
+app, the token, or the schedule, and redeploying fixes nothing. Both outages
+above were this. It clears on its own, but it has stayed broken for five hours,
+so treat it as an outage to wait out rather than a bug to chase. Turning on
+*Save responses* is what makes this visible after the fact: cron-job.org stores
+the headers with each execution, so the same line is in the job's history.
+
+The header is on the 503 itself, so a job whose last run failed has it already;
+if the instance is awake again by the time you look you will get no
+`x-render-routing` line at all, which is the healthy case.
+
+**Keep a cold-opening window under 25 pings.** cron-job.org disables a job
+after 25 *consecutive* failures, and nothing re-enables it. A window that opens
+onto a sleeping instance is the only place a wake outage can run up that count,
+so **no job that opens cold may fire 25 times in one window** — split it across
+two jobs until both are under.
+
+Only three windows a week open cold, and they are all the same one. Every other
+window starts while the instance is already awake from the window before it:
+
+| Day (UTC) | Asleep from | Window opens | Gap |
+|---|---|---|---|
+| Mon | 06:00 | 19:00 | 13 h |
+| Tue | 06:00 | 19:00 | 13 h |
+| Wed | 04:00 | 19:00 | 15 h |
+
+That is why this reads as a weekday problem: Thu-Sun are covered end to end, so
+a wake outage on those days has nothing to fail against. Mon/Tue/Wed 19:00 is
+the only door the app has to open by itself.
+
+At 10-minute pings, 19:00-23:59 is 30 firings — over the line, which is exactly
+how the job switched itself off on 2026-09-14. It is therefore **two** jobs:
+
+| Job | Window | Days | Interval | Pings |
+|---|---|---|---|---|
+| weeknight evening warm-up 19-21 | 19:00-21:59 | Mon, Tue, Wed | 10 min | 18 |
+| weeknight evening warm-up 22-23 | 22:00-23:59 | Mon, Tue, Wed | 10 min | 12 |
+
+Same coverage, same cadence, same instance-hours — but a wake outage lasting
+the whole evening now ends with both jobs still switched on, and the 00:00
+overnight window picks straight up.
+
+The windows that open warm still count past 25 (overnight is 72, Sunday live is
+132). Leave them: they only ever ping an instance that is already up, so they
+cannot accumulate failures the way a cold open can. The counter is consecutive
+*executions* rather than per window, so it does carry across days — which is
+why the disable notification in step c is not optional. When a job does trip,
+re-enable it in the dashboard, or on the API:
+
+```
+curl -X PATCH https://api.cron-job.org/jobs/<id> \
+  -H 'Authorization: Bearer <cron-job.org API key>' \
+  -H 'Content-Type: application/json' -d '{"job":{"enabled":true}}'
+```
+
+The schedule and headers survive being switched off.
 
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
 23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
@@ -197,32 +272,41 @@ covers everything below.
     15:05 with the window open until 23:59, and nothing said so. This alert is
     the difference between a five-minute blip and a silently dead afternoon.
 
-**d. Repeat for jobs 2 to 5.** A cron schedule is a cross-product of the days
-and the hours you tick, so one job cannot hold a different window on different
-days. These five are exactly the windows above, grouped by the window they
-share:
+**d. Repeat for the rest.** A cron schedule is a cross-product of the days and
+the hours you tick, so one job cannot hold a different window on different
+days. These nine are exactly the windows above. Live-scoring windows ping every
+5 minutes; warm-up windows, where nothing is at stake yet, every 10:
 
-| Job | Days (UTC) | Hours (UTC) | Covers |
-|---|---|---|---|
-| 1 | Thu, Fri, Sat | 13:00-23:59 | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
-| 2 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
-| 3 | Sun | 08:00-23:59 | London games, then the Sunday afternoon slate |
-| 4 | Mon, Tue, Wed | 19:00-23:59 | the run-up to Monday night, and midweek makeups |
-| 5 | Wed, Thu | 00:00-03:59 | Tuesday- and Wednesday-night finishes |
+| Job | Days (UTC) | Hours (UTC) | Every | Pings | Covers |
+|---|---|---|---|---|---|
+| overnight | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | 5 min | 72 | TNF, Fri/Sat-night finishes, SNF, MNF |
+| weeknight late | Wed, Thu | 00:00-03:59 | 5 min | 48 | Tuesday- and Wednesday-night finishes |
+| Sunday warm-up | Sun | 06:00-12:59 | 10 min | 42 | run-up to the London games |
+| Sunday live | Sun | 13:00-23:59 | 5 min | 132 | London games, then the Sunday slate |
+| morning keep-awake | Thu, Fri, Sat | 04:00-12:59 | 10 min | 54 | holds the instance up through the morning |
+| afternoon warm-up | Thu, Fri, Sat | 13:00-15:59 | 10 min | 18 | run-up to the afternoon slates |
+| afternoon live | Thu, Fri, Sat | 16:00-23:59 | 5 min | 96 | Thanksgiving, Black Friday, December Saturdays |
+| weeknight evening warm-up 19-21 | Mon, Tue, Wed | 19:00-21:59 | 10 min | 18 | run-up to Monday night and midweek makeups |
+| weeknight evening warm-up 22-23 | Mon, Tue, Wed | 22:00-23:59 | 10 min | 12 | the rest of that run-up |
 
 As cron expressions, for a service that takes them (`0` = Sunday):
 
 ```
-*/5 13-23 * * 4,5,6
-*/5 0-5   * * 5,6,0,1,2
-*/5 8-23  * * 0
-*/5 19-23 * * 1,2,3
-*/5 0-3   * * 3,4
+*/5  0-5   * * 0,1,2,5,6
+*/5  0-3   * * 3,4
+*/10 6-12  * * 0
+*/5  13-23 * * 0
+*/10 4-12  * * 4,5,6
+*/10 13-15 * * 4,5,6
+*/5  16-23 * * 4,5,6
+*/10 19-21 * * 1,2,3
+*/10 22-23 * * 1,2,3
 ```
 
-Jobs 2 and 5 are the two that never need their own warm-up: every window they
-open is preceded by an evening window on the day before, so the instance is
-already awake when midnight comes round.
+Only the last two open onto a sleeping instance; every other window is preceded
+by one that already has the service awake, so midnight and the morning windows
+never need a warm-up of their own. The evening run-up is deliberately **two**
+jobs rather than one — see *Keep a cold-opening window under 25 pings* above.
 
 **e. Check it works.** Turn on *Save responses* first — without it a failure
 leaves you nothing but a status line, which is most of why the 2026-09-06

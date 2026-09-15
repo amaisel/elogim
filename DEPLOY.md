@@ -15,6 +15,7 @@ The app is a single Flask process. It speaks two database dialects:
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
+| `ELOGIM_DB_CONNECT_TIMEOUT` | Optional | Seconds to wait for a Postgres connection before giving up. Default 10; `0` restores libpq's unbounded wait. Ignored if `DATABASE_URL` already sets `connect_timeout` |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
 ## Admin access
@@ -220,6 +221,21 @@ curl -X PATCH https://api.cron-job.org/jobs/<id> \
 ```
 
 The schedule and headers survive being switched off.
+
+**Or let the watchdog do it.** `.github/workflows/cron-watchdog.yml` runs daily,
+finds any `/sync` job sitting disabled *after a failed run*, and switches it
+back on. Set a repository secret `CRONJOB_API_KEY` (cron-job.org → Settings →
+API) or it exits without doing anything.
+
+It deliberately lives on GitHub rather than as an endpoint on the app: a
+watchdog hosted inside the thing it is watching is no use when that thing is
+what is down. The scheduled-workflow drift that got the old keep-alive pings
+retired — a median 46 minutes between firings, see `sync-ping.yml` — does not
+matter here, because it only has to find a job that is already off.
+
+It re-enables a job only when the last run *failed*, so one you switched off by
+hand after a clean run (a preseason window parked until August, say) is left
+alone.
 
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
 23:00-23:59 in August: preseason kickoffs cluster in one evening slot.

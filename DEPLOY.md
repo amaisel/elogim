@@ -15,6 +15,7 @@ The app is a single Flask process. It speaks two database dialects:
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
+| `ELOGIM_DB_CONNECT_TIMEOUT` | Optional | Seconds to wait for a Postgres connection before giving up. Default 10; `0` restores libpq's unbounded wait. Ignored if `DATABASE_URL` already sets `connect_timeout` |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
 ## Admin access
@@ -102,39 +103,30 @@ needs.
 Each window opens **hours before the first kickoff it covers**. That padding is
 not slack, it is the whole trick: see *Why the windows open early* below.
 
-| Day (UTC) | Window | Ping | Covers |
-|-----------|--------------|------|--------|
-| Sun | 00:00-05:59 | 5 min | Saturday-night finishes |
-| Sun | 06:00-12:59 | 10 min | keep-awake, then warm-up |
-| Sun | 13:00-23:59 | 5 min | London games, then the Sunday slate |
-| Mon | 00:00-05:59 | 5 min | Sunday Night Football |
-| Mon | 19:00-23:59 | 10 min | warm-up for Monday Night Football |
-| Tue | 00:00-05:59 | 5 min | Monday Night Football |
-| Tue | 19:00-23:59 | 10 min | warm-up for any Tuesday makeup game |
-| Wed | 00:00-03:59 | 5 min | Tuesday-night finishes |
-| Wed | 19:00-23:59 | 10 min | warm-up for Thursday Night Football's eve |
-| Thu | 00:00-03:59 | 5 min | Wednesday-night finishes |
-| Thu | 04:00-15:59 | 10 min | keep-awake, then warm-up |
-| Thu | 16:00-23:59 | 5 min | Thanksgiving afternoon games |
-| Fri | 00:00-05:59 | 5 min | Thursday Night Football |
-| Fri | 06:00-15:59 | 10 min | keep-awake, then warm-up |
-| Fri | 16:00-23:59 | 5 min | Black Friday and a Friday Christmas |
-| Sat | 00:00-05:59 | 5 min | Friday-night finishes |
-| Sat | 06:00-15:59 | 10 min | keep-awake, then warm-up |
-| Sat | 16:00-23:59 | 5 min | the December Saturday slates (Weeks 15-18) |
+| Day (UTC) | Awake | Asleep | Covers |
+|---|---|---|---|
+| Sun | 00:00-23:59 | — | Saturday-night finishes, London games, the Sunday slate |
+| Mon | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Sunday Night Football, then warm-up for Monday night |
+| Tue | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Monday Night Football, then warm-up for a Tuesday makeup |
+| Wed | 00:00-03:59, 19:00-23:59 | 04:00-18:59 | Tuesday-night finishes, then warm-up for Thursday's eve |
+| Thu | 00:00-23:59 | — | Wednesday-night finishes, Thanksgiving afternoon |
+| Fri | 00:00-23:59 | — | Thursday Night Football, Black Friday, a Friday Christmas |
+| Sat | 00:00-23:59 | — | Friday-night finishes, the December Saturday slates |
 
-Thursday through Sunday there are no gaps at all: the instance is awake
-continuously from Wed 19:00 to Mon 05:59. That is deliberate, and it is the
-only thing that actually prevents a cold open — see *Why the warm-up leg
-cannot warm anything* below.
+Four days are covered end to end; only Mon/Tue/Wed have a daytime gap, and the
+gap is 02:00-14:00 Eastern, when the league never plays. Every kickoff and
+every finish in the season — TNF, the Sunday slate, SNF, MNF, London,
+Thanksgiving, Black Friday, the Saturday slates — falls inside an awake window.
 
-That is ~127 hours a week, ~550 a month. Render's free allowance is 750 a
-month **shared across every free service in the workspace**, so this leaves
-roughly 200 hours of headroom. Check the other free services in the workspace
-before spending any more of it: as of 2026-09-11 `baisball` was the only other
-one, and it is password-gated and effectively idle apart from one daily deploy,
-so call it ~30 hours a month. That is the whole basis for the 200 being safe —
-if another free service appears, this budget is wrong.
+That is **127 hours a week, ~554 a month** (three sleep gaps, so three
+spin-down tails of 15 min on top of the pinged hours). Render's free allowance
+is 750 a month **shared across every free service in the workspace**, which
+leaves ~196 hours — about 26% headroom for browser traffic and restarts.
+
+Before adding a window, check the workspace, not just this service: the only
+other free service here (`baisball`) is dormant and served no requests at all
+in the week this was measured, so effectively all 750 are elogim's. That stops
+being true the moment something else in the workspace starts staying awake.
 
 Do **not** close the gaps and ping around the clock. A 31-day month at 24/7 is
 744 hours against a 750 limit, and blowing the limit suspends *every* free
@@ -154,134 +146,150 @@ the service for the ping after it, and that is not reliable:
   it. The instance stayed down from 06:10 until 16:31, when ordinary browser
   traffic finally brought it up. The whole Sunday afternoon slate went
   un-synced, and the job disabled itself partway through (see below).
-- **Thu 2026-09-10, 13:00** — the same two hours again, and this time with
-  the response headers saved. See below.
+- **Thu 2026-09-10, 13:00** — 26 pings over two hours, same again. This is the
+  one with the response headers saved, so it is the best-documented of the
+  three: Render's log for the service is **completely empty** from the 04:10
+  shutdown to 15:15, meaning no container was ever started across any of the
+  26. The job disabled itself at 15:05 with the window open until 23:59.
+- **Mon 2026-09-14, 19:00** — the same thing for five hours. The instance slept
+  at 06:10 and every ping from 19:00 to 00:10 came back 503 in under a second.
+  *Fast* is the tell: a cold start that is merely slow burns the full 30 s and
+  times out, so a sub-second 503 is not a timeout at all — it is Render
+  declining to wake the instance. The 19:00-23:59 job hit 25 failures and
+  switched itself off at 23:10; the 00:15 ping finally woke it in 26.5 s.
 
 Since you cannot count on the second ping, do not try. Open the window early
 enough that a wake-up failure that long still resolves before anything is at
 stake, and let the pings that matter arrive at an instance that is already up.
 
-**During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
-23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
-
-### There are two different 503s, and only one is a cold start
-
-Turning on *Save responses* paid for itself on 2026-09-10. Every one of that
-afternoon's 26 failures carried the same header:
+**Check the routing header before you dig.** Render says which of these you
+are looking at, in a response header the dashboard does not show:
 
 ```
-x-render-routing: hibernate-wake-error
+curl -sS -D - -o /dev/null https://<name>.onrender.com/health | grep -i x-render-routing
 ```
 
-That is not a cold start that ran out of clock. `hibernate-wake` is the router
-holding your request while the instance boots; `hibernate-wake-error` is the
-router giving up on the wake itself. The tell is the timing: these answered in
-440-1000 ms, far too fast to be 30 seconds of anything, and Render's log for
-the service is **completely empty** from the 04:10 shutdown to 15:15 — across
-all 26 pings no container was ever started. Nothing about the app was involved.
-It cannot be fixed in the app, and re-deploying will not clear it.
+`x-render-routing: hibernate-wake-error` means Render tried to wake the
+hibernating instance and the wake itself failed — nothing is wrong with the
+app, the token, or the schedule, and redeploying fixes nothing. Every outage
+above that never woke was this. It clears on its own, but it has stayed
+broken for five hours, so treat it as an outage to wait out rather than a bug
+to chase. Turning on *Save responses* is what makes this visible after the
+fact: cron-job.org stores the headers with each execution, so the same line is
+in the job's history.
 
-So read the saved header before theorising:
+The header is on the 503 itself, so a job whose last run failed has it already;
+if the instance is awake again by the time you look you will get no
+`x-render-routing` line at all, which is the healthy case.
+
+There are three values worth knowing, and only one of them is a cold start:
 
 | Header | What happened | What to do |
 |---|---|---|
-| `x-render-routing: dynamic` | request reached the app | it is an app problem — read the body |
-| `hibernate-wake` | instance was booting, 30 s ran out | normal; the sacrificial first ping |
-| `hibernate-wake-error` | Render could not wake the instance at all | nothing app-side; see below |
+| `x-render-routing: dynamic` | the request reached the app | it is an app problem — read the body |
+| `hibernate-wake` | the instance was booting and the 30 s ran out | normal; the sacrificial first ping |
+| `hibernate-wake-error` | Render could not wake the instance at all | nothing app-side; wait it out |
 
-The wake outage ends on its own, and the recorded ones ran long: 2026-09-06
-went at least 3 h 31 m (until browser traffic landed), 2026-09-10 at least
-2 h 15 m (until a manual request at 15:15 woke it in ~30 s and the 15:20 sync
-returned 200 in 1.6 s). Both were ended by an *outside* request rather than by
-the cron, so the true length of each is unknown — they may have gone on longer.
-
-### Opening early does not stop the job killing itself
-
-This is the part 2026-09-10 made clear. Opening the window hours early works
-exactly as intended for the pings that matter: nothing was at stake at 13:00
-on a Thursday, and the Thursday-night kickoff was still nine hours out. It does
-nothing at all about the **25-consecutive-failure auto-disable**, because the
-warm-up leg fires every five minutes just like the live leg does. 25 failures
-at 5-minute spacing is 2 h 05 m, which is shorter than either wake outage on
-record. So a long enough outage during the warm-up hours will reliably switch
-the job off — and it stays off for the live hours, which is the actual damage.
-On 2026-09-10 the job disabled itself at 15:05 with the window open to 23:59.
-
-So on 2026-09-11 every mixed window was **split into two jobs**: a warm-up leg
-on 10-minute spacing and a live leg on 5. The hours did not move. Two things
-come out of that, and the second matters more than the first.
-
-**The fuse is twice as long.** Warm-up hours need the process awake, not
-five-minute scores. Render hibernates after **15 idle minutes**, so anything
-under 15 keeps it up; 10 is the floor worth using, because 15 sits exactly on
-the boundary and will sometimes lose the race to scheduler jitter. At
-10-minute spacing 25 failures takes 4 h 10 m instead of 2 h 05 m.
-
-**The blast radius is now one leg, not the whole day.** This is the real win.
-Each job counts its own failures, so a warm-up leg that kills itself no longer
-takes the live hours with it — the live leg is a separate job that still fires
-on schedule. Under the old single-job layout, 13:00 killing itself at 15:05
-silenced everything through 23:59. Under the split, the same outage costs the
-warm-up hours and the afternoon still syncs.
-
-How much each leg can actually absorb in one day:
-
-| Leg | Pings in window | Can it self-disable in one day? |
-|---|---|---|
-| Thu/Fri/Sat warm-up 13:00-15:59 | 18 | **No** — the window ends first |
-| Sun warm-up 08:00-12:59 | 30 | Yes, at ~12:10 — but the 13:00 live leg is untouched |
-| Mon/Tue/Wed warm-up 19:00-23:59 | 30 | Yes, at ~23:10 — but the overnight leg is untouched |
-| Live legs (5 min) | 96-132 | Only if a wake outage outlives the whole warm-up leg |
-
-The live legs are the ones that would hurt, and they are also the ones least
-exposed: each opens onto an instance its warm-up leg has been pinging for
-three to five hours, so it should never meet a cold start at all.
-
-None of this is a fix, only a longer fuse and a smaller blast radius. The fix
-is to stop hibernating: Render's Starter tier does not sleep, so there is no
-wake to fail and no failure spiral to survive. Until then, the
-disable-notification is what keeps an outage to one afternoon instead of one
-season.
-
-### Why the warm-up leg cannot warm anything
-
-Three cold opens, three failures, none of them ended by the cron:
+**No cold open has ever been ended by the window that was failing.** That is
+the part worth internalising, because it falsifies the obvious reading of
+*open the window early*:
 
 | Window opened | Outage | Ended by |
 |---|---|---|
 | Sun 2026-09-06 13:00 | ≥3 h 31 m | browser traffic at 16:31 |
 | Thu 2026-09-10 13:00 | ≥2 h 15 m | a manual request at 15:15 |
 | Fri 2026-09-11 13:00 | ~1 h 35 m | a manual request at ~14:35 |
+| Mon 2026-09-14 19:00 | ~5 h | a ping — but at 00:15, from the *next* window |
 
-That is the whole design assumption falsified. "Open the window early so the
-sacrificial ping wakes the instance for the ones that matter" only works if a
-ping can wake it. These get `hibernate-wake-error` in 400-1000 ms and no
-container is ever started, however many of them you send. A held request from
-a browser does wake it; a cron ping never has. Why the two differ is
-Render-side and not visible from the dashboard.
+Three were ended by a request from outside the cron entirely. The fourth is
+the closest thing to a counter-example and still makes the point: the ping
+that worked came five hours and one window later, long after the 19:00 job
+had exhausted its 25 failures and switched itself off. The first two hours of
+padding bought nothing in any of the four.
 
-It is *not* a Cloudflare edge problem — worth recording, because it looks like
-one. Every cron ping routes through Paris (`CF-RAY: ...-CDG`), so a broken edge
-is the obvious theory. It is wrong: the successful pings come through the same
-CDG edge. Warm instance, 200 from CDG; hibernating instance, wake-error from
-CDG. The edge is not the variable.
+A held request from a browser does wake it; a ping that gets
+`hibernate-wake-error` in 400-1000 ms does not, however many you send in a
+row. Why the two differ is Render-side and not visible from the dashboard. So
+the padding hours are not a warm-up in any meaningful sense — they are simply
+where the failures are cheapest, and the only thing that actually prevents a
+cold open is never sleeping in the first place.
 
-So the padding hours are not a warm-up in any meaningful sense — they are just
-where the failures are cheapest. **The only thing that prevents a cold open is
-never going to sleep in the first place**, which is why the Thu-Sun windows
-were joined up on 2026-09-11 into one continuous stretch from Wed 19:00 to
-Mon 05:59. Across those four days no wake is ever needed, so there is no wake
-to fail. They cover Thursday Night Football, the whole Sunday slate, Sunday
-Night Football, the December Saturday slates, Thanksgiving and Black Friday.
+**It is not a Cloudflare edge problem.** Worth recording because it looks
+exactly like one and costs an afternoon to rule out twice. Every cron ping
+routes through Paris (`CF-RAY: ...-CDG`), so a broken edge is the first
+theory anyone forms. It is wrong: the *successful* pings come through that
+same CDG edge. Warm instance, 200 from CDG; hibernating instance,
+wake-error from CDG. The edge is not the variable.
 
-Mon, Tue and Wed still open cold at 19:00, and deliberately so: closing those
-three gaps as well means 24/7, which is ~730 hours against a 750 cap that
-another service is also drawing on. The exposure is understood and ranked
-last — each of those evenings is warm-up for a kickoff after midnight UTC, so
-an outage of the length seen so far has hours to clear before anything is at
-stake. **Monday is the one to watch**, because Monday Night Football sits
-behind it; if a Monday outage ever runs past 23:59, pull that window's opening
-back from 19:00 to 15:00 (~4 hours a week) rather than closing the gap.
+**The actual fix is money.** Render's Starter tier does not hibernate, so
+there is no wake to fail and none of the machinery below — the window split,
+the watchdog, the disable notification — needs to exist. Everything here is
+working around a free tier, and it is worth re-reading that sentence before
+adding a tenth job.
+
+**Keep a cold-opening window under 25 pings.** cron-job.org disables a job
+after 25 *consecutive* failures, and nothing re-enables it. A window that opens
+onto a sleeping instance is the only place a wake outage can run up that count,
+so **no job that opens cold may fire 25 times in one window** — split it across
+two jobs until both are under.
+
+Only three windows a week open cold, and they are all the same one. Every other
+window starts while the instance is already awake from the window before it:
+
+| Day (UTC) | Asleep from | Window opens | Gap |
+|---|---|---|---|
+| Mon | 06:00 | 19:00 | 13 h |
+| Tue | 06:00 | 19:00 | 13 h |
+| Wed | 04:00 | 19:00 | 15 h |
+
+That is why this reads as a weekday problem: Thu-Sun are covered end to end, so
+a wake outage on those days has nothing to fail against. Mon/Tue/Wed 19:00 is
+the only door the app has to open by itself.
+
+At 10-minute pings, 19:00-23:59 is 30 firings — over the line, which is exactly
+how the job switched itself off on 2026-09-14. It is therefore **two** jobs:
+
+| Job | Window | Days | Interval | Pings |
+|---|---|---|---|---|
+| weeknight evening warm-up 19-21 | 19:00-21:59 | Mon, Tue, Wed | 10 min | 18 |
+| weeknight evening warm-up 22-23 | 22:00-23:59 | Mon, Tue, Wed | 10 min | 12 |
+
+Same coverage, same cadence, same instance-hours — but a wake outage lasting
+the whole evening now ends with both jobs still switched on, and the 00:00
+overnight window picks straight up.
+
+The windows that open warm still count past 25 (overnight is 72, Sunday live is
+132). Leave them: they only ever ping an instance that is already up, so they
+cannot accumulate failures the way a cold open can. The counter is consecutive
+*executions* rather than per window, so it does carry across days — which is
+why the disable notification in step c is not optional. When a job does trip,
+re-enable it in the dashboard, or on the API:
+
+```
+curl -X PATCH https://api.cron-job.org/jobs/<id> \
+  -H 'Authorization: Bearer <cron-job.org API key>' \
+  -H 'Content-Type: application/json' -d '{"job":{"enabled":true}}'
+```
+
+The schedule and headers survive being switched off.
+
+**Or let the watchdog do it.** `.github/workflows/cron-watchdog.yml` runs daily,
+finds any `/sync` job sitting disabled *after a failed run*, and switches it
+back on. Set a repository secret `CRONJOB_API_KEY` (cron-job.org → Settings →
+API) or it exits without doing anything.
+
+It deliberately lives on GitHub rather than as an endpoint on the app: a
+watchdog hosted inside the thing it is watching is no use when that thing is
+what is down. The scheduled-workflow drift that got the old keep-alive pings
+retired — a median 46 minutes between firings, see `sync-ping.yml` — does not
+matter here, because it only has to find a job that is already off.
+
+It re-enables a job only when the last run *failed*, so one you switched off by
+hand after a clean run (a preseason window parked until August, say) is left
+alone.
+
+**During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
+23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
 
 ### Setting up cron-job.org from scratch
 
@@ -319,8 +327,7 @@ covers everything below.
     the query string wins, so a stale `?token=` will out-vote a correct
     header and break the sync the moment you rotate.)
   - **Schedule** — custom: the days and hours of **job 1** from the table in
-    step d, with that row's minute list — every 5 (`0,5,10,…,55`) on a live
-    leg, every 10 (`0,10,…,50`) on a warm-up leg.
+    step d, minutes every 5 (`0,5,10,…,55`).
   - **Timeout** — 30 s, which is the free-tier maximum and cannot be raised.
     Plan around it rather than against it; see *Why the windows open early*.
   - **Notifications** — turn on failure notifications. `/sync` answers 500 when
@@ -331,62 +338,42 @@ covers everything below.
     how the Sunday 2026-09-06 slate was lost: the job switched itself off at
     15:05 with the window open until 23:59, and nothing said so. This alert is
     the difference between a five-minute blip and a silently dead afternoon.
-    It is also the only thing that caught the identical 2026-09-10 recurrence
-    — same job, same 15:05, same open window. Re-enabling is a toggle in the
-    dashboard, but nothing re-enables it for you — and the toggle alone is not
-    proof of anything, because the next ping may still land on a hibernating
-    instance. Watch one run go green before you call it fixed.
 
-**d. Repeat for jobs 2 to 8.** A cron schedule is a cross-product of the days
-and the hours you tick, so one job cannot hold a different window on different
-days. These eight are exactly the windows above, grouped by the window they
-share:
+**d. Repeat for the rest.** A cron schedule is a cross-product of the days and
+the hours you tick, so one job cannot hold a different window on different
+days. These nine are exactly the windows above. Live-scoring windows ping every
+5 minutes; warm-up windows, where nothing is at stake yet, every 10:
 
-| Job | Days (UTC) | Hours (UTC) | Ping | Covers |
-|---|---|---|---|---|
-| 0 | Thu, Fri, Sat | 04:00-12:59 | 10 min | keep-awake |
-| 1 | Thu, Fri, Sat | 13:00-15:59 | 10 min | warm-up |
-| 2 | Thu, Fri, Sat | 16:00-23:59 | 5 min | Thanksgiving and Christmas afternoons, Black Friday, the December Saturday slates |
-| 3 | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | 5 min | Thursday Night Football, Friday- and Saturday-night finishes, Sunday Night Football, Monday Night Football |
-| 4 | Sun | 06:00-12:59 | 10 min | keep-awake, then warm-up |
-| 5 | Sun | 13:00-23:59 | 5 min | London games, then the Sunday afternoon slate |
-| 6 | Mon, Tue, Wed | 19:00-23:59 | 10 min | the run-up to Monday night, and midweek makeups |
-| 7 | Wed, Thu | 00:00-03:59 | 5 min | Tuesday- and Wednesday-night finishes |
+| Job | Days (UTC) | Hours (UTC) | Every | Pings | Covers |
+|---|---|---|---|---|---|
+| overnight | Fri, Sat, Sun, Mon, Tue | 00:00-05:59 | 5 min | 72 | TNF, Fri/Sat-night finishes, SNF, MNF |
+| weeknight late | Wed, Thu | 00:00-03:59 | 5 min | 48 | Tuesday- and Wednesday-night finishes |
+| Sunday warm-up | Sun | 06:00-12:59 | 10 min | 42 | run-up to the London games |
+| Sunday live | Sun | 13:00-23:59 | 5 min | 132 | London games, then the Sunday slate |
+| morning keep-awake | Thu, Fri, Sat | 04:00-12:59 | 10 min | 54 | holds the instance up through the morning |
+| afternoon warm-up | Thu, Fri, Sat | 13:00-15:59 | 10 min | 18 | run-up to the afternoon slates |
+| afternoon live | Thu, Fri, Sat | 16:00-23:59 | 5 min | 96 | Thanksgiving, Black Friday, December Saturdays |
+| weeknight evening warm-up 19-21 | Mon, Tue, Wed | 19:00-21:59 | 10 min | 18 | run-up to Monday night and midweek makeups |
+| weeknight evening warm-up 22-23 | Mon, Tue, Wed | 22:00-23:59 | 10 min | 12 | the rest of that run-up |
 
 As cron expressions, for a service that takes them (`0` = Sunday):
 
 ```
+*/5  0-5   * * 0,1,2,5,6
+*/5  0-3   * * 3,4
+*/10 6-12  * * 0
+*/5  13-23 * * 0
 */10 4-12  * * 4,5,6
 */10 13-15 * * 4,5,6
 */5  16-23 * * 4,5,6
-*/5  0-5   * * 5,6,0,1,2
-*/10 6-12  * * 0
-*/5  13-23 * * 0
-*/10 19-23 * * 1,2,3
-*/5  0-3   * * 3,4
+*/10 19-21 * * 1,2,3
+*/10 22-23 * * 1,2,3
 ```
 
-Job 0 is the keep-awake leg. On Fri and Sat its 04:00-05:59 hours overlap the
-overnight leg, which is deliberate and free: those hours are already awake, so
-the duplicate pings cost no instance time and let one job cover Thursday's
-04:00 start (the late leg ends at 03:55) and Fri/Sat's 06:00 start in a single
-cross-product.
-
-Jobs 3 and 7 never need their own warm-up: every window they open is preceded
-by a window on the day before, so the instance is already awake when midnight
-comes round. That is also why they are 5-minute legs with no 10-minute
-sibling — they never meet a hibernating instance.
-
-Job 6 has no live sibling either, for the opposite reason: every Mon/Tue/Wed
-evening kickoff lands after midnight UTC, inside job 3's window. The whole
-19:00-23:59 stretch is warm-up, so all of it runs at 10 minutes.
-
-The split points are set so no kickoff can ever land on a 10-minute leg. The
-earliest Sunday kickoff is the London 09:30 Eastern slot (13:30 UTC), so
-Sunday goes live at 13:00. The earliest Thu/Fri/Sat kickoff is 12:30 Eastern,
-which is 17:30 UTC in November and December when those slates actually happen,
-so those days go live at 16:00 — an hour and a half of margin, and still
-correct if one ever lands during EDT.
+Only the last two open onto a sleeping instance; every other window is preceded
+by one that already has the service awake, so midnight and the morning windows
+never need a warm-up of their own. The evening run-up is deliberately **two**
+jobs rather than one — see *Keep a cold-opening window under 25 pings* above.
 
 **e. Check it works.** Turn on *Save responses* first — without it a failure
 leaves you nothing but a status line, which is most of why the 2026-09-06

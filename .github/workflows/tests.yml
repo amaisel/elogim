@@ -66,3 +66,40 @@ jobs:
         env:
           TEST_DATABASE_URL: ${{ matrix.engine == 'postgres' && 'postgresql://postgres:postgres@localhost:5432/elogim_test' || '' }}
         run: pytest tests/ -q
+
+  # The browser suite, kept out of the engine matrix above on purpose: a
+  # Playwright or browser problem should read as a browser problem, not as
+  # "SQLite is broken". It runs on SQLite only -- what it tests is the page,
+  # and every server-side behaviour underneath it is already covered on both
+  # engines by the job above.
+  e2e:
+    runs-on: ubuntu-latest
+    name: browser
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e .[test,e2e]
+
+      # --with-deps pulls the system libraries headless Chromium needs; the
+      # runner image does not carry all of them.
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+
+      - name: Run the browser suite
+        run: pytest tests/e2e -q
+
+      # Screenshots and traces of whatever failed, which is the only way to
+      # see a layout failure that happened on someone else's machine.
+      - name: Keep the wreckage
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failures
+          path: test-results/
+          if-no-files-found: ignore

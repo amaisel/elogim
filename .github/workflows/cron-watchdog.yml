@@ -1,0 +1,105 @@
+# Re-enables a sync job that switched itself off.
+#
+# cron-job.org disables a job after 25 consecutive failures and nothing turns
+# it back on, so one bad evening becomes a permanently dead window. That is how
+# the 2026-09-06 and 2026-09-14 outages persisted: the job stopped, and it
+# stayed stopped until someone noticed. See DEPLOY.md > Why the windows open
+# early.
+#
+# Scheduled workflows were retired from this repo for good reason -- see
+# sync-ping.yml, where a */10 schedule measured a median 46 minutes between
+# firings. That drift is fatal for a keep-alive ping against a 15-minute
+# hibernation timer. It is harmless here: this runs once a day and only needs
+# to catch a job that is already off, so an hour of slop costs nothing.
+#
+# Deliberately hosted on GitHub rather than as an endpoint on the app itself:
+# a watchdog that runs inside the thing it is watching cannot help when that
+# thing is the part that is down.
+#
+# Requires a repository secret CRONJOB_API_KEY -- cron-job.org > Settings >
+# API. Without it this exits quietly, so set it or the watchdog is decorative.
+# Note that GitHub disables scheduled workflows after 60 days with no repo
+# activity; a manual run re-arms them.
+name: Cron watchdog
+
+on:
+  schedule:
+    # 12:17 UTC daily. Off the hour because every cron service is busiest at :00,
+    # and inside the Sun/Thu/Fri/Sat awake windows so a re-enabled job gets a
+    # live instance on its next firing rather than a cold one.
+    - cron: "17 12 * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  reenable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-enable sync jobs that hit the failure threshold
+        env:
+          CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
+          # Only jobs pointing at this host are ever touched.
+          SYNC_HOST: ${{ vars.ELOGIM_SYNC_HOST || 'elogim.onrender.com' }}
+        run: |
+          if [ -z "$CRONJOB_API_KEY" ]; then
+            echo "::warning::CRONJOB_API_KEY is not set -- the watchdog is not watching anything."
+            exit 0
+          fi
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, urllib.request
+
+          API = "https://api.cron-job.org"
+          KEY = os.environ["CRONJOB_API_KEY"]
+          HOST = os.environ["SYNC_HOST"]
+
+          def call(path, method="GET", payload=None):
+              req = urllib.request.Request(
+                  f"{API}{path}",
+                  method=method,
+                  data=json.dumps(payload).encode() if payload else None,
+                  headers={
+                      "Authorization": f"Bearer {KEY}",
+                      "Content-Type": "application/json",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  body = r.read().decode()
+              return json.loads(body) if body.strip() else {}
+
+          jobs = call("/jobs").get("jobs", [])
+
+          # Only a job that is off *and* whose last run failed looks
+          # auto-disabled. One switched off by hand after a clean run is a
+          # deliberate choice -- a preseason window parked until August, say --
+          # and the watchdog must not fight it. lastStatus 1 is OK, 0 is
+          # "never run"; neither is the signature we are looking for.
+          stuck = [
+              j for j in jobs
+              if not j["enabled"]
+              and HOST in j.get("url", "")
+              and "/sync" in j.get("url", "")
+              and j.get("lastStatus") not in (0, 1)
+          ]
+
+          print(f"Checked {len(jobs)} cron-job.org jobs.\n")
+          if not stuck:
+              print("Nothing to do -- no sync job is sitting disabled after a failure.")
+              raise SystemExit(0)
+
+          print("| Job | Last status | Re-enabled |")
+          print("|---|---|---|")
+          failed = False
+          for j in stuck:
+              try:
+                  call(f"/jobs/{j['jobId']}", "PATCH", {"job": {"enabled": True}})
+                  ok = "yes"
+              except Exception as exc:                      # noqa: BLE001
+                  ok = f"FAILED: {exc}"
+                  failed = True
+              print(f"| {j['title']} | {j.get('lastStatus')} | {ok} |")
+
+          # A job left disabled is the exact silent failure this exists to
+          # prevent, so end red rather than green.
+          raise SystemExit(1 if failed else 0)
+          EOF

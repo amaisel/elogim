@@ -8,6 +8,7 @@
 
 import os
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -17,6 +18,33 @@ from elogim.data import get_db, get_or_create_user, init_db, set_setting
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+
+
+# A few hours before WEEK_ONE_OPENER kicks off. Two of these tests render a
+# card you can still pick, which is only true before kickoff -- is_game_locked
+# compares the kickoff against the wall clock, so on 2026-09-11 they began
+# failing on their own, with no commit touching them.
+#
+# Freeze the clock rather than move the fixture forward. The opener is a
+# Thursday-night game and this whole file is about how that card looks; a
+# kickoff kept "a few days out" would drift across weekdays and quietly stop
+# testing Thursday. Moving it would also contradict
+# test_kickoff_carries_an_iso_utc_timestamp_for_the_browser, which pins the
+# literal timestamp.
+FROZEN_NOW = datetime(2026, 9, 10, 18, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def before_kickoff(monkeypatch):
+    """Hold the clock at FROZEN_NOW, so 'has this kicked off yet' is a fact
+    about the fixture rather than about the day the suite happens to run."""
+
+    class _Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return FROZEN_NOW if tz is not None else FROZEN_NOW.replace(tzinfo=None)
+
+    monkeypatch.setattr(data, "datetime", _Frozen)
 
 
 @pytest.fixture

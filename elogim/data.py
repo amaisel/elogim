@@ -15,6 +15,19 @@ DB_PATH = Path(os.environ.get("ELOGIM_DB", Path(__file__).parent / "elogim.db"))
 # needed on hosts without a persistent disk (e.g. Render's free tier).
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
+# libpq waits indefinitely for a connection by default. A serverless Postgres
+# that has scaled to zero (Neon's free tier does, after ~5 idle minutes) can
+# take seconds to resume, and if it never does, the calling thread is pinned
+# with no bound -- one of eight gunicorn threads, gone until the process dies.
+# Ten seconds clears a normal resume comfortably and still leaves room inside
+# the 30 s an external cron allows for the whole request. libpq raises anything
+# below 2 to 2. Override with ELOGIM_DB_CONNECT_TIMEOUT; 0 restores the old
+# unbounded wait.
+DB_CONNECT_TIMEOUT = int(os.environ.get("ELOGIM_DB_CONNECT_TIMEOUT", "10"))
+
+# Respect a timeout already spelled out in the URL rather than overriding it.
+_HAS_CONNECT_TIMEOUT = re.compile(r"[?&]connect_timeout=")
+
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,23}$")
 
 # Sign-in codes are exactly 4 digits, stored only as a werkzeug hash.
@@ -87,12 +100,20 @@ NFL_TEAMS = {
 }
 
 
+def _pg_connect_kwargs() -> dict:
+    if DB_CONNECT_TIMEOUT <= 0 or _HAS_CONNECT_TIMEOUT.search(DATABASE_URL):
+        return {}
+    return {"connect_timeout": DB_CONNECT_TIMEOUT}
+
+
 def get_db():
     if is_postgres():
         import psycopg
         from psycopg.rows import dict_row
 
-        return PGConnection(psycopg.connect(DATABASE_URL, row_factory=dict_row))
+        return PGConnection(
+            psycopg.connect(DATABASE_URL, row_factory=dict_row, **_pg_connect_kwargs())
+        )
     db = sqlite3.connect(str(DB_PATH))
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")

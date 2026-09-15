@@ -10,12 +10,69 @@
     --green: #0b7a3e;
     --red: #ce3a2f;
     --gold: #96690a;
+    /* Text drawn ON an --ink fill (the active week pill, the primary button,
+       your own leaderboard row). This has to be a token of its own: --ink
+       inverts in dark mode, and without a matching inverse for what sits on
+       top, every one of those becomes white text on a white fill. */
+    --on-ink: #ffffff;
+    --ink-hover: #2e3540;
+    /* How far a team's own colour is lifted toward white before being used as
+       foreground. Zero here: on white, the 32 palettes are already readable
+       as they ship. On a dark ground the darkest of them -- Cowboys navy,
+       Ravens purple -- vanish, so the dark block raises it. */
+    --team-lift: 0%;
+    /* A pick nobody has made yet -- deliberately not --text-faint, which is
+       for text that means something. */
+    --text-placeholder: #aeb4bc;
+    --shadow-thumb: rgba(17, 20, 23, 0.25);
+    --field-line: rgba(17, 20, 23, 0.035);
     --display: "Barlow Condensed", "Arial Narrow", sans-serif;
     --body: "Inter", -apple-system, "Segoe UI", sans-serif;
     --mono: "IBM Plex Mono", "SF Mono", "Menlo", monospace;
     --radius: 8px;
+    /* One side gutter, shared by .container and by anything that needs to
+       break out of it. Wide enough for a notch in landscape. */
+    --gutter: max(24px, env(safe-area-inset-left), env(safe-area-inset-right));
     --shadow-card: 0 1px 2px rgba(17, 20, 23, 0.04);
     --shadow-lift: 0 4px 14px rgba(17, 20, 23, 0.08);
+}
+
+/* ── Dark ────────────────────────────────────────────── */
+/* Sunday night, on a couch, on a phone, is how this game is mostly read, and
+   a white page at that hour is a torch. Only the tokens change: everything
+   downstream is derived from them, including the 32 team colours, which
+   color-mix toward --surface and so re-tint themselves.
+
+   --ink and --on-ink swap roles rather than both going light. --ink is the
+   "strongest thing on the page" -- text, and the fill behind the active week
+   pill -- so in dark it is near-white, and --on-ink, the text drawn on that
+   fill, becomes the dark ground. */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #101317;
+        --surface: #171b21;
+        --surface-hover: #1d222a;
+        --border: #2b313a;
+        --ink: #eef1f5;
+        --text: #dfe4ea;
+        --text-muted: #9aa4b1;
+        --text-faint: #808b98;
+        /* Lifted off the light-ground values, which read as mud on dark:
+           these are the same hues at higher lightness. */
+        --green: #4ade80;
+        --red: #f87171;
+        --gold: #e3b341;
+        --on-ink: #101317;
+        --ink-hover: #cbd3dc;
+        --text-placeholder: #5a6572;
+        /* A black shadow on a dark ground is invisible; depth here comes from
+           a deeper black plus the surface being lighter than the page. */
+        --shadow-thumb: rgba(0, 0, 0, 0.6);
+        --field-line: rgba(255, 255, 255, 0.03);
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --shadow-lift: 0 4px 14px rgba(0, 0, 0, 0.5);
+        --team-lift: 40%;
+    }
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -25,14 +82,16 @@ body {
     background: var(--bg);
     color: var(--text);
     line-height: 1.55;
-    min-height: 100vh;
+    /* dvh, not vh: 100vh is measured against the viewport with the mobile
+       browser chrome collapsed, so it overshoots the screen on first paint. */
+    min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
 }
 
 .container {
     max-width: 1120px;
     margin: 0 auto;
-    padding: 0 24px 48px;
+    padding: 0 var(--gutter) calc(48px + env(safe-area-inset-bottom));
 }
 
 /* Numbers everywhere use the data face */
@@ -97,8 +156,10 @@ header.topbar {
     transition: background 0.15s, color 0.15s;
 }
 
-.season-selector a:hover { background: var(--border); color: var(--text); }
-.season-selector a.active { background: var(--ink); color: #fff; }
+@media (hover: hover) {
+    .season-selector a:hover { background: var(--border); color: var(--text); }
+}
+.season-selector a.active { background: var(--ink); color: var(--on-ink); }
 
 /* ── Scoreboard strip ────────────────────────────────── */
 .scoreboard-banner {
@@ -230,6 +291,42 @@ header.topbar {
     padding-bottom: 8px;
     border-bottom: 1px solid var(--border);
 }
+
+/* "9/16 picked", and a way to get to the tenth. On a phone the slate is a
+   long scroll and the one thing you came to do is the game you have not
+   called yet. */
+.pick-progress {
+    font-family: var(--body);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.4px;
+    text-transform: none;
+    color: var(--text-muted);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+}
+
+.pick-progress .count { font-family: var(--mono); color: var(--ink); font-weight: 600; }
+
+/* Pressed reads as pressed, so the state is visible and not only announced. */
+.pick-progress[aria-pressed="true"] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--on-ink);
+}
+
+body.hide-finished .game-card.completed { display: none; }
+
+/* "/5" is context for the rank, not part of it. */
+.score-item .value .rank-of {
+    font-size: 0.8em;
+    color: var(--text-faint);
+    font-weight: 500;
+}
+.pick-progress.done .count { color: var(--green); }
 
 /* Admin tools that sit on the games section heading */
 .section-tools {
@@ -367,11 +464,24 @@ header.topbar {
     transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.week-nav a:hover { border-color: var(--text-faint); color: var(--text); }
-.week-nav a.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+@media (hover: hover) {
+    .week-nav a:hover { border-color: var(--text-faint); color: var(--text); }
+}
+.week-nav a.active { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+
+/* ── Sticky bar (week nav + phone pane switch) ───────── */
+/* Desktop: a plain wrapper, nothing sticks. Phone: the one row you need while
+   you are 12 cards deep -- which week you are in, and which half of the page
+   you are looking at. */
+.pane-tabs { display: none; }
 
 /* ── Game cards ──────────────────────────────────────── */
 .game-card {
+    /* The card's two team colours, lifted for the current scheme. Everything
+       below uses these rather than the raw --away-color/--home-color the
+       template sets. */
+    --away: color-mix(in srgb, #fff var(--team-lift), var(--away-color, var(--border)));
+    --home: color-mix(in srgb, #fff var(--team-lift), var(--home-color, var(--border)));
     position: relative;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -390,19 +500,26 @@ header.topbar {
     top: 0; left: 0; right: 0;
     height: 3px;
     background: linear-gradient(90deg,
-        var(--away-color, var(--border)) 0%,
-        var(--away-color, var(--border)) 38%,
-        var(--home-color, var(--border)) 62%,
-        var(--home-color, var(--border)) 100%);
+        var(--away) 0%,
+        var(--away) 38%,
+        var(--home) 62%,
+        var(--home) 100%);
 }
 
-.game-card:hover {
-    box-shadow: var(--shadow-lift);
-    transform: translateY(-1px);
+@media (hover: hover) {
+    .game-card:hover {
+        box-shadow: var(--shadow-lift);
+        transform: translateY(-1px);
+    }
+
+    .game-card.completed:hover, .game-card.locked:hover { transform: none; box-shadow: var(--shadow-card); }
 }
 
 .game-card.completed { opacity: 0.92; }
-.game-card.completed:hover, .game-card.locked:hover { transform: none; box-shadow: var(--shadow-card); }
+
+/* A pick the server never acknowledged. Gold rather than red: the pick is not
+   wrong, it is just still only on this phone. */
+.game-card.pick-unsaved { box-shadow: inset 0 0 0 2px var(--gold); }
 
 .game-kickoff {
     font-size: 0.72rem;
@@ -426,6 +543,7 @@ header.topbar {
 }
 
 .team-side {
+    --team: color-mix(in srgb, #fff var(--team-lift), var(--team-color, var(--ink)));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -447,9 +565,9 @@ header.topbar {
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    border: 2px solid var(--team-color, var(--ink));
-    background: color-mix(in srgb, var(--team-color, var(--ink)) 12%, var(--surface));
-    color: color-mix(in srgb, var(--team-color, var(--ink)) 45%, var(--ink));
+    border: 2px solid var(--team);
+    background: color-mix(in srgb, var(--team) 12%, var(--surface));
+    color: color-mix(in srgb, var(--team) 45%, var(--ink));
     font-family: var(--display);
     font-size: 1.2rem;
     font-weight: 700;
@@ -458,15 +576,32 @@ header.topbar {
 }
 
 .team-side.winner {
-    border-color: var(--team-color, var(--green));
-    background: color-mix(in srgb, var(--team-color, var(--green)) 7%, var(--surface));
+    border-color: var(--team);
+    background: color-mix(in srgb, var(--team) 7%, var(--surface));
 }
+/* Faded toward the page, whichever way that is. At 0.45 on a dark ground the
+   losing side faded into the background entirely -- readable as "dimmed" on
+   white, invisible on black. */
 .team-side.loser { opacity: 0.45; filter: grayscale(0.5); }
 
+/* On a light page, dimming with opacity fades toward white and still reads.
+   On a dark one it fades toward the background, and it compounds: a losing
+   side on a completed card was carrying 0.45 x 0.92 and measured 2.15:1. So
+   in dark the completed card stops dimming wholesale -- it is already marked
+   by its muted colours and its score -- and the losing side gives back more
+   of itself. Both numbers come from tests/e2e/test_dark.py. */
+@media (prefers-color-scheme: dark) {
+    .team-side.loser { opacity: 0.82; filter: grayscale(0.3); }
+    .game-card.completed { opacity: 1; }
+}
+
 .team-name {
-    /* The tracks can now be narrower than a single long word, so let one
-       break rather than spill over the card. */
-    overflow-wrap: break-word;
+    /* The tracks can be narrower than a single long word, so let one break
+       rather than spill over the card. `anywhere` rather than `break-word`:
+       only `anywhere` lowers the min-content width, and without that the
+       column simply sized itself to "JACKSONVILLE" and overflowed -- the
+       break-on-overflow never got a chance to happen. */
+    overflow-wrap: anywhere;
     font-family: var(--display);
     font-size: 1.05rem;
     font-weight: 600;
@@ -479,7 +614,7 @@ header.topbar {
 /* The card's headline: YOUR number, in the team's colour. This is the thing
    the page is actually about -- the model's guess is a footnote under it. */
 .team-pick {
-    color: var(--pick-color);
+    color: color-mix(in srgb, #fff var(--team-lift), var(--pick-color));
     font-size: 1.6rem;
     font-weight: 700;
     line-height: 1.1;
@@ -491,7 +626,7 @@ header.topbar {
    get it -- otherwise a game you never opened is indistinguishable from one you
    deliberately called a coin flip, and both score 0 for very different reasons.
    JS drops this class on the first drag. */
-.team-pick.is-unset { color: #aeb4bc; }
+.team-pick.is-unset { color: var(--text-placeholder); }
 
 
 
@@ -512,6 +647,7 @@ header.topbar {
 
 .game-meta {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 10px;
     align-items: center;
@@ -557,9 +693,14 @@ header.topbar {
 .points-badge.negative { color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
 .points-badge.zero { color: var(--text-muted); background: var(--bg); }
 
-/* ── Territory slider ────────────────────────────────── */
-/* The track is painted in both team colors, split at the thumb:
-   drag the boundary to divide 100% between the teams. */
+/* ── Pick slider ─────────────────────────────────────── */
+/* The fill grows out of the 50% midpoint toward whoever you favour, so at a
+   genuine coin flip it has no width at all. A two-colour split at the thumb --
+   what this used to claim to be, though the gradient never actually moved --
+   cannot say that: on an axis where 0 is "away team certain" and 100 is "home
+   team certain", whichever side you call territory reads backwards at one end.
+   Each end of the track still carries a tint of that team's colour, which is
+   what names the direction once the labels get small. */
 .prob-slider-row {
     display: flex;
     align-items: center;
@@ -581,18 +722,57 @@ header.topbar {
 
 .prob-slider-row input[type="range"] {
     flex: 1;
+    /* The control can be narrower than its content box on a 320px card. */
+    min-width: 0;
     -webkit-appearance: none;
     appearance: none;
-    height: 10px;
-    border-radius: 999px;
+    /* The box is the hit area, not the bar: the track pseudo-elements below
+       paint the visible 10px, so the target can be finger-sized without the
+       slider looking like a gutter. */
+    height: 30px;
+    background: none;
     outline: none;
     cursor: ew-resize;
-    background: var(--border);
+    /* pan-y, not none: horizontal gestures reach the pointer handlers in
+       index.html, and a vertical one still scrolls the page rather than
+       nudging somebody's pick on the way past. */
+    touch-action: pan-y;
+    --lean-from: min(50%, var(--thumb-mix, 50%));
+    --lean-to: max(50%, var(--thumb-mix, 50%));
+    --lean-color: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
+    --track-base: linear-gradient(to right,
+        color-mix(in srgb, var(--away) 26%, var(--border)) 0%,
+        var(--border) 46%,
+        var(--border) 54%,
+        color-mix(in srgb, var(--home) 26%, var(--border)) 100%);
+    --track-fill: linear-gradient(to right,
+        transparent 0 var(--lean-from),
+        var(--lean-color) var(--lean-from) var(--lean-to),
+        transparent var(--lean-to) 100%);
+}
+
+.prob-slider-row input[type="range"]::-webkit-slider-runnable-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--track-fill), var(--track-base);
+}
+
+.prob-slider-row input[type="range"]::-moz-range-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--track-fill), var(--track-base);
 }
 
 .prob-slider-row input[type="range"]:disabled {
     cursor: default;
     opacity: 0.55;
+    touch-action: auto;
+}
+
+/* Same reasoning as .team-side.loser: fading toward a dark page is fading to
+   nothing, so a locked pick needs more of itself left to stay readable. */
+@media (prefers-color-scheme: dark) {
+    .prob-slider-row input[type="range"]:disabled { opacity: 0.75; }
 }
 
 /* Thumb fill blends the two team colors by how far the pick leans,
@@ -600,34 +780,61 @@ header.topbar {
 .prob-slider-row input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
-    width: 12px;
-    height: 24px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
+    box-sizing: border-box;
+    width: 14px;
+    height: 26px;
+    /* Centre the puck on a 10px track: (10 - 26) / 2. */
+    margin-top: -8px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
     border: 2px solid var(--ink);
     cursor: ew-resize;
-    box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
+    box-shadow: 0 1px 4px var(--shadow-thumb);
     transition: transform 0.12s;
 }
 
-.prob-slider-row input[type="range"]:not(:disabled)::-webkit-slider-thumb:hover { transform: scaleY(1.12); }
+@media (hover: hover) {
+    .prob-slider-row input[type="range"]:not(:disabled)::-webkit-slider-thumb:hover { transform: scaleY(1.12); }
+}
 
 .prob-slider-row input[type="range"]::-moz-range-thumb {
-    width: 8px;
-    height: 20px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--home-color, var(--ink)) var(--thumb-mix, 50%), var(--away-color, var(--ink)));
+    box-sizing: border-box;
+    width: 14px;
+    height: 26px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--home) var(--thumb-mix, 50%), var(--away));
     border: 2px solid var(--ink);
     cursor: ew-resize;
-    box-shadow: 0 1px 4px rgba(17, 20, 23, 0.25);
+    box-shadow: 0 1px 4px var(--shadow-thumb);
 }
 
 .prob-slider-row input[type="range"]:focus-visible {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 25%, transparent);
 }
 
+/* A thumb is a target before it is decoration. 12x24 was under the 24px WCAG
+   minimum and nowhere near a thumb's 44px; on a touch screen the puck grows
+   and the whole row becomes a 44px band. */
+@media (pointer: coarse) {
+    .prob-slider-row input[type="range"] { height: 44px; }
+    .prob-slider-row input[type="range"]::-webkit-slider-runnable-track { height: 14px; }
+    .prob-slider-row input[type="range"]::-moz-range-track { height: 14px; }
+    .prob-slider-row input[type="range"]::-webkit-slider-thumb {
+        width: 28px;
+        height: 28px;
+        margin-top: -7px;
+        border-radius: 50%;
+    }
+    .prob-slider-row input[type="range"]::-moz-range-thumb {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+    }
+}
+
 .stakes-row {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 10px;
     margin-top: 8px;
@@ -640,8 +847,8 @@ header.topbar {
     font-weight: 600;
 }
 
-.stakes-row .away { color: var(--away-color, var(--text-muted)); }
-.stakes-row .home { color: var(--home-color, var(--text-muted)); }
+.stakes-row .away { color: var(--away); }
+.stakes-row .home { color: var(--home); }
 
 /* ── Model predictions & everyone's picks ────────────── */
 .model-preds, .all-picks {
@@ -676,11 +883,13 @@ header.topbar {
 
 .btn-primary {
     background: var(--ink);
-    color: #fff;
+    color: var(--on-ink);
     border-color: var(--ink);
 }
 
-.btn-primary:hover { background: #2e3540; border-color: #2e3540; }
+@media (hover: hover) {
+    .btn-primary:hover { background: var(--ink-hover); border-color: var(--ink-hover); }
+}
 .btn-primary:disabled { opacity: 0.6; cursor: default; }
 
 .btn-secondary {
@@ -688,7 +897,9 @@ header.topbar {
     color: var(--text-muted);
 }
 
-.btn-secondary:hover { border-color: var(--text-faint); color: var(--text); }
+@media (hover: hover) {
+    .btn-secondary:hover { border-color: var(--text-faint); color: var(--text); }
+}
 
 .btn-sm { padding: 3px 10px; font-size: 0.74rem; }
 
@@ -730,7 +941,9 @@ header.topbar {
 
 .ratings-table tr:last-child td { border-bottom: none; }
 .ratings-table tbody tr { transition: background 0.12s; }
-.ratings-table tbody tr:hover { background: var(--surface-hover); }
+@media (hover: hover) {
+    .ratings-table tbody tr:hover { background: var(--surface-hover); }
+}
 
 .leaderboard-table { margin-bottom: 24px; }
 
@@ -917,10 +1130,10 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 #toast {
     position: fixed;
     left: 50%;
-    bottom: 28px;
+    bottom: calc(28px + env(safe-area-inset-bottom));
     transform: translate(-50%, 16px);
     background: var(--ink);
-    color: #fff;
+    color: var(--on-ink);
     font-size: 0.78rem;
     padding: 9px 18px;
     border-radius: 999px;
@@ -936,7 +1149,7 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 
 /* ── Login ───────────────────────────────────────────── */
 body.login-page {
-    min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -944,8 +1157,8 @@ body.login-page {
        reads as a deliberate field, not dead space. */
     background-image: repeating-linear-gradient(
         to bottom,
-        rgba(17, 20, 23, 0.035) 0,
-        rgba(17, 20, 23, 0.035) 1px,
+        var(--field-line) 0,
+        var(--field-line) 1px,
         transparent 1px,
         transparent 64px
     );
@@ -1019,7 +1232,8 @@ body.login-page {
 
 /* ── Responsive ──────────────────────────────────────── */
 @media (max-width: 768px) {
-    .container { padding: 0 14px 40px; }
+    :root { --gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+    .container { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
     .main-grid { grid-template-columns: 1fr; }
     .info-grid { grid-template-columns: 1fr; gap: 0; }
     .info-grid > section + section > h3 {
@@ -1027,15 +1241,173 @@ body.login-page {
         padding-top: 12px;
         border-top: 1px solid var(--border);
     }
-    header.topbar { justify-content: center; text-align: center; }
-    .scoreboard-banner { flex-wrap: nowrap; }
-    .score-item { padding: 10px 12px; min-width: 84px; }
+
+    /* Header, compacted: the slate should start near the top of the screen.
+       The login page keeps its subtitle -- there it is the only thing saying
+       what you have opened. */
+    header.topbar {
+        justify-content: center;
+        text-align: center;
+        padding: 12px 0 10px;
+        margin-bottom: 14px;
+        gap: 10px;
+    }
+    .container:not(.login-container) .brand h1 { font-size: 1.6rem; }
+    .container:not(.login-container) .brand .subtitle { display: none; }
+    .topbar-right { gap: 8px; }
+
+    /* A popover anchored to the right edge of a centred summary can hang off
+       the side of a phone. Pin it to the screen instead. */
+    .code-change-body {
+        position: fixed;
+        left: var(--gutter);
+        right: var(--gutter);
+        min-width: 0;
+    }
+
+    /* Wrap the tiles rather than parking half of them off the right edge of a
+       scroller with no scrollbar to announce itself. The 1px gap over a border
+       -coloured background draws the hairlines a flex row got from borders. */
+    .scoreboard-banner {
+        display: grid;
+        /* Two columns, not auto-fit: the tile count is small and even in the
+           usual case, so a fixed pair tiles evenly instead of leaving the last
+           one stranded on a row of its own. */
+        grid-template-columns: 1fr 1fr;
+        gap: 1px;
+        overflow: hidden;
+        /* Surface, not border: the gaps still draw the hairlines because each
+           tile paints its own background over this, but an odd tile count now
+           leaves a gap that looks like the card rather than like a hole. */
+        background: var(--surface);
+        box-shadow: inset 0 0 0 1px var(--border);
+    }
+    .score-item { box-shadow: 0 0 0 1px var(--border); }
+    .score-item {
+        background: var(--surface);
+        padding: 9px 8px;
+        min-width: 0;
+    }
+    .score-item + .score-item { border-left: none; }
+    .score-item .label { white-space: normal; font-size: 0.62rem; letter-spacing: 0.8px; }
+    .score-item .value { font-size: 1.15rem; }
+
+    /* The heading keeps its own line and the controls get theirs, rather than
+       three buttons and a title fighting over one row. */
+    .section-title { flex-wrap: wrap; }
+    .section-tools { width: 100%; justify-content: flex-end; }
+
     .team-crest { width: 46px; height: 46px; font-size: 1rem; }
-    .prob-slider-row .slider-team { display: none; }
+    /* Two names have to fit either side of the score in a third of a phone.
+       A grid item will not shrink under its own min-content unless told to. */
+    .team-side { min-width: 0; }
+    .team-name { font-size: 0.88rem; }
+    .prob-slider-row { gap: 8px; }
+    .prob-slider-row .slider-team { font-size: 0.72rem; letter-spacing: 0.5px; }
+
+    /* The strip travels with you: changing week, or flipping to the
+       standings, stops meaning "scroll back to the top first". */
+    .sticky-bar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        margin: 0 calc(-1 * var(--gutter)) 14px;
+        padding: 6px var(--gutter) 0;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
+    }
+    .sticky-bar .week-nav { margin-bottom: 6px; padding-bottom: 4px; }
+    .sticky-bar .week-group-label { font-size: 0.6rem; }
+
+    .pane-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 3px;
+        margin-bottom: 6px;
+        padding: 3px;
+        background: var(--border);
+        border-radius: 999px;
+    }
+    .pane-tab {
+        min-height: 34px;
+        font-family: var(--display);
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 1.2px;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        background: none;
+        border: none;
+        border-radius: 999px;
+        cursor: pointer;
+    }
+    .pane-tab.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
+
+    body[data-pane="standings"] #pane-picks { display: none; }
+    body[data-pane="picks"] #pane-standings { display: none; }
+}
+
+/* ── Touch ───────────────────────────────────────────── */
+@media (pointer: coarse) {
+    /* iOS zooms the whole page when a focused control renders under 16px, and
+       never zooms back out. Labels can stay small; the field cannot.
+
+       !important because this has to beat every per-panel rule that sizes its
+       own inputs -- a media query adds no specificity, and the alternative is
+       restating a list of selectors that will drift. Same reasoning as the
+       reduced-motion block below: a platform-level override, not a style. */
+    input:not([type="range"]), select, textarea { font-size: 16px !important; }
+    /* Which does mean restating the one field that was already bigger: the
+       sign-in keypad reads as four spaced digits, not as a text box. */
+    .login-card input[name="code"] { font-size: 1.4rem !important; }
+
+    /* 24px is the WCAG 2.5.8 floor and 44px is what a thumb actually wants. */
+    .btn, .btn-sm, .pick-progress {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .week-nav a, .season-selector a {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; }
+}
+
+/* The longest names ("Jacksonville", "Philadelphia") set the floor here, and
+   on the narrowest phones still in use they do not clear it at 0.88rem. */
+/* Below this there is no size at which "Jacksonville" and "Philadelphia" both
+   clear a third of the screen -- not in the fallback face, which is the one a
+   phone on a bad connection is actually showing. The crest directly above
+   carries the city, so the name line drops to the nickname rather than
+   breaking a word down the middle. */
+@media (max-width: 420px) {
+    .team-city { display: none; }
+    /* Tracking is 0.5px a character, which on a ten-letter nickname is 5px of
+       the margin that decides whether it breaks. */
+    .team-name { font-size: 0.8rem; letter-spacing: 0; }
+    /* 8px of padding either side of each column is 16px the longest nickname
+       does not have to spare. */
+    .team-side { padding-left: 4px; padding-right: 4px; }
+    /* The score sits between the two names and takes its width out of theirs,
+       so the longest nicknames -- "Commanders", "Buccaneers" -- only clear the
+       column once it shrinks too. Sized against the fallback face rather than
+       Barlow Condensed: the phone that has not loaded the webfont yet is
+       exactly the phone on the bad connection. */
+    .game-matchup { gap: 8px; }
+    .game-score { font-size: 1.15rem; }
+}
+
+/* The old 320px phones, where a final score and two ten-letter nicknames
+   ("Commanders", "Buccaneers") are competing for one line's worth of room. */
+@media (max-width: 360px) {
+    .team-name { font-size: 0.64rem; }
+    .game-score { font-size: 1rem; }
 }
 
 /* ── Bye week ─────────────────────────────────────────── */

@@ -13,6 +13,10 @@ dependencies = [
 deploy = ["gunicorn>=21"]
 postgres = ["psycopg[binary]>=3.1"]
 test = ["pytest>=8"]
+# The browser suite under tests/e2e. Kept out of `test` so the engine matrix
+# installs neither Playwright nor a browser: without them tests/e2e/conftest.py
+# ignores the whole package, and `pytest tests/` stays green and fast.
+e2e = ["playwright>=1.45"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -22,7 +26,7 @@ build-backend = "setuptools.build_meta"
 include = ["elogim*"]
 
 [tool.setuptools.package-data]
-elogim = ["templates/*.html", "static/*.css"]
+elogim = ["templates/*.html", "static/*.css", "static/*.webmanifest", "static/icons/*.png"]
 
 [project.scripts]
 elogim = "elogim.app:main"

@@ -146,6 +146,11 @@ the service for the ping after it, and that is not reliable:
   it. The instance stayed down from 06:10 until 16:31, when ordinary browser
   traffic finally brought it up. The whole Sunday afternoon slate went
   un-synced, and the job disabled itself partway through (see below).
+- **Thu 2026-09-10, 13:00** — 26 pings over two hours, same again. This is the
+  one with the response headers saved, so it is the best-documented of the
+  three: Render's log for the service is **completely empty** from the 04:10
+  shutdown to 15:15, meaning no container was ever started across any of the
+  26. The job disabled itself at 15:05 with the window open until 23:59.
 - **Mon 2026-09-14, 19:00** — the same thing for five hours. The instance slept
   at 06:10 and every ping from 19:00 to 00:10 came back 503 in under a second.
   *Fast* is the tell: a cold start that is merely slow burns the full 30 s and
@@ -166,15 +171,61 @@ curl -sS -D - -o /dev/null https://<name>.onrender.com/health | grep -i x-render
 
 `x-render-routing: hibernate-wake-error` means Render tried to wake the
 hibernating instance and the wake itself failed — nothing is wrong with the
-app, the token, or the schedule, and redeploying fixes nothing. Both outages
-above were this. It clears on its own, but it has stayed broken for five hours,
-so treat it as an outage to wait out rather than a bug to chase. Turning on
-*Save responses* is what makes this visible after the fact: cron-job.org stores
-the headers with each execution, so the same line is in the job's history.
+app, the token, or the schedule, and redeploying fixes nothing. Every outage
+above that never woke was this. It clears on its own, but it has stayed
+broken for five hours, so treat it as an outage to wait out rather than a bug
+to chase. Turning on *Save responses* is what makes this visible after the
+fact: cron-job.org stores the headers with each execution, so the same line is
+in the job's history.
 
 The header is on the 503 itself, so a job whose last run failed has it already;
 if the instance is awake again by the time you look you will get no
 `x-render-routing` line at all, which is the healthy case.
+
+There are three values worth knowing, and only one of them is a cold start:
+
+| Header | What happened | What to do |
+|---|---|---|
+| `x-render-routing: dynamic` | the request reached the app | it is an app problem — read the body |
+| `hibernate-wake` | the instance was booting and the 30 s ran out | normal; the sacrificial first ping |
+| `hibernate-wake-error` | Render could not wake the instance at all | nothing app-side; wait it out |
+
+**No cold open has ever been ended by the window that was failing.** That is
+the part worth internalising, because it falsifies the obvious reading of
+*open the window early*:
+
+| Window opened | Outage | Ended by |
+|---|---|---|
+| Sun 2026-09-06 13:00 | ≥3 h 31 m | browser traffic at 16:31 |
+| Thu 2026-09-10 13:00 | ≥2 h 15 m | a manual request at 15:15 |
+| Fri 2026-09-11 13:00 | ~1 h 35 m | a manual request at ~14:35 |
+| Mon 2026-09-14 19:00 | ~5 h | a ping — but at 00:15, from the *next* window |
+
+Three were ended by a request from outside the cron entirely. The fourth is
+the closest thing to a counter-example and still makes the point: the ping
+that worked came five hours and one window later, long after the 19:00 job
+had exhausted its 25 failures and switched itself off. The first two hours of
+padding bought nothing in any of the four.
+
+A held request from a browser does wake it; a ping that gets
+`hibernate-wake-error` in 400-1000 ms does not, however many you send in a
+row. Why the two differ is Render-side and not visible from the dashboard. So
+the padding hours are not a warm-up in any meaningful sense — they are simply
+where the failures are cheapest, and the only thing that actually prevents a
+cold open is never sleeping in the first place.
+
+**It is not a Cloudflare edge problem.** Worth recording because it looks
+exactly like one and costs an afternoon to rule out twice. Every cron ping
+routes through Paris (`CF-RAY: ...-CDG`), so a broken edge is the first
+theory anyone forms. It is wrong: the *successful* pings come through that
+same CDG edge. Warm instance, 200 from CDG; hibernating instance,
+wake-error from CDG. The edge is not the variable.
+
+**The actual fix is money.** Render's Starter tier does not hibernate, so
+there is no wake to fail and none of the machinery below — the window split,
+the watchdog, the disable notification — needs to exist. Everything here is
+working around a free tier, and it is worth re-reading that sentence before
+adding a tenth job.
 
 **Keep a cold-opening window under 25 pings.** cron-job.org disables a job
 after 25 *consecutive* failures, and nothing re-enables it. A window that opens

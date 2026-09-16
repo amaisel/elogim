@@ -1,5 +1,6 @@
 """Flask application for the NFL Elo prediction game."""
 
+import bisect
 import logging
 import os
 from datetime import timedelta
@@ -229,6 +230,20 @@ def _render_week(season: int, week: int | None = None):
 
     phase = phase_for(week)
 
+    # The weeks either side of this one, taken from the same list the week nav
+    # renders so a "next week" link can never land on a week with nothing on
+    # it. Preseason weeks are excluded for the same reason group_weeks drops
+    # them: they are not part of the league.
+    #
+    # By position rather than by lookup, so a week that is not in the list at
+    # all still gets its neighbours: an unsynced week deep in the season keeps
+    # the way back, and a preseason slate points forward to Week 1.
+    nav_weeks = [w for w in weeks if w >= 1]
+    at = bisect.bisect_left(nav_weeks, week)
+    after = at + 1 if at < len(nav_weeks) and nav_weeks[at] == week else at
+    prev_week = nav_weeks[at - 1] if at > 0 else None
+    next_week = nav_weeks[after] if after < len(nav_weeks) else None
+
     # Where you stand is the number people open the app for, and it is the one
     # the scoreboard strip did not carry. Computed here rather than in the
     # template: the ordering is already in hand, and finding your own position
@@ -247,6 +262,8 @@ def _render_week(season: int, week: int | None = None):
         current_week=current_week,
         phase=phase,
         is_preseason=phase == PHASE_PRESEASON,
+        prev_week=prev_week,
+        next_week=next_week,
         week_label=week_label,
         week_title=week_title,
         week_name=week_name,
@@ -276,6 +293,15 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
     On free hosting the app spins down when idle, taking the APScheduler
     poller down with it. This catches the app up on the first visit after
     a wake-up. Failures are swallowed — a stale scoreboard beats a 500.
+
+    Score-only, with one exception: an upcoming week with no games at all
+    gets pulled. This runs inside somebody's page load, so every ESPN
+    request here is latency they pay for, and a schedule already on record
+    is not worth any. A schedule that is *missing* is — DEPLOY.md records
+    whole days where the cron never woke the instance, and a family opening
+    the site to find nothing to pick is the failure this costs a second to
+    avoid. One week per visit, so the wait stays bounded; a second missing
+    week is picked up by the next visit, the poller, or the cron.
     """
     from datetime import datetime, timedelta, timezone
 
@@ -304,8 +330,33 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         internal_week = playable_week(espn_to_internal(espn_week, espn_st))
         sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
+        _pull_one_missing_upcoming_week(db, espn_season, internal_week)
     except Exception:
         log.exception("Stale-sync on page load failed")
+
+
+def _pull_one_missing_upcoming_week(db, season: int, week: int) -> None:
+    """Fetch the first of the upcoming weeks that has no games stored."""
+    from elogim.espn import EspnUnavailable, sync_week
+    from elogim.weeks import upcoming_weeks
+
+    for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
+        stored = db.execute(
+            "SELECT COUNT(*) AS c FROM games WHERE season = ? AND week = ?",
+            (season, upcoming),
+        ).fetchone()["c"]
+        if stored:
+            continue
+        try:
+            sync_week(db, season, upcoming)
+            _store_model_predictions(db, season, upcoming)
+        except EspnUnavailable as e:
+            # Weather, not a bug. A traceback per page load for the hours an
+            # ESPN outage lasts buries the lines that mean something.
+            log.warning("Missing week %s not pulled -- ESPN unreachable: %s", upcoming, e)
+        except Exception:
+            log.exception("Could not pull missing upcoming week %s", upcoming)
+        return
 
 
 @app.route("/")
@@ -395,19 +446,32 @@ def submit_score():
 # A long backlog of never-synced weeks is therefore pulled a few at a time
 # across successive calls rather than in one request that would run past the
 # 30 s a warm request actually gets.
-MAX_BACKFILL_WEEKS = 6
+#
+# Backfill is the part of that budget worth trading away: it is history, it
+# catches up over the next few pings either way, and the weeks people are
+# waiting to *pick* are not. Five plus the current week plus SYNC_AHEAD_WEEKS
+# is the same worst-case request count this had when it pulled six and one.
+MAX_BACKFILL_WEEKS = 5
+
+# How many future weeks every sync pulls. One was the old behaviour and it
+# only ever held up for someone who opened the app weekly: pick a fortnight
+# out, or open it the Tuesday after a slate went final, and the week you
+# wanted was not on the board. Two keeps the next two slates pickable at all
+# times -- and re-pulling them is how a flexed kickoff time reaches us, so
+# they are worth the request even once they are on record.
+SYNC_AHEAD_WEEKS = 2
 
 
 def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     """Weeks /sync should pull, oldest first, and how many were left over.
 
-    The week in progress and the one after it are always pulled: that is
-    where live scores and the next slate to pick come from. Earlier weeks
-    are pulled only while they are unfinished — no games stored at all, or
-    some still without a final score — so a season already on record costs
-    no extra ESPN requests on every cron ping.
+    The week in progress and the next SYNC_AHEAD_WEEKS after it are always
+    pulled: that is where live scores and the slates still to pick come from.
+    Earlier weeks are pulled only while they are unfinished — no games stored
+    at all, or some still without a final score — so a season already on
+    record costs no extra ESPN requests on every cron ping.
     """
-    from elogim.weeks import next_week, playable_week
+    from elogim.weeks import playable_week, upcoming_weeks
 
     current = playable_week(current)
     rows = db.execute(
@@ -422,9 +486,7 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     remaining = max(0, len(backlog) - MAX_BACKFILL_WEEKS)
 
     weeks = backlog[:MAX_BACKFILL_WEEKS] + [current]
-    upcoming = next_week(current)
-    if upcoming is not None:
-        weeks.append(upcoming)
+    weeks += upcoming_weeks(current, SYNC_AHEAD_WEEKS)
     return weeks, remaining
 
 
@@ -618,9 +680,9 @@ def do_sync_week(week):
 
     No longer wired to a button — /sync now catches up past, current, and
     upcoming weeks by itself. This stays as an admin escape hatch for the
-    one case /sync will not cover: pulling a week further out than next
-    week, or re-pulling a week whose games are all final and so is skipped
-    as finished. `week` is our internal numbering; the ESPN week and season
+    one case /sync will not cover: pulling a week further out than the
+    SYNC_AHEAD_WEEKS it looks ahead, or re-pulling a week whose games are
+    all final and so is skipped as finished. `week` is our internal numbering; the ESPN week and season
     type are derived from it.
     """
     if not g.is_admin:
@@ -646,27 +708,30 @@ def do_sync_week(week):
         return jsonify({"error": str(e)}), 500
 
 
-def _sync_upcoming_week(db, season: int, week: int) -> None:
-    """Pull the NEXT week's schedule as well as the current one.
+def _sync_upcoming_weeks(db, season: int, week: int) -> None:
+    """Pull the next SYNC_AHEAD_WEEKS schedules as well as the current one.
 
     ESPN names whichever week is in progress, which by kickoff day is often a
     slate that is already final. Syncing only that week means the games people
     still have to pick never arrive on their own, and an admin has to fetch
-    each week by hand. Failures here are swallowed: next week's schedule is
-    worth less than this week's scores, and it will be retried on the next
-    sync anyway.
-    """
-    from elogim.espn import sync_week
-    from elogim.weeks import next_week
+    each week by hand. Pulling a couple ahead also covers the family that sits
+    down once a fortnight rather than every Sunday.
 
-    upcoming = next_week(week)
-    if upcoming is None:
-        return
-    try:
-        sync_week(db, season, upcoming)
-        _store_model_predictions(db, season, upcoming)
-    except Exception:
-        log.exception("Could not sync upcoming week %s", upcoming)
+    Failures are swallowed per week, and one week's failure does not cost the
+    weeks after it: a future schedule is worth less than this week's scores,
+    and it will be retried on the next poll anyway.
+    """
+    from elogim.espn import EspnUnavailable, sync_week
+    from elogim.weeks import upcoming_weeks
+
+    for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
+        try:
+            sync_week(db, season, upcoming)
+            _store_model_predictions(db, season, upcoming)
+        except EspnUnavailable as e:
+            log.warning("Upcoming week %s not synced -- ESPN unreachable: %s", upcoming, e)
+        except Exception:
+            log.exception("Could not sync upcoming week %s", upcoming)
 
 
 def _store_model_predictions(db, season: int, week: int) -> None:
@@ -728,6 +793,24 @@ def _update_elo_for_completed(db, season: int, week: int) -> None:
 
 @app.route("/advance", methods=["POST"])
 def do_advance():
+    """Move the stored season/week pointer on by hand.
+
+    No longer wired to a button, and deliberately so. The pointer belongs to
+    ESPN: /sync and the background poller both set it to whatever week ESPN
+    names, so a hand-made advance either gets overwritten within minutes or,
+    if it were made to stick, would strand the landing page in a week that has
+    not kicked off while live scores arrive elsewhere. As a *button* it was
+    worse than useless -- for any week still being played it refused with a
+    raw 400 that a form POST renders as a blank page of JSON, which is what
+    "the Advance button doesn't work" meant.
+
+    Looking at the next week is navigation, and the slate now carries
+    prev/next links for it. What is left here is the escape hatch for the
+    case ESPN cannot answer for: a season played from manually entered
+    scores, where nothing else ever moves the pointer. It stays a JSON API,
+    admin-only, with the same refusals -- an unplayed week and an unsynced
+    one are both reasons not to move.
+    """
     if not g.is_admin:
         return jsonify({"error": "Admin only"}), 403
     try:

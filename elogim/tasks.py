@@ -60,15 +60,15 @@ def poll_scores() -> None:
         # See the note in app.py::do_sync -- this must not write
         # current_season directly, or a season can roll over with no
         # between-season Elo reversion.
-        # Keep the upcoming slate available without anyone clicking Fetch.
+        # Keep the upcoming slates available without anyone clicking Fetch.
         try:
-            from elogim.app import _sync_upcoming_week
+            from elogim.app import _sync_upcoming_weeks
 
-            _sync_upcoming_week(db, espn_season, internal_week)
+            _sync_upcoming_weeks(db, espn_season, internal_week)
         except EspnUnavailable as e:
-            log.warning("Could not sync the upcoming week -- ESPN unreachable: %s", e)
+            log.warning("Could not sync the upcoming weeks -- ESPN unreachable: %s", e)
         except Exception:
-            log.exception("Could not sync the upcoming week")
+            log.exception("Could not sync the upcoming weeks")
 
         set_current_season_week(db, espn_season, internal_week)
         set_setting(db, "last_score_sync", datetime.now(timezone.utc).isoformat())

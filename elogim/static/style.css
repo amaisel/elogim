@@ -1113,6 +1113,13 @@ select, .action-row input[type="number"], .action-row input[type="text"] {
 /* ── Misc ────────────────────────────────────────────── */
 .week-actions { margin-top: 16px; text-align: center; }
 
+/* Previous on the left, next on the right, and next alone still sits right --
+   the direction of travel is part of what the link says. Its own class, not
+   .week-actions, which the Add Player form also wears for the margin. */
+.week-jump { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.week-jump a { padding: 10px 16px; font-size: 0.8rem; }
+.week-jump a[rel="next"] { margin-left: auto; }
+
 .empty-state {
     text-align: center;
     padding: 48px 20px;

@@ -507,19 +507,30 @@ def _record_espn_ok(db) -> None:
     set_setting(db, ESPN_FAIL_COUNT_KEY, "0")
 
 
-def _record_espn_failure(db, detail: str) -> None:
+def _note_espn_trouble(db, detail: str) -> None:
+    """Record what went wrong, without claiming the sync came back empty.
+
+    Kept apart from the counter because a sync that fetched some weeks and
+    was refused others is not a blackout: the board is current, and the
+    trouble is still worth being able to read.
+    """
     from datetime import datetime, timezone
 
-    try:
-        n = int(get_setting(db, ESPN_FAIL_COUNT_KEY) or 0)
-    except (TypeError, ValueError):
-        n = 0
-    set_setting(db, ESPN_FAIL_COUNT_KEY, str(n + 1))
     set_setting(
         db,
         ESPN_FAIL_KEY,
         f"{datetime.now(timezone.utc).isoformat()} {detail}"[:300],
     )
+
+
+def _record_espn_failure(db, detail: str) -> None:
+    """A sync that got nothing at all from ESPN. Only these are counted."""
+    _note_espn_trouble(db, detail)
+    try:
+        n = int(get_setting(db, ESPN_FAIL_COUNT_KEY) or 0)
+    except (TypeError, ValueError):
+        n = 0
+    set_setting(db, ESPN_FAIL_COUNT_KEY, str(n + 1))
 
 
 @app.route("/sync/freshness")
@@ -655,10 +666,21 @@ def do_sync():
         # a year could previously roll over with no reversion at all.
         set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
-        if espn_unavailable:
-            _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable")
-        elif synced:
+        # Data arriving is what "fresh" means, so any week coming back
+        # restarts the clock and clears the counter -- even if others were
+        # refused in the same request. Getting that backwards would fire the
+        # alarm in the steady state the rate-limiting actually produces: this
+        # asks for up to eight weeks at once, so the later asks are the ones
+        # refused while the earlier ones succeed.
+        if synced:
+            if espn_unavailable:
+                _note_espn_trouble(
+                    g.db,
+                    f"{espn_unavailable} week(s) unreachable, {len(synced)} synced",
+                )
             _record_espn_ok(g.db)
+        elif espn_unavailable:
+            _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable, none synced")
         g.db.commit()
 
         return jsonify(

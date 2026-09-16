@@ -204,3 +204,60 @@ def test_the_probe_does_not_itself_sync(db, app_module, espn_down):
     driving the thing it is measuring."""
     app_module.app.test_client().get(f"/sync/freshness?token={TOKEN}")
     assert get_setting(db, app_module.ESPN_FAIL_COUNT_KEY) in (None, "0")
+
+
+# --- a partial failure is not a blackout ---
+
+@pytest.fixture
+def espn_flaky(monkeypatch):
+    """ESPN answers for some weeks and not others in the same request.
+
+    This is the expected shape of the real failure, not an exotic one: the
+    403s are edge rate-limiting, and /sync asks for up to eight weeks in a
+    row, so the later asks are the ones that get refused.
+    """
+    import elogim.espn as espn
+
+    def flaky(season, week, season_type=2, timeout=15):
+        # The live week comes back; the weeks asked for after it are refused.
+        # Keyed on the week rather than call order so it behaves the same on
+        # every request, not just the first.
+        if week > 3:
+            raise espn.EspnUnavailable("403 from the edge")
+        return []
+
+    monkeypatch.setattr(espn, "get_current_nfl_week", lambda timeout=10: (2026, 3, 2))
+    monkeypatch.setattr(espn, "fetch_week", flaky)
+
+
+def test_a_partial_failure_still_records_that_data_arrived(db, app_module, espn_flaky):
+    """If any week came back, ESPN is reachable and our data is current as of
+    now. Letting last_espn_ok go stale here makes the freshness alarm fire
+    while data is flowing -- a false alarm in exactly the steady state the
+    rate-limiting produces."""
+    app_module.app.test_client().get(f"/sync?token={TOKEN}")
+    assert get_setting(db, app_module.ESPN_OK_KEY), (
+        "a sync that fetched a week recorded no freshness"
+    )
+
+
+def test_a_partial_failure_does_not_climb_the_blackout_counter(
+    db, app_module, espn_flaky
+):
+    """consecutive_espn_failures means consecutive syncs that got *nothing*.
+    If a partial run counts, three of them trip the alarm while the board is
+    up to date."""
+    c = app_module.app.test_client()
+    for _ in range(3):
+        c.get(f"/sync?token={TOKEN}")
+    assert int(get_setting(db, app_module.ESPN_FAIL_COUNT_KEY)) == 0
+
+
+def test_a_partial_failure_is_still_visible(db, app_module, espn_flaky):
+    """Not alarming is not the same as hiding it."""
+    c = app_module.app.test_client()
+    body = c.get(f"/sync?token={TOKEN}").get_json()
+    assert body["espn_unavailable"] >= 1
+
+    probe = c.get(f"/sync/freshness?token={TOKEN}").get_json()
+    assert probe["last_espn_failure"], "a partial failure left no trace at all"

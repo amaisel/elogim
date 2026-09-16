@@ -195,7 +195,7 @@
                                 onclick="toggleFinished()">Hide finished</button>
                         {% endif %}
                         <button class="btn btn-sm btn-primary sync-btn" onclick="syncWeek()" id="sync-btn"
-                                title="Catch up from ESPN: past results, this week's scores, and next week's schedule">Sync ESPN</button>
+                                title="Catch up from ESPN: past results, this week's scores, and the next couple of weeks' schedules">Sync ESPN</button>
                     </div>
                 </div>
 
@@ -383,7 +383,8 @@
                         <p>No games scheduled for {{ week_name(week) }}.</p>
                         {% if is_admin %}
                         <p>Click <strong>Sync ESPN</strong> to pull this season's results,
-                           the week in progress, and next week's schedule.</p>
+                           the week in progress, and the next couple of weeks'
+                           schedules.</p>
                         {% else %}
                         <p>An admin hasn't fetched this week's schedule yet.</p>
                         {% endif %}
@@ -403,13 +404,25 @@
                 </div>
                 {% endif %}
 
-                <!-- Week Actions -->
-                {% if games and is_admin %}
-                <div class="week-actions">
-                    <form action="/advance" method="POST" style="display:inline">
-                        <button type="submit" class="btn btn-secondary">Advance to Next Week</button>
-                    </form>
-                </div>
+                {# Week-to-week navigation, at the foot of the slate where the
+                   thumb already is once the last game is picked, and open to
+                   everyone -- wanting to look at next week is not an admin
+                   act. It replaces an admin-only "Advance to Next Week"
+                   button that moved the stored ESPN pointer rather than the
+                   page: it answered a raw 400 for any week still being
+                   played, and when it did succeed the next sync put the
+                   pointer back. See do_advance in app.py. #}
+                {% if prev_week or next_week %}
+                <nav class="week-jump" aria-label="Nearby weeks">
+                    {% if prev_week %}
+                    <a class="btn btn-secondary" rel="prev" href="/week/{{ prev_week }}">
+                        &larr; {{ week_name(prev_week) }}</a>
+                    {% endif %}
+                    {% if next_week %}
+                    <a class="btn btn-secondary" rel="next" href="/week/{{ next_week }}">
+                        {{ week_name(next_week) }} &rarr;</a>
+                    {% endif %}
+                </nav>
                 {% endif %}
             </div>
 
@@ -746,9 +759,9 @@
         });
 
         // Catches the whole season up: past results, the week in progress,
-        // and next week's schedule. The server pulls a bounded number of
-        // missing weeks per request so none of them runs long enough to time
-        // out, and reports how many are still outstanding — so keep asking
+        // and the next couple of weeks' schedules. The server pulls a bounded
+        // number of missing weeks per request so none of them runs long enough
+        // to time out, and reports how many are still outstanding — so keep asking
         // until it says none, with a hard stop rather than a loop that a
         // server which never drains the backlog could spin in forever.
         async function syncWeek() {

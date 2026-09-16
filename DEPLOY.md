@@ -106,7 +106,7 @@ not slack, it is the whole trick: see *Why the windows open early* below.
 | Day (UTC) | Awake | Asleep | Covers |
 |---|---|---|---|
 | Sun | 00:00-23:59 | — | Saturday-night finishes, London games, the Sunday slate |
-| Mon | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Sunday Night Football, then warm-up for Monday night |
+| Mon | 00:00-05:59, 15:00-23:59 | 06:00-14:59 | Sunday Night Football, then warm-up for Monday night |
 | Tue | 00:00-05:59, 19:00-23:59 | 06:00-18:59 | Monday Night Football, then warm-up for a Tuesday makeup |
 | Wed | 00:00-03:59, 19:00-23:59 | 04:00-18:59 | Tuesday-night finishes, then warm-up for Thursday's eve |
 | Thu | 00:00-23:59 | — | Wednesday-night finishes, Thanksgiving afternoon |
@@ -114,14 +114,22 @@ not slack, it is the whole trick: see *Why the windows open early* below.
 | Sat | 00:00-23:59 | — | Friday-night finishes, the December Saturday slates |
 
 Four days are covered end to end; only Mon/Tue/Wed have a daytime gap, and the
-gap is 02:00-14:00 Eastern, when the league never plays. Every kickoff and
-every finish in the season — TNF, the Sunday slate, SNF, MNF, London,
-Thanksgiving, Black Friday, the Saturday slates — falls inside an awake window.
+gap is well inside 02:00-14:00 Eastern, when the league never plays. Every
+kickoff and every finish in the season — TNF, the Sunday slate, SNF, MNF,
+London, Thanksgiving, Black Friday, the Saturday slates — falls inside an
+awake window.
 
-That is **127 hours a week, ~554 a month** (three sleep gaps, so three
+Monday's gap is deliberately the shortest of the three. It opens at 15:00
+rather than 19:00 because Monday Night Football is the only kickoff sitting
+directly behind a cold open, and a 19:00 open left almost no margin: on
+2026-09-14 the outage cleared at 00:10 against an 00:15 kickoff. Opening at
+15:00 turns 5 h 15 m of runway into 9 h 15 m, which covers every outage
+length on record twice over. See *Keep a cold-opening window under 25 pings*.
+
+That is **131 hours a week, ~573 a month** (three sleep gaps, so three
 spin-down tails of 15 min on top of the pinged hours). Render's free allowance
 is 750 a month **shared across every free service in the workspace**, which
-leaves ~196 hours — about 26% headroom for browser traffic and restarts.
+leaves ~177 hours — about 24% headroom for browser traffic and restarts.
 
 Before adding a window, check the workspace, not just this service: the only
 other free service here (`baisball`) is dormant and served no requests at all
@@ -200,12 +208,17 @@ the part worth internalising, because it falsifies the obvious reading of
 | Thu 2026-09-10 13:00 | ≥2 h 15 m | a manual request at 15:15 |
 | Fri 2026-09-11 13:00 | ~1 h 35 m | a manual request at ~14:35 |
 | Mon 2026-09-14 19:00 | ~5 h | a ping — but at 00:15, from the *next* window |
+| Tue 2026-09-15 19:00 | ~5 h | a ping — but at 00:00, from the *next* window |
 
-Three were ended by a request from outside the cron entirely. The fourth is
-the closest thing to a counter-example and still makes the point: the ping
-that worked came five hours and one window later, long after the 19:00 job
-had exhausted its 25 failures and switched itself off. The first two hours of
-padding bought nothing in any of the four.
+Three were ended by a request from outside the cron entirely. The last two are
+the closest thing to a counter-example and still make the point: both ran the
+full evening — all 30 pings, 19:00 to 23:50, every one a sub-second 503 — and
+the ping that finally worked belonged to the next window, after midnight. The
+padding hours bought nothing in any of the five.
+
+Two of those five are consecutive nights at the same window, which is the best
+estimate of the rate available: a cold open failing is normal, not rare, and
+~5 h is the length to plan around.
 
 A held request from a browser does wake it; a ping that gets
 `hibernate-wake-error` in 400-1000 ms does not, however many you send in a
@@ -225,7 +238,7 @@ wake-error from CDG. The edge is not the variable.
 there is no wake to fail and none of the machinery below — the window split,
 the watchdog, the disable notification — needs to exist. Everything here is
 working around a free tier, and it is worth re-reading that sentence before
-adding a tenth job.
+adding a twelfth job.
 
 **Keep a cold-opening window under 25 pings.** cron-job.org disables a job
 after 25 *consecutive* failures, and nothing re-enables it. A window that opens
@@ -233,36 +246,62 @@ onto a sleeping instance is the only place a wake outage can run up that count,
 so **no job that opens cold may fire 25 times in one window** — split it across
 two jobs until both are under.
 
-Only three windows a week open cold, and they are all the same one. Every other
-window starts while the instance is already awake from the window before it:
+Only three windows a week open cold. They used to be the same window on three
+days; Monday's now opens four hours earlier than the other two, for the reason
+in the table's last column. Every other window starts while the instance is
+already awake from the window before it:
 
-| Day (UTC) | Asleep from | Window opens | Gap |
-|---|---|---|---|
-| Mon | 06:00 | 19:00 | 13 h |
-| Tue | 06:00 | 19:00 | 13 h |
-| Wed | 04:00 | 19:00 | 15 h |
+| Day (UTC) | Asleep from | Window opens | Gap | Next kickoff behind it |
+|---|---|---|---|---|
+| Mon | 06:00 | 15:00 | 9 h | MNF, 00:15 — **9 h 15 m later** |
+| Tue | 06:00 | 19:00 | 13 h | a Tuesday makeup, after midnight |
+| Wed | 04:00 | 19:00 | 15 h | nothing until Thursday evening |
 
 That is why this reads as a weekday problem: Thu-Sun are covered end to end, so
-a wake outage on those days has nothing to fail against. Mon/Tue/Wed 19:00 is
-the only door the app has to open by itself.
+a wake outage on those days has nothing to fail against. Mon/Tue/Wed is the
+only door the app has to open by itself.
+
+Rank them by what is behind them, not by the size of the gap. Monday carries
+MNF and so opens earliest; Wednesday's gap is the longest and matters least,
+because nothing kicks off until the following evening.
 
 At 10-minute pings, 19:00-23:59 is 30 firings — over the line, which is exactly
-how the job switched itself off on 2026-09-14. It is therefore **two** jobs:
+how the single job switched itself off on 2026-09-14. So the cold-opening hours
+are **four** jobs, none of them near the threshold:
 
 | Job | Window | Days | Interval | Pings |
 |---|---|---|---|---|
+| Monday early warm-up 15-16 | 15:00-16:59 | Mon | 10 min | 12 |
+| Monday early warm-up 17-18 | 17:00-18:59 | Mon | 10 min | 12 |
 | weeknight evening warm-up 19-21 | 19:00-21:59 | Mon, Tue, Wed | 10 min | 18 |
 | weeknight evening warm-up 22-23 | 22:00-23:59 | Mon, Tue, Wed | 10 min | 12 |
 
-Same coverage, same cadence, same instance-hours — but a wake outage lasting
-the whole evening now ends with both jobs still switched on, and the 00:00
-overnight window picks straight up.
+Same coverage, same cadence, same instance-hours as the one job they replace on
+Tue and Wed — but a wake outage lasting a whole evening now ends with every one
+of them still switched on, and the 00:00 window picks straight up.
+
+Monday's two are split for a sharper version of the same reason, and the
+arithmetic is tighter than it looks: 15:00-18:59 at 10-minute pings is 24
+firings, under 25 by exactly one. As a single job a fully failed Monday would
+sit at 24 and trip on the *first ping of the next Monday*, a week later and
+for the whole window. Split in two it sits at 12 each, which takes three
+consecutive failed Mondays to reach the threshold — by which time the watchdog
+has re-enabled it many times over.
 
 The windows that open warm still count past 25 (overnight is 72, Sunday live is
 132). Leave them: they only ever ping an instance that is already up, so they
-cannot accumulate failures the way a cold open can. The counter is consecutive
-*executions* rather than per window, so it does carry across days — which is
-why the disable notification in step c is not optional. When a job does trip,
+cannot accumulate failures the way a cold open can.
+
+**Splitting buys days, not immunity.** The counter is consecutive *executions*,
+not failures per window, so it carries across days and a split job can still
+trip on a bad run of them. The Mon/Tue/Wed 19-21 job is the worked example:
+18 pings a night, so two fully failed nights is 36, and it crosses 25 partway
+through the second. That is exactly where it stood after 2026-09-14 and
+2026-09-15 failed back to back. Any single success resets it to zero, which is
+why this is survivable rather than fatal — but it is also why the watchdog and
+the disable notification in step c are not optional. The split keeps one bad
+night from costing the window; the watchdog is what keeps a bad *week* from
+costing it. When a job does trip,
 re-enable it in the dashboard, or on the API:
 
 ```
@@ -341,7 +380,7 @@ covers everything below.
 
 **d. Repeat for the rest.** A cron schedule is a cross-product of the days and
 the hours you tick, so one job cannot hold a different window on different
-days. These nine are exactly the windows above. Live-scoring windows ping every
+days. These eleven are exactly the windows above. Live-scoring windows ping every
 5 minutes; warm-up windows, where nothing is at stake yet, every 10:
 
 | Job | Days (UTC) | Hours (UTC) | Every | Pings | Covers |
@@ -353,7 +392,9 @@ days. These nine are exactly the windows above. Live-scoring windows ping every
 | morning keep-awake | Thu, Fri, Sat | 04:00-12:59 | 10 min | 54 | holds the instance up through the morning |
 | afternoon warm-up | Thu, Fri, Sat | 13:00-15:59 | 10 min | 18 | run-up to the afternoon slates |
 | afternoon live | Thu, Fri, Sat | 16:00-23:59 | 5 min | 96 | Thanksgiving, Black Friday, December Saturdays |
-| weeknight evening warm-up 19-21 | Mon, Tue, Wed | 19:00-21:59 | 10 min | 18 | run-up to Monday night and midweek makeups |
+| Monday early warm-up 15-16 | Mon | 15:00-16:59 | 10 min | 12 | opens Monday early, because MNF is behind it |
+| Monday early warm-up 17-18 | Mon | 17:00-18:59 | 10 min | 12 | the rest of Monday's extra runway |
+| weeknight evening warm-up 19-21 | Mon, Tue, Wed | 19:00-21:59 | 10 min | 18 | the evening run-up, and midweek makeups |
 | weeknight evening warm-up 22-23 | Mon, Tue, Wed | 22:00-23:59 | 10 min | 12 | the rest of that run-up |
 
 As cron expressions, for a service that takes them (`0` = Sunday):
@@ -366,14 +407,17 @@ As cron expressions, for a service that takes them (`0` = Sunday):
 */10 4-12  * * 4,5,6
 */10 13-15 * * 4,5,6
 */5  16-23 * * 4,5,6
+*/10 15-16 * * 1
+*/10 17-18 * * 1
 */10 19-21 * * 1,2,3
 */10 22-23 * * 1,2,3
 ```
 
-Only the last two open onto a sleeping instance; every other window is preceded
-by one that already has the service awake, so midnight and the morning windows
-never need a warm-up of their own. The evening run-up is deliberately **two**
-jobs rather than one — see *Keep a cold-opening window under 25 pings* above.
+Only the weekday run-up opens onto a sleeping instance — Monday from 15:00,
+Tuesday and Wednesday from 19:00. Every other window is preceded by one that
+already has the service awake, so midnight and the morning windows never need
+a warm-up of their own. Those hours are deliberately **four** jobs rather than
+one — see *Keep a cold-opening window under 25 pings* above.
 
 **e. Check it works.** Turn on *Save responses* first — without it a failure
 leaves you nothing but a status line, which is most of why the 2026-09-06

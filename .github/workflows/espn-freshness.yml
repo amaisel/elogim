@@ -1,0 +1,123 @@
+# Emails you when syncs are succeeding and doing nothing.
+#
+# cron-job.org already emails on a failed /sync, and that covers the loud
+# case. It cannot cover this one: /sync answers 200 when ESPN is unreachable,
+# deliberately, because a 5xx would count towards cron-job.org's
+# 25-consecutive-failure auto-disable and a long ESPN outage would switch the
+# sync window off and leave it off. See DEPLOY.md > Keep a cold-opening
+# window under 25 pings. So the failure is real, the status code is green,
+# and something has to read the body.
+#
+# It is a workflow rather than another cron-job.org job because the decision
+# needs judgement, not a status code. The instance is asleep most of Monday
+# to Wednesday daytime by design; a checker that treats "asleep" as "broken"
+# emails three false alarms a week, which is how an alert stops being read.
+#
+# Hosted on GitHub for the same reason as cron-watchdog.yml: a watcher inside
+# the thing it watches is no use when that thing is what is down.
+#
+# Requires:
+#   secret ELOGIM_SYNC_TOKEN  -- same value as the app's env var
+#   Settings > Notifications > System > Actions, set to notify on failure,
+#   or this detects problems and tells nobody. Notifications for a scheduled
+#   workflow go to whoever created it.
+name: ESPN freshness
+
+on:
+  schedule:
+    # Hourly at :23. Off the hour because every scheduler is busiest at :00,
+    # and GitHub's own drift on scheduled workflows is measured in tens of
+    # minutes (see sync-ping.yml) -- harmless here, where the question is
+    # "have we gone quiet for hours", not "is it quiet this minute".
+    - cron: "23 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the app how current its data is
+        env:
+          SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
+          BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
+          # Hours without a good ESPN fetch before this is worth an email.
+          # Six covers a sleep window plus the longest wake outage on record
+          # (~5 h, twice) without crying about either.
+          STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS || '6' }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::warning::ELOGIM_SYNC_TOKEN is not set -- nothing is being checked."
+            exit 0
+          fi
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os, sys, urllib.error, urllib.request
+
+          BASE = os.environ["BASE"].rstrip("/")
+          STALE = float(os.environ["STALE_HOURS"]) * 3600
+
+          req = urllib.request.Request(
+              f"{BASE}/sync/freshness",
+              headers={"Authorization": f"Bearer {os.environ['SYNC_TOKEN']}"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=45) as r:
+                  data = json.loads(r.read().decode())
+          except urllib.error.HTTPError as e:
+              routing = e.headers.get("x-render-routing", "")
+              if e.code == 503 and "hibernate" in routing:
+                  # Asleep, or Render failing to wake it. Neither is a data
+                  # problem and both are already covered: the sync jobs'
+                  # own failure emails catch a wake outage. Staying quiet
+                  # here is what keeps this alert worth reading.
+                  print(f"Instance is not up (503, x-render-routing: {routing}).")
+                  print("\nNot an alert -- see DEPLOY.md > Why the windows open early.")
+                  raise SystemExit(0)
+              print(f"## Could not read freshness\n\nHTTP {e.code} from {BASE}/sync/freshness")
+              print(f"\n`x-render-routing: {routing or '(none)'}`")
+              raise SystemExit(1)
+          except Exception as exc:                          # noqa: BLE001
+              print(f"## Could not read freshness\n\n`{type(exc).__name__}: {exc}`")
+              raise SystemExit(1)
+
+          age = data.get("last_espn_ok_age_seconds")
+          fails = data.get("consecutive_espn_failures") or 0
+          upcoming = data.get("upcoming_games") or 0
+
+          print("| | |")
+          print("|---|---|")
+          print(f"| Season / week | {data.get('season')} / {data.get('week')} |")
+          print(f"| Last good ESPN fetch | {data.get('last_espn_ok') or 'never'} |")
+          print(f"| Age | {'n/a' if age is None else f'{age / 3600:.1f} h'} |")
+          print(f"| Consecutive failures | {fails} |")
+          print(f"| Games not yet final | {upcoming} |")
+          if data.get("last_espn_failure"):
+              print(f"\nLast failure: `{data['last_espn_failure']}`")
+
+          problems = []
+          if fails >= 3:
+              problems.append(f"{fails} consecutive ESPN failures")
+          if upcoming and age is not None and age > STALE:
+              problems.append(
+                  f"no good ESPN fetch for {age / 3600:.1f} h "
+                  f"with {upcoming} game(s) still to settle"
+              )
+          if upcoming and age is None:
+              problems.append(f"never fetched from ESPN, {upcoming} game(s) outstanding")
+
+          if not problems:
+              print("\nFresh enough -- nothing to report.")
+              raise SystemExit(0)
+
+          print("\n## Stale\n")
+          for p in problems:
+              print(f"- {p}")
+          print(
+              "\n`/sync` answers 200 in this state on purpose, so nothing else "
+              "will tell you. Check the app logs for `elogim.espn` warnings; if "
+              "they are 403s from ESPN's edge, do **not** reach for a browser "
+              "User-Agent -- see the measured table in `elogim/espn.py`."
+          )
+          raise SystemExit(1)
+          EOF

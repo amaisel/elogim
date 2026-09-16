@@ -334,6 +334,46 @@ It re-enables a job only when the last run *failed*, so one you switched off by
 hand after a clean run (a preseason window parked until August, say) is left
 alone.
 
+### The failure that answers 200
+
+`/sync` returns **200 with `"espn_unavailable": true`** when it cannot reach
+ESPN, rather than a 5xx. That is deliberate and it is the one thing not to
+"fix": a 5xx would count towards the 25-consecutive-failure auto-disable
+above, so an ESPN outage would switch the sync window off and leave it off
+after ESPN recovered — trading a silent failure for a self-inflicted one.
+
+So cron-job.org cannot see this failure, because there is no failing status
+code to see. `.github/workflows/espn-freshness.yml` reads the body instead:
+hourly, via `/sync/freshness`, emailing only when something is actually
+wrong. It needs a repository secret `ELOGIM_SYNC_TOKEN` (the same value as
+the app's), and **Settings → Notifications → System → Actions** switched on,
+or it detects problems and tells nobody.
+
+It stays quiet for the three shapes that are not problems, which is the whole
+reason it is a script and not another cron-job.org job checking a status code:
+
+| State | Alert? |
+|---|---|
+| Instance asleep, or a `hibernate-wake-error` 503 | no — the sync jobs' own emails cover that |
+| Hours stale with every game already final | no — nothing to be current about |
+| A ~5 h wake outage with games pending | no — inside the 6 h threshold |
+| Over 6 h stale **with** games still to settle | **yes** |
+| 3+ consecutive ESPN failures | **yes** |
+| Never fetched, with games pending | **yes** |
+
+`ELOGIM_STALE_HOURS` moves the threshold. Six is chosen to clear a sleep
+window plus the longest wake outage on record without crying about either.
+
+Two related traps, both recorded where they bite:
+
+- **`last_score_sync` is not a freshness signal.** `_sync_if_stale` writes it
+  *before* syncing, as a stampede guard, so it records that an attempt
+  started. `last_espn_ok` is the one that means data arrived.
+- **Do not send a browser User-Agent to ESPN.** It is the obvious response to
+  a 403 and it makes things permanently worse; ESPN's edge serves plain
+  clients and blocks the impersonation. The measured table is in
+  `elogim/espn.py` and `tests/test_espn_client.py` pins it.
+
 **During the preseason**, replace the whole table with Thu/Fri/Sat/Sun
 23:00-23:59 in August: preseason kickoffs cluster in one evening slot.
 

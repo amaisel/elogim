@@ -261,3 +261,26 @@ def test_a_partial_failure_is_still_visible(db, app_module, espn_flaky):
 
     probe = c.get(f"/sync/freshness?token={TOKEN}").get_json()
     assert probe["last_espn_failure"], "a partial failure left no trace at all"
+
+
+def test_the_probe_survives_a_timestamp_stored_without_a_timezone(
+    db, app_module
+):
+    """The probe is what the alarm reads, so it has to answer even when the
+    stored value is wrong. A naive timestamp raises TypeError on subtraction,
+    not ValueError."""
+    set_setting(db, app_module.ESPN_OK_KEY, "2026-09-16T00:00:00")  # no offset
+    db.commit()
+
+    resp = app_module.app.test_client().get(f"/sync/freshness?token={TOKEN}")
+    assert resp.status_code == 200
+    assert resp.get_json()["last_espn_ok_age_seconds"] is None
+
+
+def test_the_probe_survives_an_unparseable_timestamp(db, app_module):
+    set_setting(db, app_module.ESPN_OK_KEY, "not a date")
+    db.commit()
+
+    resp = app_module.app.test_client().get(f"/sync/freshness?token={TOKEN}")
+    assert resp.status_code == 200
+    assert resp.get_json()["last_espn_ok_age_seconds"] is None

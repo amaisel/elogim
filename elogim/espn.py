@@ -78,7 +78,12 @@ def _fetch_with_retry(params: dict, timeout: int = 15) -> dict:
             )
             resp.raise_for_status()
             return resp.json()
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
+            # ValueError covers a 200 whose body is not JSON, which is what
+            # an edge block page looks like: raise_for_status is happy and
+            # .json() is not. Without it that escaped as a bare ValueError,
+            # past every caller that handles EspnUnavailable, and answered
+            # 500 from a route that is meant never to.
             last = e
             log.warning("ESPN API attempt %d/%d failed: %s", attempt + 1, MAX_RETRIES, e)
             if attempt < MAX_RETRIES - 1:

@@ -491,7 +491,7 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
 
 
 # Freshness bookkeeping. These are deliberately separate from
-# last_score_sync, which app.py::_maybe_sync writes *before* it syncs as a
+# last_score_sync, which _sync_if_stale writes *before* it syncs as a
 # stampede guard -- it records that an attempt started, never that one
 # worked, so it cannot answer "is our data current?".
 ESPN_OK_KEY = "last_espn_ok"
@@ -556,7 +556,11 @@ def sync_freshness():
             age = int(
                 (datetime.now(timezone.utc) - datetime.fromisoformat(last_ok)).total_seconds()
             )
-        except ValueError:
+        except (TypeError, ValueError):
+            # Unparseable, or stored without a timezone -- subtracting a
+            # naive datetime raises TypeError. Report the age as unknown
+            # rather than 500: this is the endpoint the alarm reads, so it
+            # has to keep answering when something is off.
             pass
     try:
         fails = int(get_setting(g.db, ESPN_FAIL_COUNT_KEY) or 0)

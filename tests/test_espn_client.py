@@ -132,3 +132,23 @@ def test_the_current_week_is_never_invented(monkeypatch):
     )
     with pytest.raises(espn.EspnUnavailable):
         espn.get_current_nfl_week()
+
+
+def test_a_200_that_is_not_json_is_a_failed_fetch(monkeypatch):
+    """An edge block page can arrive as 200 text/html: raise_for_status is
+    happy and .json() is not. That must still be EspnUnavailable, or it
+    escapes past every caller that handles one."""
+    monkeypatch.setattr(espn, "RETRY_DELAY", 0)
+
+    class _Html:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    monkeypatch.setattr(espn.requests, "get", lambda *a, **k: _Html())
+    with pytest.raises(espn.EspnUnavailable):
+        espn.fetch_week(2026, 1)

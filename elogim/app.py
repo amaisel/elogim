@@ -30,6 +30,7 @@ from elogim.data import (
     get_landing_week,
     get_leaderboard,
     get_scoreboard,
+    get_setting,
     get_team_ratings,
     get_user,
     get_week_games,
@@ -125,7 +126,7 @@ def before_request():
 
     g.user = None
     g.is_admin = False
-    if request.endpoint == "do_sync" and _has_sync_token():
+    if request.endpoint in ("do_sync", "sync_freshness") and _has_sync_token():
         return
 
     user_id = session.get("user_id")
@@ -427,6 +428,87 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     return weeks, remaining
 
 
+# Freshness bookkeeping. These are deliberately separate from
+# last_score_sync, which app.py::_maybe_sync writes *before* it syncs as a
+# stampede guard -- it records that an attempt started, never that one
+# worked, so it cannot answer "is our data current?".
+ESPN_OK_KEY = "last_espn_ok"
+ESPN_FAIL_KEY = "last_espn_failure"
+ESPN_FAIL_COUNT_KEY = "consecutive_espn_failures"
+
+
+def _record_espn_ok(db) -> None:
+    """ESPN answered with real data, so the clock restarts."""
+    from datetime import datetime, timezone
+
+    set_setting(db, ESPN_OK_KEY, datetime.now(timezone.utc).isoformat())
+    set_setting(db, ESPN_FAIL_COUNT_KEY, "0")
+
+
+def _record_espn_failure(db, detail: str) -> None:
+    from datetime import datetime, timezone
+
+    try:
+        n = int(get_setting(db, ESPN_FAIL_COUNT_KEY) or 0)
+    except (TypeError, ValueError):
+        n = 0
+    set_setting(db, ESPN_FAIL_COUNT_KEY, str(n + 1))
+    set_setting(
+        db,
+        ESPN_FAIL_KEY,
+        f"{datetime.now(timezone.utc).isoformat()} {detail}"[:300],
+    )
+
+
+@app.route("/sync/freshness")
+def sync_freshness():
+    """Report how current our ESPN data is, for an external watcher.
+
+    Behind the sync token rather than public: it is a read, but it tells an
+    unauthenticated caller when the app was last working, which is a nudge
+    towards the windows where it is asleep.
+
+    It only reports. Deciding what is too stale belongs to the caller,
+    because the answer depends on the calendar -- hours matter during a
+    Sunday slate and not at all in June -- and baking a threshold in here
+    would mean redeploying the app to change an alerting rule.
+    """
+    from datetime import datetime, timezone
+
+    season, week = get_current_season_week(g.db)
+    last_ok = get_setting(g.db, ESPN_OK_KEY)
+    age = None
+    if last_ok:
+        try:
+            age = int(
+                (datetime.now(timezone.utc) - datetime.fromisoformat(last_ok)).total_seconds()
+            )
+        except ValueError:
+            pass
+    try:
+        fails = int(get_setting(g.db, ESPN_FAIL_COUNT_KEY) or 0)
+    except (TypeError, ValueError):
+        fails = 0
+
+    return jsonify(
+        {
+            "season": season,
+            "week": week,
+            "last_espn_ok": last_ok,
+            "last_espn_ok_age_seconds": age,
+            "last_espn_failure": get_setting(g.db, ESPN_FAIL_KEY),
+            "consecutive_espn_failures": fails,
+            "last_score_sync": get_setting(g.db, "last_score_sync"),
+            # So a watcher can tell "no games to be current about" from
+            # "we have gone quiet during a slate".
+            "upcoming_games": g.db.execute(
+                "SELECT COUNT(*) AS c FROM games WHERE season = ? AND completed = 0",
+                (season,),
+            ).fetchone()["c"],
+        }
+    )
+
+
 @app.route("/sync", methods=["GET", "POST"])
 def do_sync():
     """Bring the season up to date from ESPN in one action.
@@ -450,11 +532,26 @@ def do_sync():
     if request.method == "GET" and not _has_sync_token():
         return jsonify({"error": "POST required, or GET with the sync token."}), 405
 
-    from elogim.espn import get_current_nfl_week, sync_week
+    from elogim.espn import EspnUnavailable, get_current_nfl_week, sync_week
     from elogim.weeks import espn_to_internal, playable_week
 
     try:
-        espn_season, espn_week, espn_st = get_current_nfl_week()
+        try:
+            espn_season, espn_week, espn_st = get_current_nfl_week()
+        except EspnUnavailable as e:
+            # Answer 200 deliberately. A 5xx here would count towards
+            # cron-job.org's 25-consecutive-failure auto-disable, so a long
+            # ESPN outage would switch the sync window off and leave it off
+            # after ESPN recovered -- trading a silent failure for a
+            # self-inflicted one. The alarm is the body and the recorded
+            # counter, which the freshness workflow reads; see
+            # .github/workflows/espn-freshness.yml.
+            _record_espn_failure(g.db, str(e))
+            g.db.commit()
+            log.warning("Sync could not reach ESPN: %s", e)
+            return jsonify(
+                {"ok": False, "espn_unavailable": True, "detail": str(e)}
+            ), 200
         if espn_st not in (1, 2, 3):
             # True offseason — nothing live to sync.
             return jsonify(
@@ -465,9 +562,16 @@ def do_sync():
         weeks, remaining = _weeks_needing_sync(g.db, espn_season, internal_week)
         totals = {"inserted": 0, "updated": 0, "completed": 0}
         synced = []
+        espn_unavailable = 0
         for w in weeks:
             try:
                 result = sync_week(g.db, espn_season, w)
+            except EspnUnavailable as e:
+                # Not this week's fault and not fatal to the others, but it
+                # must not read as "synced, nothing changed".
+                log.warning("Could not reach ESPN for week %s: %s", w, e)
+                espn_unavailable += 1
+                continue
             except Exception:
                 # One week failing — an ESPN hiccup, or a slate it has no
                 # data for — must not cost us the weeks after it, and the
@@ -489,9 +593,21 @@ def do_sync():
         # a year could previously roll over with no reversion at all.
         set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
+        if espn_unavailable:
+            _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable")
+        elif synced:
+            _record_espn_ok(g.db)
         g.db.commit()
 
-        return jsonify({"ok": True, "weeks": synced, "remaining": remaining, **totals})
+        return jsonify(
+            {
+                "ok": True,
+                "weeks": synced,
+                "remaining": remaining,
+                "espn_unavailable": espn_unavailable,
+                **totals,
+            }
+        )
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

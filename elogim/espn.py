@@ -1,6 +1,7 @@
 """ESPN API client for fetching NFL schedules and live scores."""
 
 import logging
+import os
 import time
 from datetime import datetime
 
@@ -10,8 +11,42 @@ from elogim.weeks import internal_to_espn
 
 log = logging.getLogger(__name__)
 
+
+class EspnUnavailable(Exception):
+    """ESPN could not be reached, so we know nothing about the slate.
+
+    Distinct from ESPN answering with an empty slate, which is a fact. This
+    exists because the two used to be the same value: a failed fetch returned
+    None, fetch_week turned that into [], and a sync that reached nothing
+    reported success having written nothing. Callers must now choose what to
+    do about not knowing, and none of them may choose to invent an answer.
+    """
+
 MAX_RETRIES = 3
 RETRY_DELAY = 2  # seconds
+
+# Identify ourselves honestly. This is courtesy, not a fix for anything: the
+# intermittent 403s from this endpoint are Akamai rate-limiting or a WAF rule
+# at ESPN's edge, and they happen whatever we send.
+#
+# **Do not put a browser User-Agent here.** It is the obvious move when you
+# see a 403 and it is actively wrong -- ESPN's edge serves the plain clients
+# and blocks the browser impersonation. Measured against the live endpoint on
+# 2026-09-16, same URL and params, one run apart:
+#
+#     200  requests' own default
+#     200  python-requests/2.34.2, sent explicitly
+#     200  elogim/0.1 (+github url)      <- what we send
+#     200  curl/8.5.0
+#     403  Mozilla/5.0 ... Chrome/153    <- AkamaiGHost, "Access Denied"
+#
+# So a browser string converts an intermittent failure into a permanent one.
+# tests/test_espn_client.py pins this so the mistake cannot be re-made.
+USER_AGENT = os.environ.get(
+    "ELOGIM_ESPN_USER_AGENT",
+    "elogim/0.1 (+https://github.com/amaisel/elogim)",
+)
+HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 SCOREBOARD_URL = (
     "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
@@ -28,19 +63,28 @@ def _map_team(abbr: str) -> str | None:
     return ESPN_TEAM_MAP.get(abbr, abbr)
 
 
-def _fetch_with_retry(params: dict, timeout: int = 15) -> dict | None:
-    """Fetch from ESPN API with retry logic."""
+def _fetch_with_retry(params: dict, timeout: int = 15) -> dict:
+    """Fetch from ESPN, retrying transient failures.
+
+    Raises EspnUnavailable once the retries are spent. It deliberately does
+    not return a sentinel: every historical caller that could receive one
+    went on to treat "we could not ask" as "the answer is nothing".
+    """
+    last = None
     for attempt in range(MAX_RETRIES):
         try:
-            resp = requests.get(SCOREBOARD_URL, params=params, timeout=timeout)
+            resp = requests.get(
+                SCOREBOARD_URL, params=params, headers=HEADERS, timeout=timeout
+            )
             resp.raise_for_status()
             return resp.json()
         except requests.RequestException as e:
+            last = e
             log.warning("ESPN API attempt %d/%d failed: %s", attempt + 1, MAX_RETRIES, e)
             if attempt < MAX_RETRIES - 1:
                 time.sleep(RETRY_DELAY * (attempt + 1))
     log.error("ESPN API failed after %d retries", MAX_RETRIES)
-    return None
+    raise EspnUnavailable(f"ESPN unreachable after {MAX_RETRIES} attempts: {last}")
 
 
 def fetch_week(
@@ -64,8 +108,6 @@ def fetch_week(
     """
     params = {"seasontype": season_type, "week": week, "dates": season}
     data = _fetch_with_retry(params, timeout)
-    if data is None:
-        return []
 
     games = []
     for event in data.get("events", []):
@@ -229,11 +271,15 @@ def get_current_nfl_week(timeout: int = 10) -> tuple[int, int, int]:
     """
     Query ESPN for the current NFL season, week, and season type.
     Returns (season, week, season_type).
+
+    Raises EspnUnavailable rather than guessing. This used to fall back to
+    (this calendar year, week 1, regular season), which is wrong in two ways
+    that only show up when ESPN is down: callers write the result back with
+    set_current_season_week, so an outage in week 10 silently repointed the
+    whole app at week 1, and the calendar year is the wrong season from
+    January until the following September.
     """
     data = _fetch_with_retry({}, timeout)
-    if data is None:
-        log.warning("Could not reach ESPN; returning defaults")
-        return (datetime.now().year, 1, 2)
     season_info = data.get("season", {})
     week_info = data.get("week", {})
     return (

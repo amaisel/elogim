@@ -18,10 +18,13 @@ from datetime import datetime
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("ELOGIM_LIVE_ESPN"),
-    reason="live ESPN check: set ELOGIM_LIVE_ESPN=1 to run",
-)
+pytestmark = [
+    pytest.mark.live_espn,
+    pytest.mark.skipif(
+        not os.environ.get("ELOGIM_LIVE_ESPN"),
+        reason="live ESPN check: set ELOGIM_LIVE_ESPN=1 to run",
+    ),
+]
 
 # A season that is over and can never change, so the assertions below are
 # about the response's shape rather than about what happened last Sunday.
@@ -31,13 +34,28 @@ SETTLED_WEEK = 1
 
 @pytest.fixture(scope="module")
 def raw():
-    """The scoreboard payload, before elogim.espn has interpreted it."""
+    """The scoreboard payload, before elogim.espn has interpreted it.
+
+    Borrows the module's own URL and HEADERS rather than restating them.
+    Restating them is how this file missed the thing it existed to catch:
+    it sent no User-Agent, ESPN answers 403 to the requests default, and a
+    block would have surfaced here as "the envelope has changed" -- or as
+    nothing at all, since the file is opt-in. Reaching ESPN the way the app
+    reaches it is part of the contract.
+    """
     import requests
 
+    from elogim.espn import HEADERS, SCOREBOARD_URL
+
     resp = requests.get(
-        "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+        SCOREBOARD_URL,
         params={"seasontype": 2, "week": SETTLED_WEEK, "dates": SETTLED_SEASON},
+        headers=HEADERS,
         timeout=20,
+    )
+    assert resp.status_code != 403, (
+        "ESPN returned 403 -- the client is being blocked, not the payload "
+        "changed. Check elogim.espn.USER_AGENT."
     )
     resp.raise_for_status()
     return resp.json()

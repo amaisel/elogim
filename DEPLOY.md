@@ -74,16 +74,23 @@ time, so the game is correct whether or not any of this is set up.
 
 What refreshes what:
 
-| | Runs when | Refreshes scores | Pulls the next week's schedule |
+| | Runs when | Refreshes scores | Pulls the upcoming weeks' schedules |
 |---|---|---|---|
-| Page load (`_sync_if_stale`) | anyone opens the site, if >10 min stale | yes | **no** — score-only |
-| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake* | yes | yes |
-| External cron → `/sync` | on schedule | yes | yes |
+| Page load (`_sync_if_stale`) | anyone opens the site, if >10 min stale | yes | only a week that is **missing**, and only one per visit |
+| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake* | yes | yes, the next two |
+| External cron → `/sync` | on schedule | yes | yes, the next two |
+
+Two weeks ahead, not one, so a week is on the board well before anyone needs
+to pick it — and so a cron outage the length of the ones below costs nothing.
+That count is `SYNC_AHEAD_WEEKS` in `elogim/app.py`; it is paid for out of the
+same 30-second request budget as the backfill, so raising it means lowering
+`MAX_BACKFILL_WEEKS` to match.
 
 The free tier sleeps after ~15 idle minutes, which takes the in-process poller
 down with it. So **with no cron the practical result is: scores refresh
-whenever someone opens the site, but a new week's games only appear when an
-admin presses Sync ESPN.**
+whenever someone opens the site, and a missing upcoming slate is pulled on the
+first page load that notices it — but everything else waits for an admin to
+press Sync ESPN.**
 
 That is a legitimate way to run this — a button press about once a week, and
 nothing about picking or scoring breaks if you forget. Skip the rest of this
@@ -522,12 +529,14 @@ python -m elogim.roster "Alex" 1234
    admin controls.
 2. Open the site and sign in with that name and 4-digit code.
 3. Click **Sync ESPN**. One press catches the season up: results for any
-   past week that's missing them, the week in progress, and next week's
-   schedule — the slate people still have picks to make on. On a brand-new
-   database it may take a few passes to work through the whole backlog; the
-   button counts down the weeks left and reloads when it's done. Every week
-   it pulls appears in the week nav; **Advance to Next Week** makes one of
-   them the week everyone lands on.
+   past week that's missing them, the week in progress, and the next
+   `SYNC_AHEAD_WEEKS` schedules (two) — the slates people still have picks
+   to make on. On a brand-new database it may take a few passes to work
+   through the whole backlog; the button counts down the weeks left and
+   reloads when it's done. Every week it pulls appears in the week nav, and
+   the links at the foot of a slate step between them. Which week the site
+   *opens* on is not a setting: it follows the week ESPN names, walking
+   forward past any slate that is already final.
 4. Add everyone else from the **Players** panel on the main page — each
    gets a name and a 4-digit code you set for them. Share the URL; players
    sign in with their name and that code.

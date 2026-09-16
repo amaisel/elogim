@@ -20,8 +20,8 @@ python -m elogim.app
 That command creates a local player unless `.env` has `DATABASE_URL` (the
 Neon string). Open http://127.0.0.1:5050, sign in with that name and
 4-digit code, and
-click **Sync ESPN** to pull the season's results and the current and
-upcoming weeks' schedules.
+click **Sync ESPN** to pull the season's results, the week in progress, and
+the next couple of weeks' schedules.
 
 ## Deploy and share
 

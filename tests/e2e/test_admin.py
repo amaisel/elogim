@@ -101,6 +101,9 @@ def test_the_week_will_not_advance_over_games_that_have_not_been_played(page, sl
 
 
 def test_a_finished_week_advances_to_the_next_one_with_games(page, slate):
+    """The route still moves the pointer for a season played without ESPN.
+    Nothing on the page drives it -- see the next test -- so this is the API,
+    not the button it used to be."""
     conn = get_db()
     conn.execute(
         "UPDATE games SET completed = 1, home_score = 21, away_score = 17 "
@@ -118,8 +121,9 @@ def test_a_finished_week_advances_to_the_next_one_with_games(page, slate):
     conn.close()
 
     sign_in(page, slate)
-    page.click("text=Advance to Next Week")
-    page.wait_for_load_state("networkidle")
+    assert page.evaluate(
+        """async () => (await fetch('/advance', {method: 'POST'})).ok"""
+    )
 
     conn = get_db()
     week = conn.execute("SELECT value FROM settings WHERE key = 'current_week'").fetchone()
@@ -127,14 +131,57 @@ def test_a_finished_week_advances_to_the_next_one_with_games(page, slate):
     assert week["value"] == "2"
 
 
+def test_next_week_is_a_link_anyone_can_click_not_an_admin_button(page, slate):
+    """What "Advance to Next Week" was reached for was next week's games. It
+    POSTed /advance instead, which for a week still being played answers a 400
+    that the browser renders as a blank page of JSON. It is a link now, and
+    the games are on the other end of it."""
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO games (season, week, home_team, away_team, season_type) "
+        "VALUES (?, 2, 'MIN', 'CHI', 2)",
+        (slate.season,),
+    )
+    conn.commit()
+    conn.close()
+
+    sign_in(page, slate)
+    assert page.locator("text=Advance to Next Week").count() == 0
+
+    page.click('.week-jump a[rel="next"]')
+    page.wait_for_load_state("networkidle")
+
+    assert "/week/2" in page.url
+    # Uppercased by the stylesheet, so compare on the text, not its casing.
+    assert "week 2 matchups" in page.locator(".main-grid").inner_text().lower()
+
+
 def test_a_player_who_is_not_an_admin_is_shown_none_of_it(only_alex_is_admin, page, slate):
     sign_in(page, slate, SAM, SAM_CODE)
 
     body = page.locator(".main-grid").inner_text().lower()
     assert "add game" not in body
-    assert "advance to next week" not in body
     assert page.locator(".players-panel").count() == 0
     assert page.locator(".score-entry").count() == 0
+
+
+def test_the_week_links_are_not_one_of_the_things_a_player_loses(
+    only_alex_is_admin, page, slate
+):
+    """What a non-admin loses is the controls that change everyone's season.
+    Moving between weeks is not one of those, and used to be gated with them:
+    the only way forward was an admin's Advance button."""
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO games (season, week, home_team, away_team, season_type) "
+        "VALUES (?, 2, 'MIN', 'CHI', 2)",
+        (slate.season,),
+    )
+    conn.commit()
+    conn.close()
+
+    sign_in(page, slate, SAM, SAM_CODE)
+    assert page.locator('.week-jump a[rel="next"]').count() == 1
 
 
 def test_the_routes_refuse_a_non_admin_even_when_asked_directly(only_alex_is_admin, page, slate):

@@ -101,6 +101,27 @@ def next_week(week: int) -> int | None:
     return 1 if nxt == 0 else nxt
 
 
+def upcoming_weeks(week: int, count: int) -> list[int]:
+    """The next `count` weeks after `week`, in order, stopping at the season's
+    end.
+
+    Syncing only one week ahead is enough for someone who opens the app every
+    Sunday, and not enough for anyone else: a family that sits down once a
+    fortnight, or on the Tuesday after a slate goes final, finds the week they
+    want to pick missing and has nothing to click. Pulling a couple of weeks
+    ahead costs one extra ESPN request per sync and keeps the next two slates
+    on the board at all times.
+    """
+    weeks = []
+    nxt = week
+    for _ in range(count):
+        nxt = next_week(nxt)
+        if nxt is None:
+            break
+        weeks.append(nxt)
+    return weeks
+
+
 def week_name(week: int) -> str:
     """Plain name for a week, for use inside a sentence.
 

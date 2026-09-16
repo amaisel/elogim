@@ -4,8 +4,9 @@ The page used to carry two controls: "Sync ESPN" for whatever week ESPN was
 naming, and a week picker + "Fetch" for anything else. Choosing between them
 was the admin's problem, and past weeks that had never been pulled stayed
 missing until someone fetched each one by hand. `/sync` now pulls the week in
-progress, the following week's schedule, and any earlier week still missing
-results — while staying cheap enough for a cron that runs every ten minutes.
+progress, the next SYNC_AHEAD_WEEKS schedules, and any earlier week still
+missing results — while staying cheap enough for a cron that runs every ten
+minutes.
 """
 
 import os
@@ -100,9 +101,10 @@ def test_sync_backfills_past_weeks_that_were_never_pulled(db, espn, client):
     assert resp.status_code == 200, resp.data
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
-    # ESPN is still in the preseason; we skip that slate and start at Week 1.
-    assert weeks == {1, 2}
-    assert resp.get_json()["weeks"] == [1, 2]
+    # ESPN is still in the preseason; we skip that slate and start at Week 1,
+    # and pull the two weeks after it so there is something to pick.
+    assert weeks == {1, 2, 3}
+    assert resp.get_json()["weeks"] == [1, 2, 3]
 
 
 def test_sync_skips_past_weeks_that_are_already_complete(db, espn, client):
@@ -153,8 +155,13 @@ def test_a_long_backlog_is_spread_across_calls(db, monkeypatch, client):
     )
 
     data_ = client.post("/sync").get_json()
-    assert len(data_["weeks"]) == app_module.MAX_BACKFILL_WEEKS + 2  # + current + next
+    expected = app_module.MAX_BACKFILL_WEEKS + 1 + app_module.SYNC_AHEAD_WEEKS
+    assert len(data_["weeks"]) == expected  # backlog slice + current + upcoming
     assert data_["remaining"] > 0
+
+    # The reason the cap exists: one request, one 30-second cron budget. The
+    # weeks we pull ahead come out of it, so the total must not creep up.
+    assert expected <= 8
 
 
 def test_one_bad_week_does_not_cost_us_the_live_one(db, monkeypatch, client):
@@ -186,7 +193,7 @@ def test_one_bad_week_does_not_cost_us_the_live_one(db, monkeypatch, client):
 
     resp = client.post("/sync")
     assert resp.status_code == 200, resp.data
-    assert resp.get_json()["weeks"] == [2, 3, 4]
+    assert resp.get_json()["weeks"] == [2, 3, 4, 5]
 
     weeks = {r["week"] for r in db.execute("SELECT DISTINCT week FROM games").fetchall()}
     assert 3 in weeks, "the live week was lost to an earlier week's failure"

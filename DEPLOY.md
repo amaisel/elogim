@@ -349,6 +349,11 @@ wrong. It needs a repository secret `ELOGIM_SYNC_TOKEN` (the same value as
 the app's), and **Settings → Notifications → System → Actions** switched on,
 or it detects problems and tells nobody.
 
+Without the secret it **fails** rather than skipping quietly — unlike the
+watchdog above, which exits 0. An unconfigured watchdog is a missing safety
+net; an unconfigured alarm is worse than none, because you believe you are
+covered. So the first thing it tells you is that it is not wired up yet.
+
 It stays quiet for the three shapes that are not problems, which is the whole
 reason it is a script and not another cron-job.org job checking a status code:
 

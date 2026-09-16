@@ -48,8 +48,20 @@ jobs:
           STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS || '6' }}
         run: |
           if [ -z "$SYNC_TOKEN" ]; then
-            echo "::warning::ELOGIM_SYNC_TOKEN is not set -- nothing is being checked."
-            exit 0
+            # Fail, rather than exiting 0 with a warning as cron-watchdog.yml
+            # does. An unconfigured watchdog is a missing safety net; an
+            # unconfigured *alarm* is worse than none, because you believe you
+            # are covered. Failing is what gets an email out, and "the alarm
+            # is not wired up" is exactly the kind of thing worth one.
+            echo "::error::ELOGIM_SYNC_TOKEN is not set -- this alarm is not watching anything."
+            {
+              echo "## Not configured"
+              echo
+              echo "Set the repository secret \`ELOGIM_SYNC_TOKEN\` to the same value as"
+              echo "the app's env var. Until then nothing is checking whether syncs are"
+              echo "silently doing nothing."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
           import json, os, sys, urllib.error, urllib.request

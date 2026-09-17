@@ -124,6 +124,79 @@ def test_the_week_pointer_is_not_moved_when_espn_cannot_be_asked(
     assert get_setting(db, "current_week") == "10", "an ESPN outage moved the season"
 
 
+def test_a_sync_that_reached_no_week_at_all_does_not_say_ok(db, app_module, monkeypatch):
+    """The half of the original bug that survived the first fix.
+
+    When the current-week call succeeds and then every sync_week is refused,
+    the response used to read `{"ok": true, "espn_unavailable": 3, ...}`.
+    That is this PR's own target state -- a sync that reached nothing --
+    described with the word for a sync that found nothing. The body *is* the
+    alarm here, since the status code stays 200 on purpose, so "ok" has to
+    mean "we reached ESPN".
+    """
+    import elogim.espn as espn
+
+    def refused(*a, **kw):
+        raise espn.EspnUnavailable("403 from the edge")
+
+    monkeypatch.setattr(espn, "get_current_nfl_week", lambda timeout=10: (2026, 3, 2))
+    monkeypatch.setattr(espn, "fetch_week", refused)
+
+    body = app_module.app.test_client().get(f"/sync?token={TOKEN}").get_json()
+
+    assert body["espn_unavailable"] >= 1
+    assert body["ok"] is False
+    assert int(get_setting(db, app_module.ESPN_FAIL_COUNT_KEY)) == 1
+
+
+def test_a_partial_failure_is_still_ok(db, app_module, espn_flaky):
+    """The other side of it. Some weeks refused while others came back is the
+    steady state ESPN's rate-limiting produces -- the board is current, and
+    espn_unavailable carries the rest."""
+    body = app_module.app.test_client().get(f"/sync?token={TOKEN}").get_json()
+
+    assert body["ok"] is True
+    assert body["espn_unavailable"] >= 1
+
+
+def test_the_offseason_records_that_espn_answered(db, app_module, monkeypatch):
+    """ESPN plainly answered -- it said "no season". Returning without
+    recording it let last_espn_ok age unbounded from July to September, so
+    any game left at completed = 0 kept upcoming_games above zero and the
+    freshness alarm fired hourly all summer. A failure streak sitting at the
+    threshold when the offseason began did the same thing on its own.
+    """
+    import elogim.espn as espn
+
+    monkeypatch.setattr(espn, "get_current_nfl_week", lambda timeout=10: (2026, 1, 4))
+    set_setting(db, app_module.ESPN_FAIL_COUNT_KEY, "9")
+    db.commit()
+
+    body = app_module.app.test_client().get(f"/sync?token={TOKEN}").get_json()
+
+    assert body["ok"] is True
+    assert get_setting(db, app_module.ESPN_OK_KEY), "the offseason recorded no freshness"
+    assert int(get_setting(db, app_module.ESPN_FAIL_COUNT_KEY)) == 0
+
+
+def test_a_page_load_during_an_outage_does_not_log_a_traceback(db, app_module, caplog):
+    """_sync_if_stale is the highest-traffic sync path -- every page load past
+    the ten-minute mark -- so through an outage it is the one that buries the
+    log in tracebacks, which is the noise the other two handlers were added to
+    stop. The conftest guard makes get_current_nfl_week raise EspnUnavailable,
+    which is exactly the shape of the real thing.
+    """
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="elogim.app"):
+        app_module._sync_if_stale(db)
+
+    outage = [r for r in caplog.records if "ESPN unreachable" in r.getMessage()]
+    assert outage, "the outage was not logged at all"
+    assert all(r.levelno == logging.WARNING for r in outage)
+    assert not any(r.exc_info for r in caplog.records), "a page load wrote a traceback"
+
+
 def test_a_failure_is_counted(db, app_module, espn_down):
     c = app_module.app.test_client()
     for _ in range(3):

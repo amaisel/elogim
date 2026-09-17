@@ -321,7 +321,7 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
     db.commit()
 
     try:
-        from elogim.espn import get_current_nfl_week, sync_scores
+        from elogim.espn import EspnUnavailable, get_current_nfl_week, sync_scores
         from elogim.weeks import espn_to_internal, playable_week
 
         espn_season, espn_week, espn_st = get_current_nfl_week()
@@ -331,6 +331,13 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
         _pull_one_missing_upcoming_week(db, espn_season, internal_week)
+    except EspnUnavailable as e:
+        # Weather, not a bug -- the same reasoning as the two paths below,
+        # and this is the one that needs it most: it runs on every page load
+        # past the 10-minute mark, so a traceback here is a traceback per
+        # visit for the hours an outage lasts. The alarm for this is
+        # last_espn_ok and the failure counter, not the log.
+        log.warning("Stale-sync on page load skipped -- ESPN unreachable: %s", e)
     except Exception:
         log.exception("Stale-sync on page load failed")
 
@@ -630,7 +637,15 @@ def do_sync():
                 {"ok": False, "espn_unavailable": True, "detail": str(e)}
             ), 200
         if espn_st not in (1, 2, 3):
-            # True offseason — nothing live to sync.
+            # True offseason — nothing live to sync. ESPN still answered, so
+            # this counts as a good fetch: without it last_espn_ok ages
+            # unbounded from July to September and any game left at
+            # completed = 0 keeps upcoming_games above zero, which is the
+            # freshness alarm firing hourly all summer. It also clears a
+            # failure streak that would otherwise sit above the threshold
+            # for the whole offseason.
+            _record_espn_ok(g.db)
+            g.db.commit()
             return jsonify(
                 {"ok": True, "inserted": 0, "updated": 0, "completed": 0, "remaining": 0}
             )
@@ -689,7 +704,13 @@ def do_sync():
 
         return jsonify(
             {
-                "ok": True,
+                # False when every week we asked for was refused. The body is
+                # the alarm here -- the status code stays 200 on purpose --
+                # so "ok" has to mean "we reached ESPN", not "the handler ran
+                # without raising". A run that fetched some weeks and was
+                # refused others is still ok: the board is current, and
+                # espn_unavailable carries the rest.
+                "ok": not (espn_unavailable and not synced),
                 "weeks": synced,
                 "remaining": remaining,
                 "espn_unavailable": espn_unavailable,

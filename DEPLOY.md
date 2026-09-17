@@ -345,29 +345,57 @@ after ESPN recovered — trading a silent failure for a self-inflicted one.
 So cron-job.org cannot see this failure, because there is no failing status
 code to see. `.github/workflows/espn-freshness.yml` reads the body instead:
 hourly, via `/sync/freshness`, emailing only when something is actually
-wrong. It needs a repository secret `ELOGIM_SYNC_TOKEN` (the same value as
-the app's), and **Settings → Notifications → System → Actions** switched on,
-or it detects problems and tells nobody.
+wrong. The judgement is in `scripts/espn_freshness.py`, where
+`tests/test_espn_freshness_alarm.py` can exercise it; the workflow is the
+schedule and the secret. It needs a repository secret `ELOGIM_SYNC_TOKEN`
+(the same value as the app's), and **Settings → Notifications → System →
+Actions** switched on, or it detects problems and tells nobody.
 
 Without the secret it **fails** rather than skipping quietly — unlike the
 watchdog above, which exits 0. An unconfigured watchdog is a missing safety
 net; an unconfigured alarm is worse than none, because you believe you are
 covered. So the first thing it tells you is that it is not wired up yet.
 
-It stays quiet for the three shapes that are not problems, which is the whole
+It stays quiet for the shapes that are not problems, which is the whole
 reason it is a script and not another cron-job.org job checking a status code:
 
 | State | Alert? |
 |---|---|
-| Instance asleep, or a `hibernate-wake-error` 503 | no — the sync jobs' own emails cover that |
+| Inside a scheduled sleep window | no — and it does not ask, see below |
+| Within an hour of a window opening | no — the warm-up pings have not caught up yet |
+| A `hibernate-wake-error` 503 | no — the sync jobs' own emails cover that |
 | Hours stale with every game already final | no — nothing to be current about |
 | A ~5 h wake outage with games pending | no — inside the 6 h threshold |
 | Over 6 h stale **with** games still to settle | **yes** |
-| 3+ consecutive ESPN failures | **yes** |
+| 6+ consecutive syncs that reached nothing | **yes** |
 | Never fetched, with games pending | **yes** |
 
-`ELOGIM_STALE_HOURS` moves the threshold. Six is chosen to clear a sleep
-window plus the longest wake outage on record without crying about either.
+**The first row is the one that took a second pass.** Catching a `hibernate`
+503 is not a sleep guard, because Render's router does not turn away a
+request for a sleeping instance — it *wakes* it and holds the connection. So
+on the healthy path the probe never saw a 503: it booted the instance, read a
+`last_espn_ok` that was hours old precisely because the instance had been
+asleep, and emailed about the sleep it had just interrupted. Against the gap
+table above — 9, 13 and 15 hours — every one of the three would have alerted
+every week, and the hourly wakes would have cost roughly 40 instance-hours a
+month out of ~177 of headroom. The 503 row survives as the backstop for a
+spin-down that is *not* on the schedule.
+
+So the script holds the sleep windows itself and returns without making a
+request. It checks the clock rather than relying on its own cron, because
+GitHub's drift on scheduled workflows is tens of minutes — a run 46 minutes
+late would land inside the gap it was scheduled to avoid. **Change the window
+table above and change `SLEEP_GAPS` in `scripts/espn_freshness.py`**; a test
+states the table so the mismatch shows up as a failure rather than as a false
+alarm three mornings a week.
+
+Three repository variables move the thresholds without a code change:
+`ELOGIM_STALE_HOURS` (6 — ESPN silence inside an *awake* window, where /sync
+runs every 5-10 minutes, so six hours is a dead sync rather than a slow
+patch), `ELOGIM_FAIL_STREAK` (6 — half an hour of total blackout at the live
+cadence, an hour at the warm-up one; three was fifteen minutes, which is a
+blip, and blips are what teach you to filter an alarm away), and
+`ELOGIM_WARMUP_MINUTES` (60).
 
 Two related traps, both recorded where they bite:
 
@@ -421,8 +449,11 @@ covers everything below.
     step d, minutes every 5 (`0,5,10,…,55`).
   - **Timeout** — 30 s, which is the free-tier maximum and cannot be raised.
     Plan around it rather than against it; see *Why the windows open early*.
-  - **Notifications** — turn on failure notifications. `/sync` answers 500 when
-    it cannot reach ESPN, so the cron doubles as an alarm on a broken sync.
+  - **Notifications** — turn on failure notifications. They catch a request
+    that never landed: a sleeping instance, a failed wake, a timeout. They do
+    **not** catch a sync that reached nothing, because `/sync` answers 200 in
+    that state on purpose — see *The failure that answers 200* above, which is
+    what `espn-freshness.yml` exists for.
     **Also turn on the notification for the job being disabled.** cron-job.org
     disables a job automatically after 25 consecutive failures, and a sleeping
     free instance can produce 25 failures in about two hours. That is exactly

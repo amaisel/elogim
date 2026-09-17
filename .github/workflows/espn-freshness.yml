@@ -12,6 +12,8 @@
 # needs judgement, not a status code. The instance is asleep most of Monday
 # to Wednesday daytime by design; a checker that treats "asleep" as "broken"
 # emails three false alarms a week, which is how an alert stops being read.
+# That judgement lives in scripts/espn_freshness.py, where the suite can
+# exercise it -- this file is the schedule and the secret, nothing else.
 #
 # Hosted on GitHub for the same reason as cron-watchdog.yml: a watcher inside
 # the thing it watches is no use when that thing is what is down.
@@ -29,107 +31,31 @@ on:
     # and GitHub's own drift on scheduled workflows is measured in tens of
     # minutes (see sync-ping.yml) -- harmless here, where the question is
     # "have we gone quiet for hours", not "is it quiet this minute".
+    #
+    # Hourly around the clock even though the instance sleeps ~37 h a week:
+    # the script checks the clock against the sleep windows and returns
+    # without making a request, which is the only version of this that is
+    # drift-proof. Restricting the schedule instead would put a run 46
+    # minutes late inside a gap it was written to avoid.
     - cron: "23 * * * *"
   workflow_dispatch: {}
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   freshness:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Ask the app how current its data is
         env:
           SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
           BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
-          # Hours without a good ESPN fetch before this is worth an email.
-          # Six covers a sleep window plus the longest wake outage on record
-          # (~5 h, twice) without crying about either.
-          STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS || '6' }}
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            # Fail, rather than exiting 0 with a warning as cron-watchdog.yml
-            # does. An unconfigured watchdog is a missing safety net; an
-            # unconfigured *alarm* is worse than none, because you believe you
-            # are covered. Failing is what gets an email out, and "the alarm
-            # is not wired up" is exactly the kind of thing worth one.
-            echo "::error::ELOGIM_SYNC_TOKEN is not set -- this alarm is not watching anything."
-            {
-              echo "## Not configured"
-              echo
-              echo "Set the repository secret \`ELOGIM_SYNC_TOKEN\` to the same value as"
-              echo "the app's env var. Until then nothing is checking whether syncs are"
-              echo "silently doing nothing."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
-          import json, os, sys, urllib.error, urllib.request
-
-          BASE = os.environ["BASE"].rstrip("/")
-          STALE = float(os.environ["STALE_HOURS"]) * 3600
-
-          req = urllib.request.Request(
-              f"{BASE}/sync/freshness",
-              headers={"Authorization": f"Bearer {os.environ['SYNC_TOKEN']}"},
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=45) as r:
-                  data = json.loads(r.read().decode())
-          except urllib.error.HTTPError as e:
-              routing = e.headers.get("x-render-routing", "")
-              if e.code == 503 and "hibernate" in routing:
-                  # Asleep, or Render failing to wake it. Neither is a data
-                  # problem and both are already covered: the sync jobs'
-                  # own failure emails catch a wake outage. Staying quiet
-                  # here is what keeps this alert worth reading.
-                  print(f"Instance is not up (503, x-render-routing: {routing}).")
-                  print("\nNot an alert -- see DEPLOY.md > Why the windows open early.")
-                  raise SystemExit(0)
-              print(f"## Could not read freshness\n\nHTTP {e.code} from {BASE}/sync/freshness")
-              print(f"\n`x-render-routing: {routing or '(none)'}`")
-              raise SystemExit(1)
-          except Exception as exc:                          # noqa: BLE001
-              print(f"## Could not read freshness\n\n`{type(exc).__name__}: {exc}`")
-              raise SystemExit(1)
-
-          age = data.get("last_espn_ok_age_seconds")
-          fails = data.get("consecutive_espn_failures") or 0
-          upcoming = data.get("upcoming_games") or 0
-
-          print("| | |")
-          print("|---|---|")
-          print(f"| Season / week | {data.get('season')} / {data.get('week')} |")
-          print(f"| Last good ESPN fetch | {data.get('last_espn_ok') or 'never'} |")
-          print(f"| Age | {'n/a' if age is None else f'{age / 3600:.1f} h'} |")
-          print(f"| Consecutive failures | {fails} |")
-          print(f"| Games not yet final | {upcoming} |")
-          if data.get("last_espn_failure"):
-              print(f"\nLast failure: `{data['last_espn_failure']}`")
-
-          problems = []
-          if fails >= 3:
-              problems.append(f"{fails} consecutive ESPN failures")
-          if upcoming and age is not None and age > STALE:
-              problems.append(
-                  f"no good ESPN fetch for {age / 3600:.1f} h "
-                  f"with {upcoming} game(s) still to settle"
-              )
-          if upcoming and age is None:
-              problems.append(f"never fetched from ESPN, {upcoming} game(s) outstanding")
-
-          if not problems:
-              print("\nFresh enough -- nothing to report.")
-              raise SystemExit(0)
-
-          print("\n## Stale\n")
-          for p in problems:
-              print(f"- {p}")
-          print(
-              "\n`/sync` answers 200 in this state on purpose, so nothing else "
-              "will tell you. Check the app logs for `elogim.espn` warnings; if "
-              "they are 403s from ESPN's edge, do **not** reach for a browser "
-              "User-Agent -- see the measured table in `elogim/espn.py`."
-          )
-          raise SystemExit(1)
-          EOF
+          # All three have defaults in the script; set a repository variable
+          # only to move one without a code change.
+          STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS }}
+          FAIL_STREAK: ${{ vars.ELOGIM_FAIL_STREAK }}
+          WARMUP_MINUTES: ${{ vars.ELOGIM_WARMUP_MINUTES }}
+        run: python3 scripts/espn_freshness.py >> "$GITHUB_STEP_SUMMARY"

@@ -130,13 +130,36 @@ def describe(data: dict) -> str:
     return "\n".join(lines)
 
 
+class BouncedToLogin(RuntimeError):
+    """The probe did not reach /sync/freshness as an authorised caller."""
+
+
 def fetch(base: str, token: str, timeout: int = 45) -> dict:
     req = urllib.request.Request(
         f"{base}/sync/freshness",
         headers={"Authorization": f"Bearer {token}"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+        body = r.read().decode()
+        # Neither failure below is an HTTP error: before_request bounces the
+        # request to /login, urlopen follows the redirect, and the answer is
+        # a page of HTML. Left alone it arrives as `JSONDecodeError:
+        # Expecting value`, which is not a useful thing to be emailed at
+        # 04:23.
+        #
+        # Two causes, and they are indistinguishable from out here, because
+        # before_request runs before routing -- an unknown path redirects to
+        # /login rather than answering 404. Measured against production while
+        # this endpoint was still unmerged: GET /sync/freshness and GET
+        # /definitely-not-a-route both answer 302 -> /login. So the message
+        # names both rather than guessing.
+        if r.url.rstrip("/").endswith("/login"):
+            raise BouncedToLogin(
+                "the app redirected to /login. Either ELOGIM_SYNC_TOKEN does "
+                "not match the app's, or /sync/freshness is not deployed yet "
+                "-- an unknown path redirects rather than answering 404."
+            )
+        return json.loads(body)
 
 
 def main(now: datetime | None = None, out=sys.stdout) -> int:

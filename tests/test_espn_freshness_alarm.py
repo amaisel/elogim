@@ -238,6 +238,24 @@ def test_an_unconfigured_alarm_fails_rather_than_skipping(env, answers, monkeypa
     assert calls == []
 
 
+def test_being_bounced_to_login_says_so(env, answers):
+    """Not an HTTP error -- before_request bounces to /login, urlopen follows
+    the redirect, and the answer is a page of HTML. Reported as
+    `JSONDecodeError: Expecting value` it is unactionable.
+
+    Measured against production while this endpoint was still unmerged:
+    /sync/freshness and /definitely-not-a-route both answer 302 -> /login,
+    because before_request runs before routing. So a mismatched token and an
+    undeployed endpoint look identical from here, and the message says both.
+    """
+    answers(raising=alarm.BouncedToLogin("redirected to /login"))
+    code, summary = run(utc(20, 12))
+
+    assert code == 1
+    assert "BouncedToLogin" in summary
+    assert "/login" in summary
+
+
 def test_an_unreadable_probe_is_reported(env, answers):
     answers(raising=urllib.error.HTTPError("u", 500, "Boom", {}, None))
     code, summary = run(utc(20, 12))

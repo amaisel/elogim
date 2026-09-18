@@ -18,7 +18,7 @@ from elogim.weeks import next_week, upcoming_weeks
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
-ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+ALL_TABLES = ["game_live", "picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
 
 
 @pytest.fixture

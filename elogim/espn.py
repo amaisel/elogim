@@ -92,6 +92,50 @@ def _fetch_with_retry(params: dict, timeout: int = 15) -> dict:
     raise EspnUnavailable(f"ESPN unreachable after {MAX_RETRIES} attempts: {last}")
 
 
+def _live_state(event: dict, comp: dict) -> dict | None:
+    """The in-progress detail ESPN carries alongside the score.
+
+    Returns None for any game that is not being played right now. A scheduled
+    game has nothing to say, and a finished one says it with its score -- only
+    a game in progress has a clock worth reading. Keeping the None explicit is
+    what lets sync_scores clear the stored row at the moment a game goes final,
+    so no card is ever left wearing a frozen clock.
+
+    Everything here is read defensively. `status` is always present, but
+    `situation` is not: it is absent before the first snap, through halftime,
+    and on any game ESPN has no play-by-play for (preseason games regularly
+    have none). A missing field means we simply do not show that chip.
+    """
+    status = event.get("status") or {}
+    state = ((status.get("type") or {}).get("state") or "").lower()
+    if state != "in":
+        return None
+
+    # `possession` is a team ID, not an abbreviation, so it has to be resolved
+    # against this event's own competitors -- which saves us keeping a global
+    # ESPN-ID-to-team map in sync with theirs.
+    situation = comp.get("situation") or {}
+    possession = None
+    holder = situation.get("possession")
+    if holder is not None:
+        for c in comp.get("competitors", []):
+            if str(c.get("id")) == str(holder):
+                possession = _map_team((c.get("team") or {}).get("abbreviation", ""))
+                break
+
+    return {
+        "period": status.get("period"),
+        "clock": status.get("clock"),
+        "display_clock": status.get("displayClock"),
+        # "3:28 - 3rd", or "Halftime" -- ESPN's own phrasing, which already
+        # covers the states a clock cannot ("End of 3rd", "Halftime", a delay).
+        "detail": (status.get("type") or {}).get("shortDetail"),
+        "down_distance": situation.get("downDistanceText"),
+        "possession": possession,
+        "is_red_zone": bool(situation.get("isRedZone", False)),
+    }
+
+
 def fetch_week(
     season: int, week: int, season_type: int = 2, timeout: int = 15
 ) -> list[dict]:
@@ -109,7 +153,11 @@ def fetch_week(
 
     Returns list of game dicts with keys:
         espn_id, home_team, away_team, home_score, away_score,
-        kickoff, status, neutral, season_type
+        kickoff, status, neutral, season_type, live
+
+    `live` is the in-progress detail (clock, down and distance, possession)
+    for a game being played right now, and None for every other game -- see
+    _live_state.
     """
     params = {"seasontype": season_type, "week": week, "dates": season}
     data = _fetch_with_retry(params, timeout)
@@ -145,6 +193,7 @@ def fetch_week(
                 "status": status_name,
                 "neutral": bool(comp.get("neutralSite", False)),
                 "season_type": season_type,
+                "live": _live_state(event, comp),
             }
         )
 
@@ -165,6 +214,8 @@ def sync_week(db, season: int, week: int) -> dict:
             type used for the request are derived from it.
     Returns summary dict with counts of inserted, updated, completed games.
     """
+    from elogim.data import record_live_state
+
     espn_week, season_type = internal_to_espn(week)
     espn_games = fetch_week(season, espn_week, season_type)
     inserted = 0
@@ -199,7 +250,14 @@ def sync_week(db, season: int, week: int) -> dict:
             inserted += 1
             if g["status"] == "STATUS_FINAL":
                 completed += 1
+            # The row was just created, so its id has to be read back before
+            # the live state can point at it.
+            row = db.execute(
+                "SELECT id FROM games WHERE espn_id = ?", (g["espn_id"],)
+            ).fetchone()
+            game_id = row["id"] if row else None
         else:
+            game_id = existing["id"]
             if not existing["completed"] and g["status"] == "STATUS_FINAL":
                 completed += 1
 
@@ -217,6 +275,9 @@ def sync_week(db, season: int, week: int) -> dict:
                 ),
             )
             updated += 1
+
+        if game_id is not None:
+            record_live_state(db, game_id, g.get("live"))
 
     db.commit()
     return {"inserted": inserted, "updated": updated, "completed": completed}
@@ -239,7 +300,7 @@ def sync_scores(db, season: int, week: int) -> int:
     espn_games = fetch_week(season, espn_week, season_type)
     newly_completed = 0
 
-    from elogim.data import snapshot_pregame_line
+    from elogim.data import record_live_state, snapshot_pregame_line
 
     for g in espn_games:
         existing = db.execute(
@@ -265,6 +326,10 @@ def sync_scores(db, season: int, week: int) -> int:
             "UPDATE games SET home_score = ?, away_score = ?, completed = ? WHERE espn_id = ?",
             (g["home_score"], g["away_score"], 1 if is_final else 0, g["espn_id"]),
         )
+        # After the score write, and unconditional: for a game in progress this
+        # is the clock the card shows, and for one that has just gone final it
+        # is the DELETE that takes the clock back off.
+        record_live_state(db, existing["id"], g.get("live"))
         if is_final:
             newly_completed += 1
 

@@ -77,8 +77,17 @@ What refreshes what:
 | | Runs when | Refreshes scores | Pulls the upcoming weeks' schedules |
 |---|---|---|---|
 | Page load (`_sync_if_stale`) | anyone opens the site, if >10 min stale | yes | only a week that is **missing**, and only one per visit |
-| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake* | yes | yes, the next two |
+| In-process poller (`elogim/tasks.py`) | every **1 min while a game is in progress**, every 5 min otherwise, *while the process is awake* | yes | only on the 5-minute cadence |
 | External cron → `/sync` | on schedule | yes | yes, the next two |
+
+The poller's fast cadence is what makes the live scoreboard live. It costs no
+Render hours — it does not keep the instance awake, the cron windows below
+already do that, and it only asks ESPN more often during the hours they are
+playing. It also does less per run than the 5-minute poll: no "which week is
+it?" request and no upcoming-schedule pull, neither of which changes mid-slate.
+Both cadences are constants in `elogim/tasks.py` (`LIVE_POLL_SECONDS`,
+`IDLE_POLL_SECONDS`), and which one applies is decided from stored kickoffs —
+a game counts as in progress from kickoff until `GAME_WINDOW` after it.
 
 Two weeks ahead, not one, so a week is on the board well before anyone needs
 to pick it — and so a cron outage the length of the ones below costs nothing.

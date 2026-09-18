@@ -22,7 +22,7 @@ from elogim.data import add_game, get_db, get_or_create_user, init_db, set_setti
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
-ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+ALL_TABLES = ["game_live", "picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
 
 SEASON = 2026
 

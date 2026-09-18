@@ -192,6 +192,25 @@ def _schema_statements() -> list[str]:
             elo REAL NOT NULL,
             PRIMARY KEY (team, season, week)
         )""",
+        # The clock, down and possession for games being played right now.
+        # Deliberately its own table rather than columns on `games`: these
+        # values are rewritten every minute of every slate and are worthless
+        # the moment a game ends, so the churn stays off the table that is the
+        # season's record, and a row can simply be deleted when its game goes
+        # final (see record_live_state). `possession` carries no foreign key
+        # for the same reason -- this is a display cache, and an abbreviation
+        # ESPN invents must degrade to a missing chip, never a failed sync.
+        """CREATE TABLE IF NOT EXISTS game_live (
+            game_id INTEGER PRIMARY KEY REFERENCES games(id),
+            period INTEGER,
+            clock REAL,
+            display_clock TEXT,
+            detail TEXT,
+            down_distance TEXT,
+            possession TEXT,
+            is_red_zone INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )""",
     ] + (
         # For SQLite these are handled in _migrate_sqlite (the espn_id index
         # must be created after old databases gain the column).
@@ -234,16 +253,26 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # the schema, and its unique index keeps holding.
         ("email", "TEXT"),
     ],
+    # Nothing to add in place: game_live arrived as a whole table, and
+    # CREATE TABLE IF NOT EXISTS really does reach a database that lacks it.
+    # Listed anyway so the drift guard covers it -- the next column added here
+    # has to be declared a migration, exactly like one added to games.
+    "game_live": [],
 }
 
-# Columns present since the first release, which therefore need no in-place
-# add. Only tests/test_schema_drift.py reads this.
+# Columns that need no in-place add, because they were there from the moment
+# their table was: the first release for games and users, and the commit that
+# introduced game_live. Only tests/test_schema_drift.py reads this.
 ORIGINAL_COLUMNS: dict[str, set[str]] = {
     "games": {
         "id", "season", "week", "home_team", "away_team",
         "home_score", "away_score", "completed",
     },
     "users": {"id", "username", "created_at"},
+    "game_live": {
+        "game_id", "period", "clock", "display_clock", "detail",
+        "down_distance", "possession", "is_red_zone", "updated_at",
+    },
 }
 
 
@@ -639,6 +668,24 @@ def get_landing_week(db, season: int, current: int) -> int:
 # sanity bound, not as a schedule rule: a regular-season week that appears to
 # have more teams idle than this has almost certainly been only partly synced,
 # and naming two dozen "bye" teams would be worse than naming none.
+def parse_kickoff(value) -> datetime | None:
+    """A stored kickoff as an aware UTC datetime, or None if it is unusable.
+
+    Kickoffs are stored as ESPN sent them, which is ISO text ending in "Z".
+    Three call sites parsed that inline and each had to remember the same two
+    things -- swap the Z for an offset, and treat anything unparseable as
+    "unknown" rather than raising -- so it lives here now. A manually added
+    game has no kickoff at all, which is the None case.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 MAX_BYE_TEAMS = 6
 
 
@@ -685,6 +732,91 @@ def get_team_ratings(db) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+# How long a stored clock is worth showing. The poller refreshes live games
+# every LIVE_POLL_SECONDS (see elogim.tasks), so a row older than this means we
+# have lost touch with ESPN -- and a card wearing a ten-minute-old "2nd & 10"
+# is worse than a card wearing none, because it looks current. The score itself
+# survives: it lives on `games` and is simply the last one we know about, the
+# same thing every finished card shows.
+LIVE_STALE_AFTER = timedelta(minutes=10)
+
+
+def record_live_state(db, game_id: int, live: dict | None) -> None:
+    """Store the clock and situation for one game, or clear them.
+
+    `live` is what elogim.espn._live_state returned: a dict for a game in
+    progress, None for every other game. The None case DELETEs, which is what
+    stops a finished game from wearing the clock it stopped at -- and it runs
+    on the same sync that marks the game final, so there is no poll in between
+    where a card could show a final score next to a running clock.
+
+    Does not commit: the sync loop calling this owns the transaction.
+    """
+    if live is None:
+        db.execute("DELETE FROM game_live WHERE game_id = ?", (game_id,))
+        return
+
+    db.execute(
+        """INSERT INTO game_live
+           (game_id, period, clock, display_clock, detail, down_distance,
+            possession, is_red_zone, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (game_id) DO UPDATE SET
+               period = excluded.period,
+               clock = excluded.clock,
+               display_clock = excluded.display_clock,
+               detail = excluded.detail,
+               down_distance = excluded.down_distance,
+               possession = excluded.possession,
+               is_red_zone = excluded.is_red_zone,
+               updated_at = excluded.updated_at""",
+        (
+            game_id,
+            live.get("period"),
+            live.get("clock"),
+            live.get("display_clock"),
+            live.get("detail"),
+            live.get("down_distance"),
+            live.get("possession"),
+            1 if live.get("is_red_zone") else 0,
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
+
+
+def get_live_states(db, season: int, week: int) -> dict[int, dict]:
+    """Live detail for one week's games, keyed by game id.
+
+    Leaves out anything a card must not show: a game we have already marked
+    final (its row is normally deleted the moment that happens, but a sync that
+    died between the two writes would leave one behind), and a row that has
+    gone stale -- see LIVE_STALE_AFTER.
+    """
+    rows = db.execute(
+        """SELECT gl.* FROM game_live gl
+           JOIN games g ON g.id = gl.game_id
+           WHERE g.season = ? AND g.week = ? AND g.completed = 0""",
+        (season, week),
+    ).fetchall()
+
+    now = datetime.now(timezone.utc)
+    states = {}
+    for row in rows:
+        state = dict(row)
+        try:
+            updated = datetime.fromisoformat(state["updated_at"])
+            if updated.tzinfo is None:
+                updated = updated.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            # Unreadable timestamp: treat it as stale rather than trusting it.
+            continue
+        if now - updated > LIVE_STALE_AFTER:
+            continue
+        state["is_red_zone"] = bool(state["is_red_zone"])
+        states[state["game_id"]] = state
+    return states
+
+
 def get_week_games(
     db, season: int, week: int, user_id: int | None = None
 ) -> list[dict]:
@@ -701,9 +833,14 @@ def get_week_games(
     from elogim.models import get_models
 
     registered = {m.name for m in get_models()}
+    # One query for the whole week rather than one per card: there is a row
+    # here only while a game is being played, so on a Sunday afternoon this is
+    # the difference between 1 query and 16.
+    live_states = get_live_states(db, season, week)
     games = []
     for row in rows:
         g = dict(row)
+        g["live"] = live_states.get(g["id"])
         home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["home_team"],)).fetchone()["elo"]
         away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (g["away_team"],)).fetchone()["elo"]
         is_neutral = bool(g.get("neutral", 0))
@@ -749,20 +886,21 @@ def get_week_games(
         g["home_color"] = NFL_TEAMS[g["home_team"]].get("color", "#000000")
         g["away_color"] = NFL_TEAMS[g["away_team"]].get("color", "#000000")
         g["locked"] = is_game_locked(g)
+        # Whether there is a score to put on the card. Not the same question as
+        # `completed`, which is what the card used to ask and why a game in
+        # progress showed "@" while its real score sat in this very row:
+        # fetch_week leaves both scores NULL until a game starts, and
+        # enter_score only ever sets them alongside completed = 1, so a score
+        # that exists means a game that has begun.
+        g["has_score"] = g["home_score"] is not None and g["away_score"] is not None
 
-        if g.get("kickoff"):
-            try:
-                ko = datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
-                # Server-rendered fallback only. Kickoffs are stored in UTC, so
-                # an evening ET game renders here on the FOLLOWING day; the
-                # label keeps that honest for the no-JS case. The template also
-                # emits the raw ISO timestamp in data-kickoff, and the browser
-                # rewrites this text into the viewer's own local timezone.
-                g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p UTC")
-            except (ValueError, TypeError):
-                g["kickoff_display"] = None
-        else:
-            g["kickoff_display"] = None
+        ko = parse_kickoff(g.get("kickoff"))
+        # Server-rendered fallback only. Kickoffs are stored in UTC, so an
+        # evening ET game renders here on the FOLLOWING day; the label keeps
+        # that honest for the no-JS case. The template also emits the raw ISO
+        # timestamp in data-kickoff, and the browser rewrites this text into
+        # the viewer's own local timezone.
+        g["kickoff_display"] = ko.strftime("%a %b %d, %I:%M %p UTC") if ko else None
 
         preds = db.execute(
             "SELECT model_name, home_prob, spread FROM model_predictions WHERE game_id = ?",
@@ -787,13 +925,9 @@ def is_game_locked(game) -> bool:
     if game["completed"]:
         return True
     kickoff = game["kickoff"] if "kickoff" in game.keys() else None
-    if kickoff:
-        try:
-            ko = datetime.fromisoformat(kickoff.replace("Z", "+00:00"))
-            if datetime.now(timezone.utc) >= ko:
-                return True
-        except (ValueError, TypeError):
-            pass
+    ko = parse_kickoff(kickoff)
+    if ko is not None and datetime.now(timezone.utc) >= ko:
+        return True
     return False
 
 

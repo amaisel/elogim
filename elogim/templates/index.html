@@ -204,11 +204,16 @@
                     <div class="game-card {{ 'completed' if game.completed else '' }} {{ 'locked' if game.locked and not game.completed else '' }}"
                         {% if not game.locked and not game.user_pick %}data-unpicked="1"{% endif %}
                         style="--away-color: {{ game.away_color }}; --home-color: {{ game.home_color }};">
-                        {% if game.kickoff_display or game.is_neutral %}
+                        {# game.live too: the LIVE flag lives on this line, and a game
+                           whose kickoff we never stored would otherwise hide it. #}
+                        {% if game.kickoff_display or game.is_neutral or game.live %}
                         <div class="game-kickoff">
                             <span class="kickoff-time" data-kickoff="{{ game.kickoff or '' }}">{{ game.kickoff_display or '' }}</span>
                             {% if game.is_neutral %} &middot; Neutral Site{% endif %}
-                            {% if game.locked and not game.completed %} &middot; LOCKED{% endif %}
+                            {# A game being played says LIVE, not LOCKED. Both are
+                               true, but only one of them is news. #}
+                            {% if game.live %} &middot; <span class="live-flag"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+                            {% elif game.locked and not game.completed %} &middot; LOCKED{% endif %}
                         </div>
                         {% endif %}
                         {# Your number is the card's headline, so it is computed before
@@ -237,8 +242,17 @@
 
                             <!-- Center -->
                             <div class="game-vs">
-                                {% if game.completed and game.away_score is not none %}
-                                    <div class="game-score">{{ game.away_score }} - {{ game.home_score }}</div>
+                                {# has_score, not completed: a game in progress has a
+                                   real score and used to render "@" while it sat
+                                   unread in the same database row. #}
+                                {% if game.has_score %}
+                                    <div class="game-score{{ ' live' if game.live else '' }}">{{ game.away_score }} - {{ game.home_score }}</div>
+                                    {# ESPN's own phrasing ("3:28 - 3rd", "Halftime",
+                                       "End of 3rd", "OT"), which already covers the
+                                       states a bare clock cannot. #}
+                                    {% if game.live and (game.live.detail or game.live.display_clock) %}
+                                    <div class="game-clock">{{ game.live.detail or game.live.display_clock }}</div>
+                                    {% endif %}
                                 {% else %}
                                     <div>@</div>
                                 {% endif %}
@@ -259,6 +273,28 @@
                                 {% endif %}
                             </div>
                         </div>
+
+                        {# Where the ball is, for a game in progress. Every chip is
+                           optional on purpose: ESPN sends no `situation` before the
+                           first snap, through halftime, or for a game it has no
+                           play-by-play for, and a missing field must cost one chip
+                           rather than the strip. #}
+                        {% if game.live and (game.live.down_distance or game.live.possession) %}
+                        <div class="live-strip" id="live-{{ game.id }}">
+                            {% if game.live.possession and game.live.possession in teams %}
+                            <span class="live-possession" style="--poss-color: {{ teams[game.live.possession].color }};">
+                                <span class="poss-mark" aria-hidden="true"></span>{{ game.live.possession }}
+                                <span class="sr-only">has the ball</span>
+                            </span>
+                            {% endif %}
+                            {% if game.live.down_distance %}
+                            <span class="live-down">{{ game.live.down_distance }}</span>
+                            {% endif %}
+                            {% if game.live.is_red_zone %}
+                            <span class="live-redzone">Red zone</span>
+                            {% endif %}
+                        </div>
+                        {% endif %}
 
                         <!-- Probability Slider: a bare control now. The numbers it
                              moves are the headline percentages in the team columns. -->

@@ -11,7 +11,7 @@ from elogim.data import authenticate, create_player, get_db, init_db, set_user_c
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
-ALL_TABLES = ["picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
+ALL_TABLES = ["game_live", "picks", "model_predictions", "elo_history", "games", "users", "settings", "teams"]
 
 
 @pytest.fixture

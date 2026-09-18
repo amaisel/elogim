@@ -31,6 +31,7 @@ from elogim.data import (
     get_landing_week,
     get_leaderboard,
     get_scoreboard,
+    get_setting,
     get_team_ratings,
     get_user,
     get_week_games,
@@ -126,7 +127,7 @@ def before_request():
 
     g.user = None
     g.is_admin = False
-    if request.endpoint == "do_sync" and _has_sync_token():
+    if request.endpoint in ("do_sync", "sync_freshness") and _has_sync_token():
         return
 
     user_id = session.get("user_id")
@@ -320,7 +321,7 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
     db.commit()
 
     try:
-        from elogim.espn import get_current_nfl_week, sync_scores
+        from elogim.espn import EspnUnavailable, get_current_nfl_week, sync_scores
         from elogim.weeks import espn_to_internal, playable_week
 
         espn_season, espn_week, espn_st = get_current_nfl_week()
@@ -330,13 +331,20 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         sync_scores(db, espn_season, internal_week)
         _update_elo_for_completed(db, espn_season, internal_week)
         _pull_one_missing_upcoming_week(db, espn_season, internal_week)
+    except EspnUnavailable as e:
+        # Weather, not a bug -- the same reasoning as the two paths below,
+        # and this is the one that needs it most: it runs on every page load
+        # past the 10-minute mark, so a traceback here is a traceback per
+        # visit for the hours an outage lasts. The alarm for this is
+        # last_espn_ok and the failure counter, not the log.
+        log.warning("Stale-sync on page load skipped -- ESPN unreachable: %s", e)
     except Exception:
         log.exception("Stale-sync on page load failed")
 
 
 def _pull_one_missing_upcoming_week(db, season: int, week: int) -> None:
     """Fetch the first of the upcoming weeks that has no games stored."""
-    from elogim.espn import sync_week
+    from elogim.espn import EspnUnavailable, sync_week
     from elogim.weeks import upcoming_weeks
 
     for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
@@ -349,6 +357,10 @@ def _pull_one_missing_upcoming_week(db, season: int, week: int) -> None:
         try:
             sync_week(db, season, upcoming)
             _store_model_predictions(db, season, upcoming)
+        except EspnUnavailable as e:
+            # Weather, not a bug. A traceback per page load for the hours an
+            # ESPN outage lasts buries the lines that mean something.
+            log.warning("Missing week %s not pulled -- ESPN unreachable: %s", upcoming, e)
         except Exception:
             log.exception("Could not pull missing upcoming week %s", upcoming)
         return
@@ -485,6 +497,102 @@ def _weeks_needing_sync(db, season: int, current: int) -> tuple[list[int], int]:
     return weeks, remaining
 
 
+# Freshness bookkeeping. These are deliberately separate from
+# last_score_sync, which _sync_if_stale writes *before* it syncs as a
+# stampede guard -- it records that an attempt started, never that one
+# worked, so it cannot answer "is our data current?".
+ESPN_OK_KEY = "last_espn_ok"
+ESPN_FAIL_KEY = "last_espn_failure"
+ESPN_FAIL_COUNT_KEY = "consecutive_espn_failures"
+
+
+def _record_espn_ok(db) -> None:
+    """ESPN answered with real data, so the clock restarts."""
+    from datetime import datetime, timezone
+
+    set_setting(db, ESPN_OK_KEY, datetime.now(timezone.utc).isoformat())
+    set_setting(db, ESPN_FAIL_COUNT_KEY, "0")
+
+
+def _note_espn_trouble(db, detail: str) -> None:
+    """Record what went wrong, without claiming the sync came back empty.
+
+    Kept apart from the counter because a sync that fetched some weeks and
+    was refused others is not a blackout: the board is current, and the
+    trouble is still worth being able to read.
+    """
+    from datetime import datetime, timezone
+
+    set_setting(
+        db,
+        ESPN_FAIL_KEY,
+        f"{datetime.now(timezone.utc).isoformat()} {detail}"[:300],
+    )
+
+
+def _record_espn_failure(db, detail: str) -> None:
+    """A sync that got nothing at all from ESPN. Only these are counted."""
+    _note_espn_trouble(db, detail)
+    try:
+        n = int(get_setting(db, ESPN_FAIL_COUNT_KEY) or 0)
+    except (TypeError, ValueError):
+        n = 0
+    set_setting(db, ESPN_FAIL_COUNT_KEY, str(n + 1))
+
+
+@app.route("/sync/freshness")
+def sync_freshness():
+    """Report how current our ESPN data is, for an external watcher.
+
+    Behind the sync token rather than public: it is a read, but it tells an
+    unauthenticated caller when the app was last working, which is a nudge
+    towards the windows where it is asleep.
+
+    It only reports. Deciding what is too stale belongs to the caller,
+    because the answer depends on the calendar -- hours matter during a
+    Sunday slate and not at all in June -- and baking a threshold in here
+    would mean redeploying the app to change an alerting rule.
+    """
+    from datetime import datetime, timezone
+
+    season, week = get_current_season_week(g.db)
+    last_ok = get_setting(g.db, ESPN_OK_KEY)
+    age = None
+    if last_ok:
+        try:
+            age = int(
+                (datetime.now(timezone.utc) - datetime.fromisoformat(last_ok)).total_seconds()
+            )
+        except (TypeError, ValueError):
+            # Unparseable, or stored without a timezone -- subtracting a
+            # naive datetime raises TypeError. Report the age as unknown
+            # rather than 500: this is the endpoint the alarm reads, so it
+            # has to keep answering when something is off.
+            pass
+    try:
+        fails = int(get_setting(g.db, ESPN_FAIL_COUNT_KEY) or 0)
+    except (TypeError, ValueError):
+        fails = 0
+
+    return jsonify(
+        {
+            "season": season,
+            "week": week,
+            "last_espn_ok": last_ok,
+            "last_espn_ok_age_seconds": age,
+            "last_espn_failure": get_setting(g.db, ESPN_FAIL_KEY),
+            "consecutive_espn_failures": fails,
+            "last_score_sync": get_setting(g.db, "last_score_sync"),
+            # So a watcher can tell "no games to be current about" from
+            # "we have gone quiet during a slate".
+            "upcoming_games": g.db.execute(
+                "SELECT COUNT(*) AS c FROM games WHERE season = ? AND completed = 0",
+                (season,),
+            ).fetchone()["c"],
+        }
+    )
+
+
 @app.route("/sync", methods=["GET", "POST"])
 def do_sync():
     """Bring the season up to date from ESPN in one action.
@@ -508,13 +616,36 @@ def do_sync():
     if request.method == "GET" and not _has_sync_token():
         return jsonify({"error": "POST required, or GET with the sync token."}), 405
 
-    from elogim.espn import get_current_nfl_week, sync_week
+    from elogim.espn import EspnUnavailable, get_current_nfl_week, sync_week
     from elogim.weeks import espn_to_internal, playable_week
 
     try:
-        espn_season, espn_week, espn_st = get_current_nfl_week()
+        try:
+            espn_season, espn_week, espn_st = get_current_nfl_week()
+        except EspnUnavailable as e:
+            # Answer 200 deliberately. A 5xx here would count towards
+            # cron-job.org's 25-consecutive-failure auto-disable, so a long
+            # ESPN outage would switch the sync window off and leave it off
+            # after ESPN recovered -- trading a silent failure for a
+            # self-inflicted one. The alarm is the body and the recorded
+            # counter, which the freshness workflow reads; see
+            # .github/workflows/espn-freshness.yml.
+            _record_espn_failure(g.db, str(e))
+            g.db.commit()
+            log.warning("Sync could not reach ESPN: %s", e)
+            return jsonify(
+                {"ok": False, "espn_unavailable": True, "detail": str(e)}
+            ), 200
         if espn_st not in (1, 2, 3):
-            # True offseason — nothing live to sync.
+            # True offseason — nothing live to sync. ESPN still answered, so
+            # this counts as a good fetch: without it last_espn_ok ages
+            # unbounded from July to September and any game left at
+            # completed = 0 keeps upcoming_games above zero, which is the
+            # freshness alarm firing hourly all summer. It also clears a
+            # failure streak that would otherwise sit above the threshold
+            # for the whole offseason.
+            _record_espn_ok(g.db)
+            g.db.commit()
             return jsonify(
                 {"ok": True, "inserted": 0, "updated": 0, "completed": 0, "remaining": 0}
             )
@@ -523,9 +654,16 @@ def do_sync():
         weeks, remaining = _weeks_needing_sync(g.db, espn_season, internal_week)
         totals = {"inserted": 0, "updated": 0, "completed": 0}
         synced = []
+        espn_unavailable = 0
         for w in weeks:
             try:
                 result = sync_week(g.db, espn_season, w)
+            except EspnUnavailable as e:
+                # Not this week's fault and not fatal to the others, but it
+                # must not read as "synced, nothing changed".
+                log.warning("Could not reach ESPN for week %s: %s", w, e)
+                espn_unavailable += 1
+                continue
             except Exception:
                 # One week failing — an ESPN hiccup, or a slate it has no
                 # data for — must not cost us the weeks after it, and the
@@ -547,9 +685,38 @@ def do_sync():
         # a year could previously roll over with no reversion at all.
         set_current_season_week(g.db, espn_season, internal_week)
         set_setting(g.db, "last_score_sync", datetime.now(timezone.utc).isoformat())
+        # Data arriving is what "fresh" means, so any week coming back
+        # restarts the clock and clears the counter -- even if others were
+        # refused in the same request. Getting that backwards would fire the
+        # alarm in the steady state the rate-limiting actually produces: this
+        # asks for up to eight weeks at once, so the later asks are the ones
+        # refused while the earlier ones succeed.
+        if synced:
+            if espn_unavailable:
+                _note_espn_trouble(
+                    g.db,
+                    f"{espn_unavailable} week(s) unreachable, {len(synced)} synced",
+                )
+            _record_espn_ok(g.db)
+        elif espn_unavailable:
+            _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable, none synced")
         g.db.commit()
 
-        return jsonify({"ok": True, "weeks": synced, "remaining": remaining, **totals})
+        return jsonify(
+            {
+                # False when every week we asked for was refused. The body is
+                # the alarm here -- the status code stays 200 on purpose --
+                # so "ok" has to mean "we reached ESPN", not "the handler ran
+                # without raising". A run that fetched some weeks and was
+                # refused others is still ok: the board is current, and
+                # espn_unavailable carries the rest.
+                "ok": not (espn_unavailable and not synced),
+                "weeks": synced,
+                "remaining": remaining,
+                "espn_unavailable": espn_unavailable,
+                **totals,
+            }
+        )
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -601,13 +768,15 @@ def _sync_upcoming_weeks(db, season: int, week: int) -> None:
     weeks after it: a future schedule is worth less than this week's scores,
     and it will be retried on the next poll anyway.
     """
-    from elogim.espn import sync_week
+    from elogim.espn import EspnUnavailable, sync_week
     from elogim.weeks import upcoming_weeks
 
     for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
         try:
             sync_week(db, season, upcoming)
             _store_model_predictions(db, season, upcoming)
+        except EspnUnavailable as e:
+            log.warning("Upcoming week %s not synced -- ESPN unreachable: %s", upcoming, e)
         except Exception:
             log.exception("Could not sync upcoming week %s", upcoming)
 

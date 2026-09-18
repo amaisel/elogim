@@ -29,10 +29,15 @@ _started = False
 
 def poll_scores() -> None:
     """Fetch current scores from ESPN and update completed games."""
-    from elogim.espn import sync_scores, get_current_nfl_week
+    from elogim.espn import EspnUnavailable, sync_scores, get_current_nfl_week
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
+    except EspnUnavailable as e:
+        # An ESPN outage is weather, not a bug in here. A traceback every
+        # poll for hours buries the lines that do mean something.
+        log.warning("Poll skipped -- ESPN unreachable: %s", e)
+        return
     except Exception:
         log.exception("Failed to get current NFL week from ESPN")
         return
@@ -60,6 +65,8 @@ def poll_scores() -> None:
             from elogim.app import _sync_upcoming_weeks
 
             _sync_upcoming_weeks(db, espn_season, internal_week)
+        except EspnUnavailable as e:
+            log.warning("Could not sync the upcoming weeks -- ESPN unreachable: %s", e)
         except Exception:
             log.exception("Could not sync the upcoming weeks")
 

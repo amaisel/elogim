@@ -33,3 +33,36 @@ def isolate_ambient_environment():
         mp.delenv(var, raising=False)
     yield
     mp.undo()
+
+
+@pytest.fixture(autouse=True)
+def no_live_espn(request, monkeypatch):
+    """Keep the suite off the network.
+
+    Rendering any page runs app.py::_maybe_sync, which calls
+    get_current_nfl_week to catch the app up after a spin-down. Nothing
+    stubbed it, so page tests were quietly making live ESPN requests: six
+    seconds of retry backoff each when ESPN answered 403, and a suite whose
+    result depended on ESPN's mood. _maybe_sync swallows the failure, so this
+    never showed up as anything but slowness.
+
+    Fails loudly rather than returning a plausible week. A test that means to
+    exercise the sync path should say which week it is testing, and several
+    already do -- their own monkeypatch.setattr wins over this, because
+    function-scoped fixtures apply in order and theirs runs inside the test.
+
+    Opt out with @pytest.mark.live_espn for a contract test that really does
+    want ESPN (see tests/test_espn_contract.py, which is opt-in already).
+    """
+    if "live_espn" in request.keywords:
+        return
+
+    import elogim.espn as espn
+
+    def _refuse(*a, **kw):
+        raise espn.EspnUnavailable(
+            "live ESPN call from a test -- stub get_current_nfl_week/fetch_week, "
+            "or mark the test with @pytest.mark.live_espn"
+        )
+
+    monkeypatch.setattr(espn, "get_current_nfl_week", _refuse)

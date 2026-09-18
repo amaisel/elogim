@@ -1,0 +1,61 @@
+# Emails you when syncs are succeeding and doing nothing.
+#
+# cron-job.org already emails on a failed /sync, and that covers the loud
+# case. It cannot cover this one: /sync answers 200 when ESPN is unreachable,
+# deliberately, because a 5xx would count towards cron-job.org's
+# 25-consecutive-failure auto-disable and a long ESPN outage would switch the
+# sync window off and leave it off. See DEPLOY.md > Keep a cold-opening
+# window under 25 pings. So the failure is real, the status code is green,
+# and something has to read the body.
+#
+# It is a workflow rather than another cron-job.org job because the decision
+# needs judgement, not a status code. The instance is asleep most of Monday
+# to Wednesday daytime by design; a checker that treats "asleep" as "broken"
+# emails three false alarms a week, which is how an alert stops being read.
+# That judgement lives in scripts/espn_freshness.py, where the suite can
+# exercise it -- this file is the schedule and the secret, nothing else.
+#
+# Hosted on GitHub for the same reason as cron-watchdog.yml: a watcher inside
+# the thing it watches is no use when that thing is what is down.
+#
+# Requires:
+#   secret ELOGIM_SYNC_TOKEN  -- same value as the app's env var
+#   Settings > Notifications > System > Actions, set to notify on failure,
+#   or this detects problems and tells nobody. Notifications for a scheduled
+#   workflow go to whoever created it.
+name: ESPN freshness
+
+on:
+  schedule:
+    # Hourly at :23. Off the hour because every scheduler is busiest at :00,
+    # and GitHub's own drift on scheduled workflows is measured in tens of
+    # minutes (see sync-ping.yml) -- harmless here, where the question is
+    # "have we gone quiet for hours", not "is it quiet this minute".
+    #
+    # Hourly around the clock even though the instance sleeps ~37 h a week:
+    # the script checks the clock against the sleep windows and returns
+    # without making a request, which is the only version of this that is
+    # drift-proof. Restricting the schedule instead would put a run 46
+    # minutes late inside a gap it was written to avoid.
+    - cron: "23 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ask the app how current its data is
+        env:
+          SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
+          BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
+          # All three have defaults in the script; set a repository variable
+          # only to move one without a code change.
+          STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS }}
+          FAIL_STREAK: ${{ vars.ELOGIM_FAIL_STREAK }}
+          WARMUP_MINUTES: ${{ vars.ELOGIM_WARMUP_MINUTES }}
+        run: python3 scripts/espn_freshness.py >> "$GITHUB_STEP_SUMMARY"

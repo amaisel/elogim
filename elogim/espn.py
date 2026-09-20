@@ -175,10 +175,20 @@ def fetch_week(
             continue
 
         status_name = event["status"]["type"]["name"]
+        state = ((event["status"].get("type") or {}).get("state") or "").lower()
 
+        # ESPN sends `score: "0"` for a game it has not played, not a null --
+        # measured across every event of the 2026 season, all 31 unplayed ones
+        # carry "0". So a score may only be read from a game that has actually
+        # started, which is what `state == "in"` and STATUS_FINAL mean.
+        #
+        # Testing for STATUS_SCHEDULED alone was enough while the card asked
+        # `completed` before showing a score: a postponed game stored 0-0 and
+        # nobody ever saw it. Now that the card asks has_score, that stored
+        # 0-0 renders as a real score on a game nobody played.
         home_score = None
         away_score = None
-        if status_name != "STATUS_SCHEDULED":
+        if state == "in" or status_name == "STATUS_FINAL":
             home_score = int(competitors["home"].get("score", 0))
             away_score = int(competitors["away"].get("score", 0))
 

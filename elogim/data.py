@@ -889,10 +889,31 @@ def get_week_games(
         # Whether there is a score to put on the card. Not the same question as
         # `completed`, which is what the card used to ask and why a game in
         # progress showed "@" while its real score sat in this very row:
-        # fetch_week leaves both scores NULL until a game starts, and
-        # enter_score only ever sets them alongside completed = 1, so a score
+        # fetch_week stores a score only for a game that has started, and
+        # enter_score only ever sets one alongside completed = 1, so a score
         # that exists means a game that has begun.
         g["has_score"] = g["home_score"] is not None and g["away_score"] is not None
+
+        # One exception, and it is the whole reason has_score is not simply
+        # "the column is not NULL": a scoreless game we have lost touch with
+        # says nothing a card can use. Every game is 0-0 for its first drive,
+        # so if the live row has aged out (see LIVE_STALE_AFTER) and the game
+        # is not final, 0-0 is indistinguishable from a game that has not
+        # kicked off -- and rendering it as a score claims we watched a
+        # scoreless game rather than that we stopped watching one. It renders
+        # "@" instead, which is what the card says when it does not know.
+        #
+        # Only 0-0 is ambiguous this way. A stale 27-17 still says something
+        # true -- it is the last score we know about, which is exactly what
+        # the comment above LIVE_STALE_AFTER promises the score will remain.
+        if (
+            g["has_score"]
+            and not g["completed"]
+            and not g["live"]
+            and g["home_score"] == 0
+            and g["away_score"] == 0
+        ):
+            g["has_score"] = False
 
         ko = parse_kickoff(g.get("kickoff"))
         # Server-rendered fallback only. Kickoffs are stored in UTC, so an

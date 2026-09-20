@@ -567,3 +567,98 @@ def test_a_poll_that_worked_does_record_one(db, monkeypatch):
     tasks.poll_scores()
 
     assert get_setting(db, "last_score_sync") is not None
+
+
+# --------------------------------------------------------------------------
+# The scoreless game we have lost touch with
+# --------------------------------------------------------------------------
+#
+# A stale row drops the clock and leaves the score, which is right for 27-17:
+# it is the last score we know about, and the card says so by showing no
+# clock. At 0-0 that reasoning runs out. Every game is 0-0 for its first
+# drive, so a scoreless game with no clock and no final is indistinguishable
+# from one that has not kicked off -- and showing it as a score claims we
+# watched a scoreless game rather than that we stopped watching one.
+#
+# This is not hypothetical: two games on the live week-2 slate this was built
+# against sat at 0-0 into the second quarter, and the poller only has to go
+# quiet for LIVE_STALE_AFTER for one of them to land here.
+
+
+def _stale_row(db, game_id, live):
+    """Store live state and then age it past LIVE_STALE_AFTER."""
+    record_live_state(db, game_id, live)
+    db.execute(
+        "UPDATE game_live SET updated_at = ? WHERE game_id = ?",
+        ((datetime.now(timezone.utc) - LIVE_STALE_AFTER - timedelta(minutes=1)).isoformat(), game_id),
+    )
+    db.commit()
+
+
+def test_a_scoreless_game_with_no_clock_shows_nothing(db):
+    """0-0 and out of touch: the card cannot tell this from a game that has
+    not started, so it says the same thing."""
+    game_id = _live_game(db, score=(0, 0))
+    event, comp = _event()
+    _stale_row(db, game_id, _live_state(event, comp))
+
+    game = get_week_games(db, 2026, 2)[0]
+    assert game["live"] is None, "the row should have aged out"
+    assert game["has_score"] is False
+    assert game["away_score"] == 0, "the row keeps the score; only the card declines it"
+
+
+def test_a_scoreless_game_being_played_still_shows_its_score(db):
+    """0-0 with a clock is the first drive of every game, and the LIVE flag
+    plus the clock are what make it legible."""
+    game_id = _live_game(db, score=(0, 0))
+    record_live_state(db, game_id, _live_state(*_event()))
+    db.commit()
+
+    game = get_week_games(db, 2026, 2)[0]
+    assert game["live"] is not None
+    assert game["has_score"] is True
+
+
+def test_a_stale_game_that_scored_keeps_the_last_score_we_know(db):
+    """The asymmetry is the point: only 0-0 is ambiguous. 27-17 with no clock
+    still says something true."""
+    game_id = _live_game(db, score=(17, 27))
+    event, comp = _event()
+    _stale_row(db, game_id, _live_state(event, comp))
+
+    game = get_week_games(db, 2026, 2)[0]
+    assert game["live"] is None
+    assert game["has_score"] is True
+
+
+def test_a_scoreless_final_is_still_a_result(db):
+    """A 0-0 final is a real if vanishingly rare outcome, and `completed`
+    settles it -- we are not out of touch, the game simply ended that way."""
+    game_id = _live_game(db, score=(0, 0))
+    db.execute("UPDATE games SET completed = 1 WHERE id = ?", (game_id,))
+    db.commit()
+
+    game = get_week_games(db, 2026, 2)[0]
+    assert game["has_score"] is True
+
+
+def test_the_card_for_a_scoreless_stale_game_renders_no_score(db):
+    """End to end: this has to reach the template, because the whole failure
+    is visual -- a bare "0 - 0" with no LIVE flag reads as a played result."""
+    from elogim.app import app
+
+    game_id = _live_game(db, score=(0, 0))
+    event, comp = _event()
+    _stale_row(db, game_id, _live_state(event, comp))
+    create_player(db, "Tester", "1234")
+    db.commit()
+
+    app.config["TESTING"] = True
+    client = app.test_client()
+    client.post("/login", data={"username": "Tester", "code": "1234"}, follow_redirects=True)
+    html = client.get("/week/2").get_data(as_text=True)
+
+    assert "<div>@</div>" in html
+    assert "0 - 0" not in html
+    assert "live-flag" not in html

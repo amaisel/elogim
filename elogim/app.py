@@ -371,7 +371,15 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         if espn_st not in (1, 2, 3):
             return  # offseason
         internal_week = playable_week(espn_to_internal(espn_week, espn_st))
-        sync_scores(db, espn_season, internal_week)
+        try:
+            sync_scores(db, espn_season, internal_week)
+        finally:
+            # Its own ESPN answer can be older than the one the poller
+            # fingerprinted (a live score going backwards), so the poller
+            # must not keep treating the stored week as its own.
+            from elogim.tasks import forget_last_write
+
+            forget_last_write()
         _update_elo_for_completed(db, espn_season, internal_week)
         _pull_one_missing_upcoming_week(db, espn_season, internal_week)
     except EspnUnavailable as e:
@@ -721,12 +729,12 @@ def do_sync():
             _update_elo_for_completed(g.db, espn_season, w)
             snapshot_elo(g.db, espn_season, w)
             synced.append(w)
-        if synced:
-            # sync_week overwrites finished games too, so the poller's last
-            # fingerprint no longer describes what is stored.
-            from elogim.tasks import forget_last_write
+        # sync_week overwrites finished games too, so the poller's last
+        # fingerprint no longer describes what is stored. Unconditional: a
+        # week that raised part-way may still have rows the commit below keeps.
+        from elogim.tasks import forget_last_write
 
-            forget_last_write()
+        forget_last_write()
 
         # Goes through set_current_season_week, not set_setting, so that a
         # sync which carries us into a new season still applies the
@@ -795,11 +803,13 @@ def do_sync_week(week):
 
     season, _ = get_current_season_week(g.db)
 
-    try:
-        result = sync_week(g.db, season, week)
-        from elogim.tasks import forget_last_write
+    from elogim.tasks import forget_last_write
 
-        forget_last_write()  # see do_sync
+    try:
+        try:
+            result = sync_week(g.db, season, week)
+        finally:
+            forget_last_write()  # see do_sync
         # Same order as /sync: any registered custom models snapshot their
         # pick here, before the games kick off.
         _store_model_predictions(g.db, season, week)

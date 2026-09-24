@@ -10,6 +10,7 @@ ESPN's scoreboard has moved. See _needs_db.
 """
 
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -34,6 +35,14 @@ _started = False
 # then; three hours is eight looks a day instead of 288.
 QUIET_RESYNC = timedelta(hours=3)
 
+# How soon a poll whose upcoming-week pull failed tries again: the next poll,
+# then doubling up to QUIET_RESYNC. A hiccup clears in five minutes; a pull
+# that fails every time (a week ESPN refuses, a model that raises) costs a
+# handful of wakes a day rather than every poll. The slack keeps a poll that
+# fires a moment early from missing its turn.
+UPCOMING_RETRY_FIRST = timedelta(minutes=5)
+_POLL_SLACK = timedelta(seconds=30)
+
 # In-process only, which is safe because the app runs one gunicorn worker
 # (see DEPLOY.md > Important). A restart forgets them, and the first poll
 # after it simply does the full sync.
@@ -44,6 +53,15 @@ _confirmed_fresh_at: datetime | None = None
 # record its fingerprint, since that fingerprint may describe rows another
 # writer has since overwritten.
 _write_generation = 0
+_upcoming_failures = 0
+_upcoming_retry_at: datetime | None = None
+# The poller runs on the scheduler's thread and forget_last_write on request
+# threads; every check-then-set of the state above happens under this.
+_state_lock = threading.Lock()
+
+
+def _upcoming_retry_delay(failures: int) -> timedelta:
+    return min(UPCOMING_RETRY_FIRST * 2 ** (failures - 1), QUIET_RESYNC)
 
 
 def _fingerprint(season: int, week: int, games: list[dict]) -> tuple:
@@ -78,6 +96,8 @@ def _needs_db(fingerprint: tuple, now: datetime) -> bool:
     """
     if fingerprint != _last_fingerprint or _last_db_sync is None:
         return True
+    if _upcoming_retry_at is not None and now >= _upcoming_retry_at:
+        return True
     return now - _last_db_sync >= QUIET_RESYNC
 
 
@@ -103,23 +123,29 @@ def forget_last_write() -> None:
     skip the database -- and keep vouching for the board -- until QUIET_RESYNC.
     """
     global _last_fingerprint, _confirmed_fresh_at, _write_generation
-    _write_generation += 1
-    _last_fingerprint = None
-    _confirmed_fresh_at = None
+    with _state_lock:
+        _write_generation += 1
+        _last_fingerprint = None
+        _confirmed_fresh_at = None
 
 
 def _reset_poll_state() -> None:
     """Forget the last poll. For tests."""
     global _last_fingerprint, _last_db_sync, _confirmed_fresh_at, _write_generation
-    _last_fingerprint = None
-    _last_db_sync = None
-    _confirmed_fresh_at = None
-    _write_generation = 0
+    global _upcoming_failures, _upcoming_retry_at
+    with _state_lock:
+        _last_fingerprint = None
+        _last_db_sync = None
+        _confirmed_fresh_at = None
+        _write_generation = 0
+        _upcoming_failures = 0
+        _upcoming_retry_at = None
 
 
 def poll_scores() -> None:
     """Fetch current scores from ESPN and update completed games."""
     global _last_fingerprint, _last_db_sync, _confirmed_fresh_at
+    global _upcoming_failures, _upcoming_retry_at
     from elogim.espn import EspnUnavailable, fetch_week, sync_scores, get_current_nfl_week
     from elogim.weeks import espn_to_internal, internal_to_espn
 
@@ -153,11 +179,12 @@ def poll_scores() -> None:
 
     now = datetime.now(timezone.utc)
     fingerprint = _fingerprint(espn_season, internal_week, games)
-    if not _needs_db(fingerprint, now):
-        _confirmed_fresh_at = now
-        return
+    with _state_lock:
+        if not _needs_db(fingerprint, now):
+            _confirmed_fresh_at = now
+            return
+        generation = _write_generation
 
-    generation = _write_generation
     upcoming_ok = True
     db = get_db()
     try:
@@ -192,14 +219,23 @@ def poll_scores() -> None:
     finally:
         db.close()
 
-    if not upcoming_ok or generation != _write_generation:
-        # A schedule that failed to arrive is not in the fingerprint, and an
-        # overwrite from /sync is not either: leave the fingerprint unrecorded
-        # so the next poll writes again rather than waiting on QUIET_RESYNC.
-        return
-    _last_fingerprint = fingerprint
-    _last_db_sync = now
-    _confirmed_fresh_at = now
+    with _state_lock:
+        if generation != _write_generation:
+            # /sync overwrote the week while this poll ran, so the fingerprint
+            # may not describe what is stored: leave it unrecorded and let the
+            # next poll write again rather than wait on QUIET_RESYNC.
+            return
+        _last_fingerprint = fingerprint
+        _last_db_sync = now
+        _confirmed_fresh_at = now
+        if upcoming_ok:
+            _upcoming_failures = 0
+            _upcoming_retry_at = None
+        else:
+            # The current week is written and can be vouched for; the missing
+            # schedule is not in the fingerprint, so book its retry here.
+            _upcoming_failures += 1
+            _upcoming_retry_at = now + _upcoming_retry_delay(_upcoming_failures) - _POLL_SLACK
 
 
 def _update_elo_for_week(db, season: int, week: int) -> None:

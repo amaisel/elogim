@@ -343,17 +343,13 @@ def test_a_sync_during_a_poll_leaves_the_fingerprint_unrecorded(db, monkeypatch)
     assert opened == [1]
 
 
-def test_an_upcoming_week_that_failed_is_retried_on_the_next_poll(db, monkeypatch):
-    """The upcoming schedules are not in the fingerprint, so a pull that
-    failed would otherwise wait for QUIET_RESYNC -- with the page loads,
-    which pull a missing week themselves, trusting the quiet poll."""
+def refuse_next_week(monkeypatch, board):
+    """Serve week 4 only once the returned switch is flipped off."""
     import elogim.espn as espn
-    from elogim.app import _sync_if_stale
 
-    board = Scoreboard(monkeypatch)
     refuse = [True]
 
-    def next_week_refused(season, week, season_type=2, timeout=15):
+    def fetch(season, week, season_type=2, timeout=15):
         if week == 4:
             if refuse[0]:
                 raise espn.EspnUnavailable("rate limited")
@@ -365,14 +361,94 @@ def test_an_upcoming_week_that_failed_is_retried_on_the_next_poll(db, monkeypatc
             }]
         return board.fetch(season, week, season_type, timeout)
 
-    monkeypatch.setattr(espn, "fetch_week", next_week_refused)
+    monkeypatch.setattr(espn, "fetch_week", fetch)
+    return refuse
+
+
+def five_minutes_pass(monkeypatch):
+    """Move the poller's clocks back one poll interval."""
+    step = timedelta(minutes=5)
+    monkeypatch.setattr(tasks, "_last_db_sync", tasks._last_db_sync - step)
+    if tasks._upcoming_retry_at is not None:
+        monkeypatch.setattr(tasks, "_upcoming_retry_at", tasks._upcoming_retry_at - step)
+
+
+def test_an_upcoming_week_that_failed_is_retried_on_the_next_poll(db, monkeypatch):
+    """The upcoming schedules are not in the fingerprint, so a pull that
+    failed would otherwise wait for QUIET_RESYNC -- with the page loads,
+    which pull a missing week themselves, trusting the quiet poll."""
+    board = Scoreboard(monkeypatch)
+    refuse = refuse_next_week(monkeypatch, board)
     tasks.poll_scores()
-    assert not tasks.confirmed_fresh_within(timedelta(minutes=10))
+    assert not db.execute("SELECT 1 FROM games WHERE espn_id = 'g4'").fetchone()
 
     refuse[0] = False
+    five_minutes_pass(monkeypatch)
+    opened = count_connections(monkeypatch)
     tasks.poll_scores()
-    _sync_if_stale(db)
 
+    assert opened == [1], "the failed pull waited for QUIET_RESYNC"
     assert db.execute("SELECT 1 FROM games WHERE espn_id = 'g4'").fetchone(), (
         "next week's schedule never arrived"
     )
+    assert tasks._upcoming_retry_at is None
+
+
+def test_an_upcoming_week_that_keeps_failing_backs_off(db, monkeypatch):
+    """A pull that fails every time must not keep Neon awake: retries go
+    5, 10, 20... minutes apart, and the polls between them stay quiet."""
+    board = Scoreboard(monkeypatch)
+    refuse_next_week(monkeypatch, board)
+    tasks.poll_scores()  # first failure; retry due in 5 minutes
+    opened = count_connections(monkeypatch)
+
+    writes_at = []
+    for minute in range(5, 65, 5):  # an hour of polls
+        five_minutes_pass(monkeypatch)
+        before = len(opened)
+        tasks.poll_scores()
+        if len(opened) > before:
+            writes_at.append(minute)
+
+    # Measured from the first failure at 0: retries after 5, 10 and 20
+    # more minutes, then the next is 40 minutes out, past this hour.
+    assert writes_at == [5, 15, 35]
+    assert tasks.confirmed_fresh_within(timedelta(minutes=10)), (
+        "a failing next-week pull stopped the poller vouching for the current week"
+    )
+
+
+def test_the_admin_week_sync_makes_the_next_poll_write(db, monkeypatch):
+    """/sync-week overwrites finished games just as /sync does."""
+    from elogim.app import app
+    from elogim.data import get_or_create_user
+
+    Scoreboard(monkeypatch)
+    tasks.poll_scores()
+    alice = get_or_create_user(db, "alice")
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        with client.session_transaction() as sess:
+            sess["user_id"] = alice["id"]
+        assert client.post("/sync-week/3").status_code == 200
+
+    opened = count_connections(monkeypatch)
+    tasks.poll_scores()
+    assert opened == [1]
+
+
+def test_a_page_load_sync_makes_the_next_poll_write(db, monkeypatch):
+    """A page load's own ESPN answer can be older than the poller's (a live
+    score going backwards); the poller must not keep vouching for it."""
+    from elogim.app import _sync_if_stale
+
+    Scoreboard(monkeypatch)
+    tasks.poll_scores()
+    monkeypatch.setattr(tasks, "_confirmed_fresh_at", None)  # the poller fell behind
+    data.set_setting(db, "last_score_sync", "2000-01-01T00:00:00+00:00")
+    db.commit()
+    _sync_if_stale(db)
+
+    opened = count_connections(monkeypatch)
+    tasks.poll_scores()
+    assert opened == [1]

@@ -1001,6 +1001,31 @@ body.hide-finished .game-card.completed { display: none; }
     border-radius: 4px;
 }
 
+/* Who's in. Red is for a player with nothing in at all -- the one a nudge is
+   for -- not for being partway through, which is how most of a week looks. */
+.pick-status-table { margin-bottom: 24px; table-layout: fixed; }
+.pick-status-table td:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.pick-status-table .pick-count {
+    text-align: right;
+    font-family: var(--mono);
+    color: var(--text-muted);
+    width: 30%;
+}
+.pick-status-table .pick-count.all-in { color: var(--green); font-weight: 600; }
+.pick-status-table .pick-count.none-in { color: var(--red); font-weight: 600; }
+.pick-status-table tr.me td { color: var(--ink); font-weight: 600; }
+.pick-status-summary {
+    float: right;
+    font-weight: 400;
+    color: var(--text-muted);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
 .elo-bar {
     display: inline-block;
     height: 4px;

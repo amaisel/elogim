@@ -70,7 +70,8 @@ MIN_LEAD = timedelta(hours=1)
 
 def _runs(start, end):
     """Every scheduled run of the workflow between two instants (UTC)."""
-    crons = re.findall(r'cron:\s*"([^"]+)"', WORKFLOW.read_text())
+    # Only live lines: a commented-out run must not count as coverage.
+    crons = re.findall(r'^\s*- cron:\s*"([^"]+)"', WORKFLOW.read_text(), re.M)
     assert crons, "no schedule found in the workflow"
     out = []
     t = start.replace(minute=0, second=0, microsecond=0)

@@ -104,7 +104,7 @@ def main() -> int:
         # which failure this is, so it is not read as "someone is behind".
         print("## Could not ask the app who has picked\n")
         print(f"{type(exc).__name__}: {exc}")
-        print(f"\nNo reminder was worked out. Check {base} is up, or run it again.")
+        print("\nNo reminder was worked out, so nobody has been checked on.")
         return 1
     late = behind(status, now, within)
     print(report(status, late, now))

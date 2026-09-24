@@ -18,11 +18,11 @@ on:
   schedule:
     # UTC. Each run lists only players who owe a pick on a game inside the
     # next 36 h, so a run never nags about a game days away.
-    # Thu 14:07 (10 am ET) -- ahead of Thursday Night Football, and early
-    # enough to reach Thanksgiving's 12:30 kickoff with hours to spare
+    # Thu 14:07 (10 am EDT, 9 am EST) -- ahead of Thursday Night Football,
+    # and early enough to reach Thanksgiving's 12:30 kickoff with hours to spare
     - cron: "7 14 * * 4"
-    # Fri 17:07 (1 pm ET)  -- the December Saturday games, which kick off
-    # ~49 h after Thursday's run; on an ordinary week it sees nothing
+    # Fri 17:07 (noon EST) -- the December Saturday games, which kick off
+    # ~52 h after Thursday's run; on an ordinary week it sees nothing
     - cron: "7 17 * * 5"
     # Sat 22:07 (6 pm ET)  -- the night before the Sunday slate
     - cron: "7 22 * * 6"

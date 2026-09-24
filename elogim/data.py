@@ -1079,6 +1079,69 @@ def get_leaderboard(
     return board
 
 
+def get_pick_status(db, season: int, week: int) -> dict:
+    """Who has picked the games of a week that can still be picked.
+
+    Counts only, never which side: before kickoff a pick is private, and
+    "Sam has 9 of 14 in" nudges without giving anything away. Only games
+    still open count -- a game that kicked off without your pick is gone,
+    and counting it would leave a Monday-night straggler looking behind
+    all week for something they can no longer fix.
+
+    Players are the roster the sign-in picker shows: a legacy row with no
+    code cannot sign in, so it cannot pick, and listing it would only ever
+    read as someone who never showed up.
+    """
+    rows = db.execute(
+        "SELECT id, kickoff, completed FROM games WHERE season = ? AND week = ?",
+        (season, week),
+    ).fetchall()
+    open_games = [r for r in rows if not is_game_locked(r)]
+    open_ids = {r["id"] for r in open_games}
+
+    kickoffs = sorted(r["kickoff"] for r in open_games if r["kickoff"])
+    players = [p for p in list_players(db) if p["has_code"]]
+
+    picked: dict[int, set[int]] = {}
+    if open_ids:
+        for r in db.execute(
+            "SELECT p.user_id, p.game_id FROM picks p JOIN games g ON g.id = p.game_id "
+            "WHERE g.season = ? AND g.week = ?",
+            (season, week),
+        ).fetchall():
+            if r["game_id"] in open_ids:
+                picked.setdefault(r["user_id"], set()).add(r["game_id"])
+
+    status = []
+    for p in players:
+        mine = picked.get(p["id"], set())
+        # The first open game this player has not picked: the deadline that
+        # actually bites them, which is not always the week's next kickoff.
+        unpicked = sorted(
+            r["kickoff"] for r in open_games if r["id"] not in mine and r["kickoff"]
+        )
+        status.append(
+            {
+                "username": p["username"],
+                "picked": len(mine),
+                "open": len(open_ids),
+                "missing": len(open_ids) - len(mine),
+                "next_deadline": unpicked[0] if unpicked else None,
+            }
+        )
+    # Furthest behind first: the list exists to say who still needs to pick.
+    status.sort(key=lambda s: (-s["missing"], s["username"].lower()))
+
+    return {
+        "season": season,
+        "week": week,
+        "open_games": len(open_ids),
+        "next_kickoff": kickoffs[0] if kickoffs else None,
+        "players": status,
+        "done": sum(1 for s in status if s["missing"] == 0),
+    }
+
+
 REVERTED_SEASON_KEY = "elo_reverted_for_season"
 
 

@@ -1,0 +1,47 @@
+# Tells you who still has picks to make before the next kickoff.
+#
+# The app cannot reach players itself -- there are no emails on file, sign-in
+# is an admin-assigned code -- so this reminds the admin, who texts the
+# stragglers. A run fails when someone is behind, and the failure is the
+# notification; the names are in the run summary. Everyone in = green run,
+# no email.
+#
+# The judgement lives in scripts/pick_reminder.py (tests/test_pick_reminder.py);
+# this file is the schedule and the secret.
+#
+# Requires:
+#   secret ELOGIM_SYNC_TOKEN  -- same value as the app's env var
+#   Settings > Notifications > System > Actions, set to notify on failure.
+name: Pick reminder
+
+on:
+  schedule:
+    # UTC. Each run lists only players who owe a pick on a game inside the
+    # next 36 h, so a run never nags about a game days away.
+    # Thu 14:07 (10 am EDT, 9 am EST) -- ahead of Thursday Night Football,
+    # and early enough to reach Thanksgiving's 12:30 kickoff with hours to spare
+    - cron: "7 14 * * 4"
+    # Fri 17:07 (noon EST) -- the December Saturday games, which kick off
+    # ~52 h after Thursday's run; on an ordinary week it sees nothing
+    - cron: "7 17 * * 5"
+    # Sat 22:07 (6 pm ET)  -- the night before the Sunday slate
+    - cron: "7 22 * * 6"
+    # Sun 15:07 (11 am ET) -- last call before the 1 pm kickoffs, through MNF
+    - cron: "7 15 * * 0"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ask the app who still has picks to make
+        env:
+          SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
+          BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
+          WITHIN_HOURS: ${{ vars.ELOGIM_REMIND_WITHIN_HOURS }}
+        run: python3 scripts/pick_reminder.py >> "$GITHUB_STEP_SUMMARY"

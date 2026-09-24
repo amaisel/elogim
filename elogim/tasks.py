@@ -4,16 +4,18 @@ Background task scheduler for auto-updating scores from ESPN.
 Polls ESPN every 5 minutes on game days (Thursday, Sunday, Monday
 during the NFL season). When a game completes, updates scores and
 recalculates Elo ratings automatically.
+
+The poll itself runs around the clock, but it only touches the database when
+ESPN's scoreboard has moved. See _needs_db.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from elogim.data import (
     get_db,
-    get_current_season_week,
     init_db,
     set_current_season_week,
     set_setting,
@@ -26,10 +28,80 @@ log = logging.getLogger(__name__)
 scheduler = BackgroundScheduler(daemon=True)
 _started = False
 
+# The longest the poller goes without a database write while the scoreboard
+# stands still. Upcoming schedules and score corrections outside the current
+# week do not show up in the fingerprint, so something has to look now and
+# then; three hours is eight looks a day instead of 288.
+QUIET_RESYNC = timedelta(hours=3)
+
+# In-process only, which is safe because the app runs one gunicorn worker
+# (see DEPLOY.md > Important). A restart forgets them, and the first poll
+# after it simply does the full sync.
+_last_fingerprint = None
+_last_db_sync: datetime | None = None
+_confirmed_fresh_at: datetime | None = None
+
+
+def _fingerprint(season: int, week: int, games: list[dict]) -> tuple:
+    """Everything sync_scores could write, and nothing it could not.
+
+    Clock and down-and-distance change every poll during a game but are never
+    stored, so leaving them out is what lets a scoreless stretch stay quiet.
+    """
+    return (
+        season,
+        week,
+        tuple(
+            sorted(
+                (g["espn_id"], g["status"], g["home_score"], g["away_score"])
+                for g in games
+            )
+        ),
+    )
+
+
+def _needs_db(fingerprint: tuple, now: datetime) -> bool:
+    """Whether this poll has anything to write.
+
+    The database is Neon, which suspends after five idle minutes and bills by
+    the hour it is awake. A write every five minutes means it never
+    suspends while the app is up: ~570 hours a month across the Render
+    windows in DEPLOY.md, ~730 on an always-on host, against a free
+    allowance of ~400 at the smallest size (100 CU-hours at 0.25 CU). So a poll that finds the scoreboard exactly as it last
+    wrote it goes back to sleep without opening a connection. Live scores
+    still land within five minutes, because a live score is a changed
+    fingerprint.
+    """
+    if fingerprint != _last_fingerprint or _last_db_sync is None:
+        return True
+    return now - _last_db_sync >= QUIET_RESYNC
+
+
+def confirmed_fresh_within(max_age: timedelta) -> bool:
+    """True if a poll has checked ESPN against the database recently.
+
+    Lets a page load skip its own catch-up sync: when the poller skips the
+    database it also skips writing last_score_sync, so that timestamp alone
+    would make every page load in a quiet stretch sync inline.
+    """
+    if _confirmed_fresh_at is None:
+        return False
+    return datetime.now(timezone.utc) - _confirmed_fresh_at < max_age
+
+
+def _reset_poll_state() -> None:
+    """Forget the last poll. For tests."""
+    global _last_fingerprint, _last_db_sync, _confirmed_fresh_at
+    _last_fingerprint = None
+    _last_db_sync = None
+    _confirmed_fresh_at = None
+
 
 def poll_scores() -> None:
     """Fetch current scores from ESPN and update completed games."""
-    from elogim.espn import EspnUnavailable, sync_scores, get_current_nfl_week
+    global _last_fingerprint, _last_db_sync, _confirmed_fresh_at
+    from elogim.espn import EspnUnavailable, fetch_week, sync_scores, get_current_nfl_week
+    from elogim.weeks import espn_to_internal, internal_to_espn
 
     try:
         espn_season, espn_week, espn_st = get_current_nfl_week()
@@ -42,15 +114,29 @@ def poll_scores() -> None:
         log.exception("Failed to get current NFL week from ESPN")
         return
 
+    if espn_st not in (1, 2, 3):
+        return  # offseason, nothing to poll
+    internal_week = espn_to_internal(espn_week, espn_st)
+
+    try:
+        # The same request sync_scores makes, so the fingerprint describes
+        # exactly what a sync would write.
+        games = fetch_week(espn_season, *internal_to_espn(internal_week))
+    except EspnUnavailable as e:
+        log.warning("Poll skipped -- ESPN unreachable: %s", e)
+        return
+    except Exception:
+        log.exception("Failed to fetch the current week from ESPN")
+        return
+
+    now = datetime.now(timezone.utc)
+    fingerprint = _fingerprint(espn_season, internal_week, games)
+    if not _needs_db(fingerprint, now):
+        _confirmed_fresh_at = now
+        return
+
     db = get_db()
     try:
-        season, week = get_current_season_week(db)
-
-        from elogim.weeks import espn_to_internal
-
-        if espn_st not in (1, 2, 3):
-            return  # offseason, nothing to poll
-        internal_week = espn_to_internal(espn_week, espn_st)
         newly_completed = sync_scores(db, espn_season, internal_week)
 
         if newly_completed > 0:
@@ -71,12 +157,18 @@ def poll_scores() -> None:
             log.exception("Could not sync the upcoming weeks")
 
         set_current_season_week(db, espn_season, internal_week)
-        set_setting(db, "last_score_sync", datetime.now(timezone.utc).isoformat())
+        set_setting(db, "last_score_sync", now.isoformat())
         db.commit()
     except Exception:
+        # Leave the fingerprint alone so the next poll tries again.
         log.exception("Error during score poll")
+        return
     finally:
         db.close()
+
+    _last_fingerprint = fingerprint
+    _last_db_sync = now
+    _confirmed_fresh_at = now
 
 
 def _update_elo_for_week(db, season: int, week: int) -> None:

@@ -117,10 +117,46 @@ def _has_sync_token() -> bool:
     return supplied == SYNC_TOKEN
 
 
+# When a cron-driven /sync last ran in full. In-process, like the poller's
+# own state -- one gunicorn worker -- and forgotten on restart, so the first
+# ping after a wake always does the full sync.
+_last_full_cron_sync = None
+
+
+def _cron_sync_can_rest() -> bool:
+    """Whether a token GET to /sync can answer without the database.
+
+    The cron jobs ping /sync every 5-10 minutes to keep the instance awake,
+    and before_request opens a connection for each one -- which on its own
+    kept Neon awake whenever the app was, the same cost the quiet poller was
+    written to stop. While the poller has confirmed the scoreboard within
+    ten minutes, the ping has nothing to add but the extras only /sync does
+    (backfill, model predictions, Elo snapshots, last_espn_ok), and those
+    keep for QUIET_RESYNC. The freshness alarm allows six hours.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from elogim.tasks import QUIET_RESYNC, confirmed_fresh_within
+
+    if _last_full_cron_sync is None or not confirmed_fresh_within(timedelta(minutes=10)):
+        return False
+    return datetime.now(timezone.utc) - _last_full_cron_sync < QUIET_RESYNC
+
+
 @app.before_request
 def before_request():
     if request.endpoint in ("login", "static", "health"):
         return
+    if (
+        request.endpoint == "do_sync"
+        and request.method == "GET"
+        and _has_sync_token()
+        and _cron_sync_can_rest()
+    ):
+        # 200 like every other /sync answer, so it never counts towards
+        # cron-job.org's auto-disable; the ping has already done its real
+        # job, which is keeping the instance awake.
+        return jsonify({"ok": True, "rested": True})
     g.db = get_db()
     from elogim.models import init_models
     init_models(g.db)
@@ -306,6 +342,13 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
     from datetime import datetime, timedelta, timezone
 
     from elogim.data import get_setting
+    from elogim.tasks import confirmed_fresh_within
+
+    # The poller skips the database, last_score_sync included, while the
+    # scoreboard stands still -- so that timestamp goes stale for hours at a
+    # time with nothing to catch up on.
+    if confirmed_fresh_within(timedelta(minutes=max_age_minutes)):
+        return
 
     last = get_setting(db, "last_score_sync")
     now = datetime.now(timezone.utc)
@@ -701,6 +744,9 @@ def do_sync():
         elif espn_unavailable:
             _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable, none synced")
         g.db.commit()
+        if synced and request.method == "GET":
+            global _last_full_cron_sync
+            _last_full_cron_sync = datetime.now(timezone.utc)
 
         return jsonify(
             {

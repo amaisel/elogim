@@ -105,7 +105,7 @@ def test_furthest_behind_comes_first_and_legacy_rows_are_left_out(db, week):
 
 def test_next_deadline_is_the_first_game_that_player_still_owes(db, week):
     by_name = {p["username"]: p for p in get_pick_status(db, SEASON, WEEK)["players"]}
-    soon_ko = db.execute("SELECT kickoff FROM games WHERE id = ?", (week["soon"],)).fetchone()[0]
+    soon_ko = db.execute("SELECT kickoff FROM games WHERE id = ?", (week["soon"],)).fetchone()["kickoff"]
     assert by_name["bob"]["next_deadline"] == soon_ko
     assert by_name["cara"]["next_deadline"] == soon_ko
     assert by_name["alice"]["next_deadline"] is None

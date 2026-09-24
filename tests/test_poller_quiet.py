@@ -276,3 +276,103 @@ def test_the_admin_button_never_rests(cron, monkeypatch):
     tasks.poll_scores()
 
     assert not ping("post").get_json().get("rested")
+
+
+# --- other writers, and writes the poll could not finish ---
+
+def test_a_full_sync_that_unfinishes_a_game_is_repaired_by_the_next_poll(db, cron, monkeypatch):
+    """/sync's sync_week overwrites finished games too, so a lagging ESPN
+    answer there marks a final game unfinished. ESPN then agrees with the
+    poller's fingerprint again; the poller must write anyway, not wait for
+    QUIET_RESYNC with the cron pings and page loads trusting it."""
+    import elogim.espn as espn
+    from elogim.app import _sync_if_stale
+
+    app_mod, ping, opened = cron
+    board = Scoreboard(monkeypatch)
+    db.execute(
+        "INSERT INTO games (season, week, home_team, away_team, kickoff, espn_id, completed) "
+        "VALUES (2026, 3, 'KC', 'BAL', '2026-09-20T17:00Z', 'g1', 0)"
+    )
+    db.commit()
+    board.status, board.home_score = "STATUS_FINAL", 24
+    tasks.poll_scores()
+
+    lag = [("STATUS_IN_PROGRESS", 21)]
+
+    def lagging_edge(*a, **k):
+        if lag and a[1] == 3:
+            board.status, board.home_score = lag.pop()
+            games = board.fetch(*a, **k)
+            board.status, board.home_score = "STATUS_FINAL", 24
+            return games
+        return board.fetch(*a, **k)
+
+    monkeypatch.setattr(espn, "fetch_week", lagging_edge)
+    ping()  # the full sync, served the older answer
+    assert tuple(db.execute("SELECT completed FROM games WHERE espn_id = 'g1'").fetchone()) == (0,)
+
+    tasks.poll_scores()
+    ping()
+    _sync_if_stale(db)
+    db.commit()
+
+    row = db.execute("SELECT completed, home_score FROM games WHERE espn_id = 'g1'").fetchone()
+    assert (row["completed"], row["home_score"]) == (1, 24), "the final game stayed unfinished"
+
+
+def test_a_sync_during_a_poll_leaves_the_fingerprint_unrecorded(db, monkeypatch):
+    """/sync can overwrite the week between the poll's write and its
+    bookkeeping; the fingerprint would then vouch for rows it never saw."""
+    import elogim.espn as espn
+
+    Scoreboard(monkeypatch)
+    real_sync = espn.sync_scores
+
+    def sync_then_overwritten(*a, **k):
+        result = real_sync(*a, **k)
+        tasks.forget_last_write()  # /sync finishing in another thread
+        return result
+
+    monkeypatch.setattr(espn, "sync_scores", sync_then_overwritten)
+    tasks.poll_scores()
+    monkeypatch.setattr(espn, "sync_scores", real_sync)
+
+    opened = count_connections(monkeypatch)
+    tasks.poll_scores()
+    assert opened == [1]
+
+
+def test_an_upcoming_week_that_failed_is_retried_on_the_next_poll(db, monkeypatch):
+    """The upcoming schedules are not in the fingerprint, so a pull that
+    failed would otherwise wait for QUIET_RESYNC -- with the page loads,
+    which pull a missing week themselves, trusting the quiet poll."""
+    import elogim.espn as espn
+    from elogim.app import _sync_if_stale
+
+    board = Scoreboard(monkeypatch)
+    refuse = [True]
+
+    def next_week_refused(season, week, season_type=2, timeout=15):
+        if week == 4:
+            if refuse[0]:
+                raise espn.EspnUnavailable("rate limited")
+            return [{
+                "espn_id": "g4", "home_team": "BUF", "away_team": "MIA",
+                "home_score": None, "away_score": None,
+                "kickoff": "2026-09-27T17:00Z", "status": "STATUS_SCHEDULED",
+                "neutral": False, "season_type": season_type,
+            }]
+        return board.fetch(season, week, season_type, timeout)
+
+    monkeypatch.setattr(espn, "fetch_week", next_week_refused)
+    tasks.poll_scores()
+    assert not tasks.confirmed_fresh_within(timedelta(minutes=10))
+
+    refuse[0] = False
+    tasks.poll_scores()
+    _sync_if_stale(db)
+
+    assert db.execute("SELECT 1 FROM games WHERE espn_id = 'g4'").fetchone(), (
+        "next week's schedule never arrived"
+    )

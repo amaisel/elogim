@@ -40,6 +40,10 @@ QUIET_RESYNC = timedelta(hours=3)
 _last_fingerprint = None
 _last_db_sync: datetime | None = None
 _confirmed_fresh_at: datetime | None = None
+# Bumped by forget_last_write. A poll that sees it move while it runs does not
+# record its fingerprint, since that fingerprint may describe rows another
+# writer has since overwritten.
+_write_generation = 0
 
 
 def _fingerprint(season: int, week: int, games: list[dict]) -> tuple:
@@ -89,12 +93,28 @@ def confirmed_fresh_within(max_age: timedelta) -> bool:
     return datetime.now(timezone.utc) - _confirmed_fresh_at < max_age
 
 
+def forget_last_write() -> None:
+    """Make the next poll write, whatever the scoreboard says.
+
+    For anything else that writes the games table. /sync's sync_week
+    overwrites every game it pulls, finished ones included, so a lagging
+    ESPN answer there can mark a final game unfinished again. The scoreboard
+    the poller fingerprinted has not moved, so without this the poller would
+    skip the database -- and keep vouching for the board -- until QUIET_RESYNC.
+    """
+    global _last_fingerprint, _confirmed_fresh_at, _write_generation
+    _write_generation += 1
+    _last_fingerprint = None
+    _confirmed_fresh_at = None
+
+
 def _reset_poll_state() -> None:
     """Forget the last poll. For tests."""
-    global _last_fingerprint, _last_db_sync, _confirmed_fresh_at
+    global _last_fingerprint, _last_db_sync, _confirmed_fresh_at, _write_generation
     _last_fingerprint = None
     _last_db_sync = None
     _confirmed_fresh_at = None
+    _write_generation = 0
 
 
 def poll_scores() -> None:
@@ -137,6 +157,8 @@ def poll_scores() -> None:
         _confirmed_fresh_at = now
         return
 
+    generation = _write_generation
+    upcoming_ok = True
     db = get_db()
     try:
         newly_completed = sync_scores(db, espn_season, internal_week, games)
@@ -152,10 +174,12 @@ def poll_scores() -> None:
         try:
             from elogim.app import _sync_upcoming_weeks
 
-            _sync_upcoming_weeks(db, espn_season, internal_week)
+            upcoming_ok = _sync_upcoming_weeks(db, espn_season, internal_week)
         except EspnUnavailable as e:
+            upcoming_ok = False
             log.warning("Could not sync the upcoming weeks -- ESPN unreachable: %s", e)
         except Exception:
+            upcoming_ok = False
             log.exception("Could not sync the upcoming weeks")
 
         set_current_season_week(db, espn_season, internal_week)
@@ -168,6 +192,11 @@ def poll_scores() -> None:
     finally:
         db.close()
 
+    if not upcoming_ok or generation != _write_generation:
+        # A schedule that failed to arrive is not in the fingerprint, and an
+        # overwrite from /sync is not either: leave the fingerprint unrecorded
+        # so the next poll writes again rather than waiting on QUIET_RESYNC.
+        return
     _last_fingerprint = fingerprint
     _last_db_sync = now
     _confirmed_fresh_at = now

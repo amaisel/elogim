@@ -721,6 +721,12 @@ def do_sync():
             _update_elo_for_completed(g.db, espn_season, w)
             snapshot_elo(g.db, espn_season, w)
             synced.append(w)
+        if synced:
+            # sync_week overwrites finished games too, so the poller's last
+            # fingerprint no longer describes what is stored.
+            from elogim.tasks import forget_last_write
+
+            forget_last_write()
 
         # Goes through set_current_season_week, not set_setting, so that a
         # sync which carries us into a new season still applies the
@@ -791,6 +797,9 @@ def do_sync_week(week):
 
     try:
         result = sync_week(g.db, season, week)
+        from elogim.tasks import forget_last_write
+
+        forget_last_write()  # see do_sync
         # Same order as /sync: any registered custom models snapshot their
         # pick here, before the games kick off.
         _store_model_predictions(g.db, season, week)
@@ -801,7 +810,7 @@ def do_sync_week(week):
         return jsonify({"error": str(e)}), 500
 
 
-def _sync_upcoming_weeks(db, season: int, week: int) -> None:
+def _sync_upcoming_weeks(db, season: int, week: int) -> bool:
     """Pull the next SYNC_AHEAD_WEEKS schedules as well as the current one.
 
     ESPN names whichever week is in progress, which by kickoff day is often a
@@ -813,18 +822,24 @@ def _sync_upcoming_weeks(db, season: int, week: int) -> None:
     Failures are swallowed per week, and one week's failure does not cost the
     weeks after it: a future schedule is worth less than this week's scores,
     and it will be retried on the next poll anyway.
+
+    Returns False if any week failed, so the poller knows to retry.
     """
     from elogim.espn import EspnUnavailable, sync_week
     from elogim.weeks import upcoming_weeks
 
+    ok = True
     for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
         try:
             sync_week(db, season, upcoming)
             _store_model_predictions(db, season, upcoming)
         except EspnUnavailable as e:
+            ok = False
             log.warning("Upcoming week %s not synced -- ESPN unreachable: %s", upcoming, e)
         except Exception:
+            ok = False
             log.exception("Could not sync upcoming week %s", upcoming)
+    return ok
 
 
 def _store_model_predictions(db, season: int, week: int) -> None:

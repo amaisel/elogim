@@ -57,6 +57,10 @@ def report(status: dict, late: list[dict], now: datetime) -> str:
     return "\n".join(lines)
 
 
+class BouncedToLogin(Exception):
+    """The app answered with its login page instead of the status."""
+
+
 def fetch(base: str, token: str, attempts: int = 3) -> dict:
     # The free instance can be cold; the first request wakes it and may
     # time out doing so.
@@ -67,6 +71,14 @@ def fetch(base: str, token: str, attempts: int = 3) -> dict:
     for i in range(attempts):
         try:
             with urllib.request.urlopen(req, timeout=90) as resp:
+                # A bad token is not an HTTP error: before_request redirects
+                # to /login, urlopen follows it, and the answer is HTML.
+                if resp.url.rstrip("/").endswith("/login"):
+                    raise BouncedToLogin(
+                        "the app redirected to /login. Either ELOGIM_SYNC_TOKEN "
+                        "does not match the app's, or /picks/status is not "
+                        "deployed yet."
+                    )
                 return json.load(resp)
         except (urllib.error.URLError, TimeoutError):
             if i == attempts - 1:
@@ -84,7 +96,16 @@ def main() -> int:
     within = float(os.environ.get("WITHIN_HOURS") or DEFAULT_WITHIN_HOURS)
 
     now = datetime.now(timezone.utc)
-    status = fetch(base, token)
+    try:
+        status = fetch(base, token)
+    except Exception as exc:  # noqa: BLE001
+        # Still a failure, unlike the freshness alarm's quiet 503: a reminder
+        # that did not run is one the admin needs to know about. But say
+        # which failure this is, so it is not read as "someone is behind".
+        print("## Could not ask the app who has picked\n")
+        print(f"{type(exc).__name__}: {exc}")
+        print(f"\nNo reminder was worked out. Check {base} is up, or run it again.")
+        return 1
     late = behind(status, now, within)
     print(report(status, late, now))
     # Failing is the notification: GitHub emails the workflow's owner.

@@ -341,11 +341,13 @@ each player's count of picks made, never which side. Other players do not
 see it. `/picks/status` returns the same thing as JSON, to an admin or with
 the sync token; any other signed-in player gets a 403.
 
-`.github/workflows/pick-reminder.yml` reads it Thursday afternoon, Saturday
-evening and Sunday morning (ET) and **fails the run — which emails you —
-when someone still owes a pick on a game kicking off within 36 hours**, with
-the names in the run summary. The app has no way to contact players itself,
-so the nudge is yours to send. It uses the same `ELOGIM_SYNC_TOKEN` secret
+`.github/workflows/pick-reminder.yml` reads it Thursday morning, Friday
+afternoon, Saturday evening and Sunday morning (ET) and **fails the run —
+which emails you — when someone still owes a pick on a game kicking off
+within 36 hours**, with the names in the run summary. A run that cannot
+reach the app also fails, and its summary says so rather than listing
+anyone. The app has no way to contact players itself, so the nudge is yours
+to send. It uses the same `ELOGIM_SYNC_TOKEN` secret
 and notification setting as the freshness alarm below; set the repository
 variable `ELOGIM_REMIND_WITHIN_HOURS` to change the window.
 

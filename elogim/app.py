@@ -30,6 +30,7 @@ from elogim.data import (
     get_db,
     get_landing_week,
     get_leaderboard,
+    get_pick_status,
     get_scoreboard,
     get_setting,
     get_team_ratings,
@@ -127,7 +128,7 @@ def before_request():
 
     g.user = None
     g.is_admin = False
-    if request.endpoint in ("do_sync", "sync_freshness") and _has_sync_token():
+    if request.endpoint in ("do_sync", "sync_freshness", "pick_status") and _has_sync_token():
         return
 
     user_id = session.get("user_id")
@@ -284,6 +285,7 @@ def _render_week(season: int, week: int | None = None):
         user=g.user,
         is_admin=g.is_admin,
         players=list_players(g.db),
+        pick_status=get_pick_status(g.db, season, week),
     )
 
 
@@ -591,6 +593,19 @@ def sync_freshness():
             ).fetchone()["c"],
         }
     )
+
+
+@app.route("/picks/status")
+def pick_status():
+    """Who still has picks to make on the slate that is open now.
+
+    For whoever is keeping the league honest: a signed-in player, or an
+    external reminder holding the sync token. The same counts the standings
+    pane shows -- how many, never which side -- for the week the landing
+    page opens on, which is the one people can still pick.
+    """
+    season, week = get_current_season_week(g.db)
+    return jsonify(get_pick_status(g.db, season, get_landing_week(g.db, season, week)))
 
 
 @app.route("/sync", methods=["GET", "POST"])

@@ -334,6 +334,20 @@ It re-enables a job only when the last run *failed*, so one you switched off by
 hand after a clean run (a preseason window parked until August, say) is left
 alone.
 
+### Pick reminders
+
+The standings pane shows **Who's in** for the week's open games: each
+player's count of picks made, never which side. `/picks/status` returns the
+same thing as JSON, behind the sync token (or a login).
+
+`.github/workflows/pick-reminder.yml` reads it Thursday afternoon, Saturday
+evening and Sunday morning (ET) and **fails the run — which emails you —
+when someone still owes a pick on a game kicking off within 36 hours**, with
+the names in the run summary. The app has no way to contact players itself,
+so the nudge is yours to send. It uses the same `ELOGIM_SYNC_TOKEN` secret
+and notification setting as the freshness alarm below; set the repository
+variable `ELOGIM_REMIND_WITHIN_HOURS` to change the window.
+
 ### The failure that answers 200
 
 `/sync` returns **200 with `"espn_unavailable": true`** when it cannot reach

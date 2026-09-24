@@ -428,6 +428,29 @@
 
             <!-- Sidebar -->
             <div id="pane-standings" role="tabpanel" aria-labelledby="tab-standings">
+                {# Who is in for the games still open. Counts only: before
+                   kickoff a pick is private, and "9/14" nudges without
+                   saying which side anyone took. Gone once the week locks,
+                   when there is nothing left anyone could do about it. #}
+                {% if pick_status.open_games and pick_status.players %}
+                <div class="section-title">
+                    Who's in
+                    <span class="pick-status-summary">{{ pick_status.done }}/{{ pick_status.players | length }} all set</span>
+                </div>
+                <table class="ratings-table pick-status-table">
+                    <tbody>
+                        {% for p in pick_status.players %}
+                        <tr class="{{ 'me' if p.username == user.username else '' }}">
+                            <td title="{{ p.username }}">{{ p.username }}</td>
+                            <td class="pick-count {{ 'all-in' if p.missing == 0 else ('none-in' if p.picked == 0 else '') }}">
+                                {% if p.missing == 0 %}&#10003; {% endif %}{{ p.picked }}/{{ p.open }}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endif %}
+
                 <div class="section-title">
                     Leaderboard
                 </div>

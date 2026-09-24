@@ -66,3 +66,20 @@ def no_live_espn(request, monkeypatch):
         )
 
     monkeypatch.setattr(espn, "get_current_nfl_week", _refuse)
+
+
+@pytest.fixture(autouse=True)
+def forget_quiet_sync_state():
+    """The quiet poller and the resting /sync keep in-process state (see
+    elogim/tasks.py::_needs_db). Left over from one test, it lets the next
+    test's page load or cron ping skip the sync it came to exercise."""
+    import sys
+
+    import elogim.tasks as tasks
+
+    tasks._reset_poll_state()
+    yield
+    tasks._reset_poll_state()
+    app_mod = sys.modules.get("elogim.app")
+    if app_mod is not None:
+        app_mod._last_full_cron_sync = None

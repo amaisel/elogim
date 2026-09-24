@@ -77,8 +77,24 @@ What refreshes what:
 | | Runs when | Refreshes scores | Pulls the upcoming weeks' schedules |
 |---|---|---|---|
 | Page load (`_sync_if_stale`) | anyone opens the site, if >10 min stale | yes | only a week that is **missing**, and only one per visit |
-| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake* | yes | yes, the next two |
+| In-process poller (`elogim/tasks.py`) | every 5 min *while the process is awake*; writes only when the scoreboard changed, or every 3 h | yes | yes, the next two |
 | External cron → `/sync` | on schedule | yes | yes, the next two |
+
+The poller asks ESPN every five minutes but opens the database only when the
+current week's scoreboard (game ids, statuses, scores) differs from what it
+last wrote, or three hours have passed (`QUIET_RESYNC`). Neon's free compute
+suspends after five idle minutes and allows 100 CU-hours a month. A write
+every five minutes kept it awake whenever the app was, and September 2026 was
+on pace for ~87 of the 100 before this.
+
+The cron pings get the same treatment, since each one used to open a
+connection before the route even ran. A token GET to `/sync` answers
+`{"ok": true, "rested": true}` without touching the database when the poller
+has confirmed the scoreboard in the last ten minutes and a full cron sync
+ran within three hours. It still answers 200, and it still keeps the
+instance awake, which is what the ping is for. The first ping after a wake
+always does the full sync. The Sync button in the page never rests. If
+Neon's usage page ever runs close again, look here first.
 
 Two weeks ahead, not one, so a week is on the board well before anyone needs
 to pick it — and so a cron outage the length of the ones below costs nothing.

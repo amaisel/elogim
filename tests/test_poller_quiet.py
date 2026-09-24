@@ -310,7 +310,7 @@ def test_a_full_sync_that_unfinishes_a_game_is_repaired_by_the_next_poll(db, cro
 
     monkeypatch.setattr(espn, "fetch_week", lagging_edge)
     ping()  # the full sync, served the older answer
-    assert tuple(db.execute("SELECT completed FROM games WHERE espn_id = 'g1'").fetchone()) == (0,)
+    assert db.execute("SELECT completed FROM games WHERE espn_id = 'g1'").fetchone()["completed"] == 0
 
     tasks.poll_scores()
     ping()

@@ -118,10 +118,46 @@ def _has_sync_token() -> bool:
     return supplied == SYNC_TOKEN
 
 
+# When a cron-driven /sync last ran in full. In-process, like the poller's
+# own state -- one gunicorn worker -- and forgotten on restart, so the first
+# ping after a wake always does the full sync.
+_last_full_cron_sync = None
+
+
+def _cron_sync_can_rest() -> bool:
+    """Whether a token GET to /sync can answer without the database.
+
+    The cron jobs ping /sync every 5-10 minutes to keep the instance awake,
+    and before_request opens a connection for each one -- which on its own
+    kept Neon awake whenever the app was, the same cost the quiet poller was
+    written to stop. While the poller has confirmed the scoreboard within
+    ten minutes, the ping has nothing to add but the extras only /sync does
+    (backfill, model predictions, Elo snapshots, last_espn_ok), and those
+    keep for QUIET_RESYNC. The freshness alarm allows six hours.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from elogim.tasks import QUIET_RESYNC, confirmed_fresh_within
+
+    if _last_full_cron_sync is None or not confirmed_fresh_within(timedelta(minutes=10)):
+        return False
+    return datetime.now(timezone.utc) - _last_full_cron_sync < QUIET_RESYNC
+
+
 @app.before_request
 def before_request():
     if request.endpoint in ("login", "static", "health"):
         return
+    if (
+        request.endpoint == "do_sync"
+        and request.method == "GET"
+        and _has_sync_token()
+        and _cron_sync_can_rest()
+    ):
+        # 200 like every other /sync answer, so it never counts towards
+        # cron-job.org's auto-disable; the ping has already done its real
+        # job, which is keeping the instance awake.
+        return jsonify({"ok": True, "rested": True})
     g.db = get_db()
     from elogim.models import init_models
     init_models(g.db)
@@ -310,6 +346,13 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
     from datetime import datetime, timedelta, timezone
 
     from elogim.data import get_setting
+    from elogim.tasks import confirmed_fresh_within
+
+    # The poller skips the database, last_score_sync included, while the
+    # scoreboard stands still -- so that timestamp goes stale for hours at a
+    # time with nothing to catch up on.
+    if confirmed_fresh_within(timedelta(minutes=max_age_minutes)):
+        return
 
     last = get_setting(db, "last_score_sync")
     now = datetime.now(timezone.utc)
@@ -332,7 +375,15 @@ def _sync_if_stale(db, max_age_minutes: int = 10) -> None:
         if espn_st not in (1, 2, 3):
             return  # offseason
         internal_week = playable_week(espn_to_internal(espn_week, espn_st))
-        sync_scores(db, espn_season, internal_week)
+        try:
+            sync_scores(db, espn_season, internal_week)
+        finally:
+            # Its own ESPN answer can be older than the one the poller
+            # fingerprinted (a live score going backwards), so the poller
+            # must not keep treating the stored week as its own.
+            from elogim.tasks import forget_last_write
+
+            forget_last_write()
         _update_elo_for_completed(db, espn_season, internal_week)
         _pull_one_missing_upcoming_week(db, espn_season, internal_week)
     except EspnUnavailable as e:
@@ -697,6 +748,12 @@ def do_sync():
             _update_elo_for_completed(g.db, espn_season, w)
             snapshot_elo(g.db, espn_season, w)
             synced.append(w)
+        # sync_week overwrites finished games too, so the poller's last
+        # fingerprint no longer describes what is stored. Unconditional: a
+        # week that raised part-way may still have rows the commit below keeps.
+        from elogim.tasks import forget_last_write
+
+        forget_last_write()
 
         # Goes through set_current_season_week, not set_setting, so that a
         # sync which carries us into a new season still applies the
@@ -720,6 +777,9 @@ def do_sync():
         elif espn_unavailable:
             _record_espn_failure(g.db, f"{espn_unavailable} week(s) unreachable, none synced")
         g.db.commit()
+        if synced and request.method == "GET":
+            global _last_full_cron_sync
+            _last_full_cron_sync = datetime.now(timezone.utc)
 
         return jsonify(
             {
@@ -762,8 +822,13 @@ def do_sync_week(week):
 
     season, _ = get_current_season_week(g.db)
 
+    from elogim.tasks import forget_last_write
+
     try:
-        result = sync_week(g.db, season, week)
+        try:
+            result = sync_week(g.db, season, week)
+        finally:
+            forget_last_write()  # see do_sync
         # Same order as /sync: any registered custom models snapshot their
         # pick here, before the games kick off.
         _store_model_predictions(g.db, season, week)
@@ -774,7 +839,7 @@ def do_sync_week(week):
         return jsonify({"error": str(e)}), 500
 
 
-def _sync_upcoming_weeks(db, season: int, week: int) -> None:
+def _sync_upcoming_weeks(db, season: int, week: int) -> bool:
     """Pull the next SYNC_AHEAD_WEEKS schedules as well as the current one.
 
     ESPN names whichever week is in progress, which by kickoff day is often a
@@ -786,18 +851,24 @@ def _sync_upcoming_weeks(db, season: int, week: int) -> None:
     Failures are swallowed per week, and one week's failure does not cost the
     weeks after it: a future schedule is worth less than this week's scores,
     and it will be retried on the next poll anyway.
+
+    Returns False if any week failed, so the poller knows to retry.
     """
     from elogim.espn import EspnUnavailable, sync_week
     from elogim.weeks import upcoming_weeks
 
+    ok = True
     for upcoming in upcoming_weeks(week, SYNC_AHEAD_WEEKS):
         try:
             sync_week(db, season, upcoming)
             _store_model_predictions(db, season, upcoming)
         except EspnUnavailable as e:
+            ok = False
             log.warning("Upcoming week %s not synced -- ESPN unreachable: %s", upcoming, e)
         except Exception:
+            ok = False
             log.exception("Could not sync upcoming week %s", upcoming)
+    return ok
 
 
 def _store_model_predictions(db, season: int, week: int) -> None:

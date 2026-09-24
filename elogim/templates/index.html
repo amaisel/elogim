@@ -428,11 +428,11 @@
 
             <!-- Sidebar -->
             <div id="pane-standings" role="tabpanel" aria-labelledby="tab-standings">
-                {# Who is in for the games still open. Counts only: before
-                   kickoff a pick is private, and "9/14" nudges without
-                   saying which side anyone took. Gone once the week locks,
-                   when there is nothing left anyone could do about it. #}
-                {% if pick_status.open_games and pick_status.players %}
+                {# Who is in for the games still open -- admins only, so
+                   whoever runs the league can chase stragglers without the
+                   whole roster seeing who is behind. Counts only, never a
+                   side. Gone once the week locks. #}
+                {% if pick_status and pick_status.open_games and pick_status.players %}
                 <div class="section-title">
                     Who's in
                     <span class="pick-status-summary">{{ pick_status.done }}/{{ pick_status.players | length }} all set</span>

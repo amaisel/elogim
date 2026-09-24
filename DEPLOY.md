@@ -336,9 +336,10 @@ alone.
 
 ### Pick reminders
 
-The standings pane shows **Who's in** for the week's open games: each
-player's count of picks made, never which side. `/picks/status` returns the
-same thing as JSON, behind the sync token (or a login).
+Admins see **Who's in** on the standings pane for the week's open games:
+each player's count of picks made, never which side. Other players do not
+see it. `/picks/status` returns the same thing as JSON, to an admin or with
+the sync token; any other signed-in player gets a 403.
 
 `.github/workflows/pick-reminder.yml` reads it Thursday afternoon, Saturday
 evening and Sunday morning (ET) and **fails the run — which emails you —

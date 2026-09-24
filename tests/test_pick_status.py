@@ -123,6 +123,9 @@ def app_module(db, monkeypatch):
 
     monkeypatch.setattr(app_module, "SYNC_TOKEN", TOKEN)
     monkeypatch.setattr(app_module, "_sync_if_stale", lambda *a, **k: None)
+    # A real deploy: alice runs the league, nobody else is an admin.
+    monkeypatch.setattr(app_module, "OPEN_ADMIN", False)
+    monkeypatch.setattr(app_module, "ADMIN_USERS", {"alice"})
     app_module.app.config["TESTING"] = True
     return app_module
 
@@ -135,6 +138,26 @@ def test_the_standings_pane_says_who_is_in_without_saying_which_side(app_module,
     assert "Who&#39;s in" in body or "Who's in" in body
     assert "1/3 all set" in body
     assert "0/2" in body and "1/2" in body
+
+
+def _signed_in(app_module, user):
+    c = app_module.app.test_client()
+    with c.session_transaction() as sess:
+        sess["user_id"] = user["id"]
+    return c
+
+
+def test_other_players_never_see_who_is_behind(app_module, week):
+    c = _signed_in(app_module, week["bob"])
+    body = c.get(f"/week/{WEEK}").data.decode()
+    assert "Who&#39;s in" not in body and "Who's in" not in body
+    assert "all set" not in body
+    assert c.get("/picks/status").status_code == 403
+
+
+def test_an_admin_can_read_the_status(app_module, week):
+    body = _signed_in(app_module, week["alice"]).get("/picks/status").get_json()
+    assert body["done"] == 1
 
 
 def test_the_status_endpoint_needs_the_token_or_a_login(app_module, week):

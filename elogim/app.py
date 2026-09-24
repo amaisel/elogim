@@ -285,7 +285,9 @@ def _render_week(season: int, week: int | None = None):
         user=g.user,
         is_admin=g.is_admin,
         players=list_players(g.db),
-        pick_status=get_pick_status(g.db, season, week),
+        # Admin-only: who has and has not picked is for whoever runs the
+        # league to chase, not for the whole family to see.
+        pick_status=get_pick_status(g.db, season, week) if g.is_admin else None,
     )
 
 
@@ -599,11 +601,13 @@ def sync_freshness():
 def pick_status():
     """Who still has picks to make on the slate that is open now.
 
-    For whoever is keeping the league honest: a signed-in player, or an
-    external reminder holding the sync token. The same counts the standings
-    pane shows -- how many, never which side -- for the week the landing
+    For whoever is keeping the league honest: an admin, or the external
+    reminder holding the sync token -- not every player, who would otherwise
+    see who is behind. How many, never which side, for the week the landing
     page opens on, which is the one people can still pick.
     """
+    if g.user is not None and not g.is_admin:
+        return jsonify({"error": "Admin only"}), 403
     season, week = get_current_season_week(g.db)
     return jsonify(get_pick_status(g.db, season, get_landing_week(g.db, season, week)))
 

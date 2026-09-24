@@ -67,10 +67,10 @@ def _needs_db(fingerprint: tuple, now: datetime) -> bool:
     the hour it is awake. A write every five minutes means it never
     suspends while the app is up: ~570 hours a month across the Render
     windows in DEPLOY.md, ~730 on an always-on host, against a free
-    allowance of ~400 at the smallest size (100 CU-hours at 0.25 CU). So a poll that finds the scoreboard exactly as it last
-    wrote it goes back to sleep without opening a connection. Live scores
-    still land within five minutes, because a live score is a changed
-    fingerprint.
+    allowance of ~400 at the smallest size (100 CU-hours at 0.25 CU). So a
+    poll that finds the scoreboard exactly as it last wrote it goes back to
+    sleep without opening a connection. Live scores still land within five
+    minutes, because a live score is a changed fingerprint.
     """
     if fingerprint != _last_fingerprint or _last_db_sync is None:
         return True
@@ -119,8 +119,10 @@ def poll_scores() -> None:
     internal_week = espn_to_internal(espn_week, espn_st)
 
     try:
-        # The same request sync_scores makes, so the fingerprint describes
-        # exactly what a sync would write.
+        # Fetched once and handed to sync_scores below. Two requests could
+        # get two answers -- ESPN is behind a CDN -- and recording the newer
+        # one's fingerprint after writing the older one's scores would leave
+        # the board wrong until QUIET_RESYNC.
         games = fetch_week(espn_season, *internal_to_espn(internal_week))
     except EspnUnavailable as e:
         log.warning("Poll skipped -- ESPN unreachable: %s", e)
@@ -137,7 +139,7 @@ def poll_scores() -> None:
 
     db = get_db()
     try:
-        newly_completed = sync_scores(db, espn_season, internal_week)
+        newly_completed = sync_scores(db, espn_season, internal_week, games)
 
         if newly_completed > 0:
             log.info("Poll: %d games completed in week %d", newly_completed, internal_week)

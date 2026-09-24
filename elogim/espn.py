@@ -222,7 +222,7 @@ def sync_week(db, season: int, week: int) -> dict:
     return {"inserted": inserted, "updated": updated, "completed": completed}
 
 
-def sync_scores(db, season: int, week: int) -> int:
+def sync_scores(db, season: int, week: int, games: list[dict] | None = None) -> int:
     """
     Lightweight score-only sync for polling during game day.
     Only updates scores and completion status for existing games.
@@ -232,11 +232,16 @@ def sync_scores(db, season: int, week: int) -> int:
             -4 Hall of Fame game, -3..-1 preseason weeks 1-3, 0 unused,
             1-18 regular season, 19-23 postseason (19 Wild Card, 20
             Divisional, 21 Conference, 22 Pro Bowl, 23 Super Bowl).
+        games: the week as fetch_week already returned it, to write instead
+            of asking ESPN again. The poller passes the list it fingerprinted,
+            so what it records as written is exactly what was written.
 
     Returns count of newly completed games.
     """
-    espn_week, season_type = internal_to_espn(week)
-    espn_games = fetch_week(season, espn_week, season_type)
+    if games is None:
+        espn_week, season_type = internal_to_espn(week)
+        games = fetch_week(season, espn_week, season_type)
+    espn_games = games
     newly_completed = 0
 
     from elogim.data import snapshot_pregame_line

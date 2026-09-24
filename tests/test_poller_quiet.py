@@ -107,6 +107,36 @@ def test_a_score_change_is_written_on_the_next_poll(db, monkeypatch):
     assert opened == [1], "a live score waited for the quiet resync"
 
 
+def test_the_poll_writes_the_scoreboard_it_fingerprinted(db, monkeypatch):
+    """One request per poll. ESPN is behind a CDN, so a second request can
+    come back older than the first -- here, still in progress after the
+    first said final. Writing the older answer while recording the newer
+    one's fingerprint left the game unfinished until QUIET_RESYNC, with page
+    loads and cron pings trusting the poller the whole time."""
+    import elogim.espn as espn
+
+    board = Scoreboard(monkeypatch)
+    db.execute(
+        "INSERT INTO games (season, week, home_team, away_team, kickoff, espn_id, completed) "
+        "VALUES (2026, 3, 'KC', 'BAL', '2026-09-20T17:00Z', 'g1', 0)"
+    )
+    db.commit()
+    tasks.poll_scores()
+
+    answers = iter([("STATUS_FINAL", 24), ("STATUS_IN_PROGRESS", 21)])
+
+    def lagging_edge(*a, **k):
+        board.status, board.home_score = next(answers, ("STATUS_FINAL", 24))
+        return board.fetch(*a, **k)
+
+    monkeypatch.setattr(espn, "fetch_week", lagging_edge)
+    tasks.poll_scores()
+    tasks.poll_scores()
+
+    row = db.execute("SELECT completed, home_score FROM games WHERE espn_id = 'g1'").fetchone()
+    assert (row["completed"], row["home_score"]) == (1, 24)
+
+
 def test_a_quiet_scoreboard_is_still_rechecked_every_few_hours(db, monkeypatch):
     """Upcoming schedules and corrections to other weeks are not in the
     fingerprint, so a stretch with no scoring must not mean no syncing."""

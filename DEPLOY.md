@@ -102,8 +102,10 @@ pings are not resting. That happened from 2026-09-24 to 09-27: Render's
 default `GUNICORN_CMD_ARGS` includes `--preload`, which started the poller in
 the gunicorn master, where the worker could not see it. `elogim/tasks.py` now
 moves the poller into the worker at fork time. The startup log names the pid
-the poller runs in; it should match the "Booting worker" line, not come
-before it.
+the poller starts in, and with `--preload` it shows twice: once for the
+master, then once for the worker, directly above "Booting worker with pid: N".
+That second line must carry the same N. A single "poller started" line with
+the master's pid means the poller never moved.
 
 Two weeks ahead, not one, so a week is on the board well before anyone needs
 to pick it — and so a cron outage the length of the ones below costs nothing.

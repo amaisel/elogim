@@ -314,27 +314,42 @@ def stop_scheduler() -> None:
 # scoreboard, so no cron ping ever rested and Neon never slept, and the
 # master never saw /sync's forget_last_write. So the poller moves across the
 # fork: stopped in the parent before it, started afresh in the child.
+#
+# Once only, master to worker. The master keeps handing it to each worker it
+# forks (a respawn after a crash or --max-requests), but a worker that took it
+# over keeps it: the requests it shares state with are served there, so a
+# fork of the worker's own must not carry it off to a short-lived child.
 _wanted = False
 _fork_hooks_registered = False
+_took_over = False
 
 
 def _register_fork_hooks() -> None:
     global _fork_hooks_registered
-    os.register_at_fork(before=_stop_before_fork, after_in_child=_start_after_fork)
+    # Unix only, and so is gunicorn; elsewhere there is no fork to follow.
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(before=_stop_before_fork, after_in_child=_start_after_fork)
     _fork_hooks_registered = True
 
 
 def _stop_before_fork() -> None:
     global _started
-    if _started:
+    if _started and not _took_over:
+        log.info("Handing the poller from pid %d to the process it forks", os.getpid())
         # wait=True: a poll caught mid-run would fork with _state_lock held.
         scheduler.shutdown(wait=True)
         _started = False
 
 
 def _start_after_fork() -> None:
-    global scheduler
-    if _wanted:
+    global scheduler, _took_over
+    if _wanted and not _took_over:
+        _took_over = True
         # The inherited scheduler thinks it is running; its thread is gone.
         scheduler = BackgroundScheduler(daemon=True)
-        start_scheduler()
+        try:
+            start_scheduler()
+        except Exception:
+            # Raised from inside os.fork() this would print as "Exception
+            # ignored" and leave the worker without a poller, unlogged.
+            log.exception("Could not start the poller in the forked worker")

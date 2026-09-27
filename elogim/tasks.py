@@ -10,6 +10,7 @@ ESPN's scoreboard has moved. See _needs_db.
 """
 
 import logging
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -272,9 +273,12 @@ def _update_elo_for_week(db, season: int, week: int) -> None:
 
 def start_scheduler() -> None:
     """Start the background score polling scheduler."""
-    global _started
+    global _started, _wanted
     if _started:
         return
+    _wanted = True
+    if not _fork_hooks_registered:
+        _register_fork_hooks()
 
     # Poll every 5 minutes on game days
     # During the NFL season (Sep-Feb), games happen on Thu/Sun/Mon
@@ -290,12 +294,47 @@ def start_scheduler() -> None:
 
     scheduler.start()
     _started = True
-    log.info("Background score poller started (every 5 minutes)")
+    log.info("Background score poller started (every 5 minutes) in pid %d", os.getpid())
 
 
 def stop_scheduler() -> None:
     """Stop the background scheduler."""
-    global _started
+    global _started, _wanted
+    _wanted = False
     if _started:
         scheduler.shutdown(wait=False)
         _started = False
+
+
+# Render's default GUNICORN_CMD_ARGS carries --preload, so wsgi.py -- and
+# start_scheduler with it -- runs in the gunicorn master, and the worker that
+# serves every request is forked from it afterwards. A fork keeps only the
+# thread that called it: the poller went on running in the master, where
+# nothing it recorded reached the worker. The worker never saw a confirmed
+# scoreboard, so no cron ping ever rested and Neon never slept, and the
+# master never saw /sync's forget_last_write. So the poller moves across the
+# fork: stopped in the parent before it, started afresh in the child.
+_wanted = False
+_fork_hooks_registered = False
+
+
+def _register_fork_hooks() -> None:
+    global _fork_hooks_registered
+    os.register_at_fork(before=_stop_before_fork, after_in_child=_start_after_fork)
+    _fork_hooks_registered = True
+
+
+def _stop_before_fork() -> None:
+    global _started
+    if _started:
+        # wait=True: a poll caught mid-run would fork with _state_lock held.
+        scheduler.shutdown(wait=True)
+        _started = False
+
+
+def _start_after_fork() -> None:
+    global scheduler
+    if _wanted:
+        # The inherited scheduler thinks it is running; its thread is gone.
+        scheduler = BackgroundScheduler(daemon=True)
+        start_scheduler()

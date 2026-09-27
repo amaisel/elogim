@@ -96,6 +96,15 @@ instance awake, which is what the ping is for. The first ping after a wake
 always does the full sync. The Sync button in the page never rests. If
 Neon's usage page ever runs close again, look here first.
 
+A resting ping is ~26 bytes (`{"ok":true,"rested":true}`); a full sync is
+~100. If the request log shows every cron `/sync` at the full size, the
+pings are not resting. That happened from 2026-09-24 to 09-27: Render's
+default `GUNICORN_CMD_ARGS` includes `--preload`, which started the poller in
+the gunicorn master, where the worker could not see it. `elogim/tasks.py` now
+moves the poller into the worker at fork time. The startup log names the pid
+the poller runs in; it should match the "Booting worker" line, not come
+before it.
+
 Two weeks ahead, not one, so a week is on the board well before anyone needs
 to pick it — and so a cron outage the length of the ones below costs nothing.
 That count is `SYNC_AHEAD_WEEKS` in `elogim/app.py`; it is paid for out of the

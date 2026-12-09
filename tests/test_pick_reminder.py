@@ -42,10 +42,17 @@ def test_everyone_in_is_a_quiet_run():
     assert "Nothing to chase" in reminder.report(status, [], NOW)
 
 
-def test_the_report_names_who_and_how_soon():
+def test_the_report_names_who_and_how_soon_when_asked():
     status = _status(_p("cara", 16, 7))
-    text = reminder.report(status, reminder.behind(status, NOW, 36), NOW)
+    text = reminder.report(status, reminder.behind(status, NOW, 36), NOW, show_names=True)
     assert "cara" in text and "0/16" in text and "7 h" in text
+
+
+def test_names_stay_out_of_the_public_summary_by_default():
+    status = _status(_p("cara", 16, 7), _p("bob", 3, 20))
+    text = reminder.report(status, reminder.behind(status, NOW, 36), NOW)
+    assert "cara" not in text and "bob" not in text
+    assert "Player 1" in text and "Player 2" in text and "0/16" in text
 
 
 def test_a_missing_token_fails_rather_than_passing_quietly(monkeypatch, capsys):

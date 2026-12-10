@@ -16,6 +16,7 @@ The app is a single Flask process. It speaks two database dialects:
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |
 | `ELOGIM_SYNC_TOKEN` | Optional | Lets an external cron hit `/sync` (GET or POST) without logging in — see step 3 |
 | `ELOGIM_DB_CONNECT_TIMEOUT` | Optional | Seconds to wait for a Postgres connection before giving up. Default 10; `0` restores libpq's unbounded wait. Ignored if `DATABASE_URL` already sets `connect_timeout` |
+| `ELOGIM_PROXY_HOPS` | Optional | How many proxies sit in front of the app, so the sign-in rate limit sees the player's address. Default 1 on a deploy (Render, Fly), 0 locally |
 | `PORT` / `ELOGIM_HOST` / `ELOGIM_DEBUG` | Optional | Dev-server settings for `python -m elogim.app` only |
 
 ## Admin access
@@ -378,6 +379,16 @@ to send. It uses the same `ELOGIM_SYNC_TOKEN` secret and notification
 setting as the freshness alarm below; set the repository variable
 `ELOGIM_REMIND_WITHIN_HOURS` to change the window.
 
+### Repository variable: the app's address
+
+The scheduled workflows (pick reminder, freshness alarm, cron watchdog) need
+to know where the app lives. That address is **not** written in the public
+workflow files: set the repository variable `ELOGIM_BASE_URL` (Settings →
+Secrets and variables → Actions → Variables), e.g.
+`https://<name>.onrender.com`. Each workflow fails with "Not configured" and
+names the variable until it is set. The watchdog takes its host from the same
+variable unless `ELOGIM_SYNC_HOST` overrides it.
+
 ### The failure that answers 200
 
 `/sync` returns **200 with `"espn_unavailable": true`** when it cannot reach
@@ -673,6 +684,22 @@ roster CLI, which is also the recovery hatch if every account gets locked out:
 python -m elogim.roster --list          # show the roster
 python -m elogim.roster "Alex" 1234     # create, or reset an existing code
 ```
+
+### Guessing protection
+
+A 4-digit code is only 10,000 possibilities, so sign-in is throttled two ways:
+
+- **Per player:** 10 wrong codes lock that name for 15 minutes, and each
+  further lockout in a row doubles (30 min, 1 h, 2 h ...) up to 24 hours. A
+  correct code, an admin unlock or a code reset clears the streak. A full
+  sweep of one name now takes years rather than about a week.
+- **Per address:** 20 wrong codes in an hour from one IP, across any names,
+  blocks further sign-in attempts from it for the rest of that hour. It is
+  held in memory, so a restart clears it; the per-player lockouts are in the
+  database and survive.
+
+The trade-off: someone who knows a player's name can keep that player locked
+out. An admin clears it from the Players panel or with the roster CLI.
 
 ## Keeping a live database in step with the code
 

@@ -92,7 +92,11 @@ def main() -> int:
     if not token:
         print("ELOGIM_SYNC_TOKEN is not set as a repository secret; cannot ask the app.")
         return 1
-    base = os.environ.get("BASE") or "https://elogim.onrender.com"
+    base = os.environ.get("BASE") or ""
+    if not base:
+        print("## Not configured\n")
+        print("Set the repository variable `ELOGIM_BASE_URL` to the app's address.")
+        return 1
     within = float(os.environ.get("WITHIN_HOURS") or DEFAULT_WITHIN_HOURS)
 
     now = datetime.now(timezone.utc)

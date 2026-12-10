@@ -119,6 +119,7 @@ def test_every_kind_of_kickoff_is_reminded_about_in_time():
 
 def _fail_fetch(monkeypatch, exc):
     monkeypatch.setenv("SYNC_TOKEN", "t")
+    monkeypatch.setenv("BASE", "https://example.invalid")
 
     def boom(*a, **k):
         raise exc
@@ -144,7 +145,7 @@ def test_a_bounce_to_login_names_the_token(monkeypatch, capsys):
     import io
 
     class LoginPage(io.BytesIO):
-        url = "https://elogim.onrender.com/login"
+        url = "https://example.invalid/login"
 
         def __enter__(self):
             return self
@@ -153,9 +154,19 @@ def test_a_bounce_to_login_names_the_token(monkeypatch, capsys):
             return False
 
     monkeypatch.setenv("SYNC_TOKEN", "stale")
+    monkeypatch.setenv("BASE", "https://example.invalid")
     monkeypatch.setattr(
         reminder.urllib.request, "urlopen", lambda *a, **k: LoginPage(b"<html>")
     )
     assert reminder.main() == 1
     out = capsys.readouterr().out
     assert "Could not ask the app" in out and "ELOGIM_SYNC_TOKEN" in out
+
+
+def test_a_missing_base_url_fails_and_says_which_variable(monkeypatch, capsys):
+    """The live URL is a repository variable, not a default in this public
+    code, so an unset one must fail loudly rather than ask nobody."""
+    monkeypatch.setenv("SYNC_TOKEN", "t")
+    monkeypatch.delenv("BASE", raising=False)
+    assert reminder.main() == 1
+    assert "ELOGIM_BASE_URL" in capsys.readouterr().out

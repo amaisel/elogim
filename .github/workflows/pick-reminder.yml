@@ -42,6 +42,7 @@ jobs:
       - name: Ask the app who still has picks to make
         env:
           SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
-          BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
+          # The live URL lives in a repository variable, not in this public file.
+          BASE: ${{ vars.ELOGIM_BASE_URL }}
           WITHIN_HOURS: ${{ vars.ELOGIM_REMIND_WITHIN_HOURS }}
         run: python3 scripts/pick_reminder.py >> "$GITHUB_STEP_SUMMARY"

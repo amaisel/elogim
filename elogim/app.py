@@ -5,6 +5,10 @@ import logging
 import os
 from datetime import timedelta
 
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from elogim import ratelimit
+
 from flask import (
     Flask,
     flash,
@@ -90,6 +94,16 @@ ADMIN_USERS = {
 # database is a dev box, not a deployment.
 IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
 OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
+
+# Behind Render's (or Fly's) proxy, request.remote_addr is the proxy, not the
+# player. ProxyFix takes the client address from X-Forwarded-For, trusting only
+# the last ELOGIM_PROXY_HOPS entries -- the ones our own proxy appended -- so a
+# client cannot pick its own address by sending the header itself. If the hop
+# count is ever wrong, the worst case is that everyone shares one sign-in
+# rate-limit bucket, which only bites while someone is guessing codes.
+PROXY_HOPS = int(os.environ.get("ELOGIM_PROXY_HOPS", "0" if IS_LOCAL else "1"))
+if PROXY_HOPS > 0:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=PROXY_HOPS)
 
 # Never send the session cookie over plain HTTP on a real deploy. Left off
 # locally, where the dev server is http:// and a secure cookie would simply
@@ -201,7 +215,14 @@ def login():
         if request.method == "POST":
             username = request.form.get("username", "").strip()
             code = request.form.get("code", "")
+            ip = request.remote_addr or ""
             try:
+                if ratelimit.is_blocked(ip):
+                    # Not counted: a blocked address hammering away must not
+                    # grow the in-memory record without bound.
+                    raise PermissionError(
+                        "Too many wrong codes from this network. Try again in an hour."
+                    )
                 user = authenticate(db, username, code)
                 session["user_id"] = user["id"]
                 # Pin the session to the code that minted it; set_user_code
@@ -209,8 +230,11 @@ def login():
                 session["epoch"] = _col(user, "session_epoch", 0)
                 session.permanent = True
                 return redirect(url_for("index"))
+            except PermissionError as e:
+                error = str(e)
             except ValueError as e:
                 error = str(e)
+                ratelimit.record_failure(ip)
 
         # Only players who can actually sign in belong on the picker; a
         # code-less legacy row would be a tappable dead end.
@@ -1012,11 +1036,18 @@ def change_my_code():
     the accepted trade for a family game — but it must not also be enough to
     change the code and take the account for good.
     """
+    ip = request.remote_addr or ""
     try:
+        if ratelimit.is_blocked(ip):
+            raise ValueError("Too many wrong codes from this network. Try again in an hour.")
         # Deliberately the sign-in path, so a wrong code here counts toward
         # the same lockout rather than offering an unthrottled run at a
         # 4-digit code from behind an open session.
-        authenticate(g.db, g.user["username"], request.form.get("current_code", ""))
+        try:
+            authenticate(g.db, g.user["username"], request.form.get("current_code", ""))
+        except ValueError:
+            ratelimit.record_failure(ip)
+            raise
         set_user_code(g.db, g.user["id"], request.form.get("new_code", ""))
     except ValueError as e:
         flash(str(e), "code_error")

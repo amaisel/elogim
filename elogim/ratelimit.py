@@ -28,7 +28,11 @@ def _prune(q: deque[float], now: float) -> None:
         q.popleft()
 
 
-def is_blocked(ip: str, now: float | None = None) -> bool:
+def is_blocked(ip: str | None, now: float | None = None) -> bool:
+    """None means the address is unknown: never blocked, so a misread proxy
+    setup cannot turn one guesser into a lockout for everyone."""
+    if ip is None:
+        return False
     now = time.monotonic() if now is None else now
     with _lock:
         q = _failures.get(ip)
@@ -41,7 +45,9 @@ def is_blocked(ip: str, now: float | None = None) -> bool:
         return len(q) >= MAX_FAILURES
 
 
-def record_failure(ip: str, now: float | None = None) -> None:
+def record_failure(ip: str | None, now: float | None = None) -> None:
+    if ip is None:
+        return
     now = time.monotonic() if now is None else now
     with _lock:
         q = _failures[ip]

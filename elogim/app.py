@@ -1,6 +1,7 @@
 """Flask application for the NFL Elo prediction game."""
 
 import bisect
+import ipaddress
 import logging
 import os
 from datetime import timedelta
@@ -95,15 +96,57 @@ ADMIN_USERS = {
 IS_LOCAL = not os.environ.get("SECRET_KEY") and not os.environ.get("DATABASE_URL")
 OPEN_ADMIN = IS_LOCAL and not ADMIN_USERS
 
-# Behind Render's (or Fly's) proxy, request.remote_addr is the proxy, not the
-# player. ProxyFix takes the client address from X-Forwarded-For, trusting only
-# the last ELOGIM_PROXY_HOPS entries -- the ones our own proxy appended -- so a
-# client cannot pick its own address by sending the header itself. If the hop
-# count is ever wrong, the worst case is that everyone shares one sign-in
-# rate-limit bucket, which only bites while someone is guessing codes.
+# Who is signing in, for the per-IP limit on wrong codes (elogim/ratelimit.py).
+#
+# Behind a proxy, request.remote_addr is the proxy, not the player, and the
+# left end of X-Forwarded-For is whatever the client chose to send. Render
+# fronts services with Cloudflare, whose CF-Connecting-IP header carries the
+# real address and cannot be forged (Cloudflare rejects a request that sends
+# its own); X-Forwarded-For there ends in Cloudflare's and Render's internal
+# hops, so the usual "trust the last entry" would see 10.x for everyone. So:
+#
+#   * On Render (Render sets RENDER), read CF-Connecting-IP.
+#   * Elsewhere, ELOGIM_CLIENT_IP_HEADER names a header to trust instead, or
+#     ProxyFix takes the client from the last ELOGIM_PROXY_HOPS entries of
+#     X-Forwarded-For (default 1 on a deploy, e.g. Fly; 0 locally).
+#
+# Either way, if the address that comes out is not a public one on a real
+# deploy, the detection is wrong and every player would share one bucket --
+# letting one guesser lock the whole family out of signing in. _client_ip
+# returns None then, the per-IP limit stands down, and the per-player lockout
+# (in the database, independent of IPs) still applies.
+CLIENT_IP_HEADER = os.environ.get(
+    "ELOGIM_CLIENT_IP_HEADER", "CF-Connecting-IP" if os.environ.get("RENDER") else ""
+).strip()
 PROXY_HOPS = int(os.environ.get("ELOGIM_PROXY_HOPS", "0" if IS_LOCAL else "1"))
-if PROXY_HOPS > 0:
+if PROXY_HOPS > 0 and not CLIENT_IP_HEADER:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=PROXY_HOPS)
+
+_warned_ip_detection = False
+
+
+def _client_ip() -> str | None:
+    """The player's address for rate limiting, or None if it can't be trusted."""
+    global _warned_ip_detection
+    raw = (
+        request.headers.get(CLIENT_IP_HEADER, "") if CLIENT_IP_HEADER else request.remote_addr
+    ) or ""
+    try:
+        addr = ipaddress.ip_address(raw.split(",")[0].strip())
+    except ValueError:
+        addr = None
+    if addr is None or (not IS_LOCAL and not addr.is_global):
+        if not _warned_ip_detection:
+            _warned_ip_detection = True
+            log.warning(
+                "Sign-in sees client address %r, which is not a public IP: the per-IP "
+                "limit on wrong codes is off. Set ELOGIM_CLIENT_IP_HEADER or "
+                "ELOGIM_PROXY_HOPS for this host (see DEPLOY.md). Per-player "
+                "lockouts still apply.",
+                raw,
+            )
+        return None
+    return str(addr)
 
 # Never send the session cookie over plain HTTP on a real deploy. Left off
 # locally, where the dev server is http:// and a secure cookie would simply
@@ -215,7 +258,7 @@ def login():
         if request.method == "POST":
             username = request.form.get("username", "").strip()
             code = request.form.get("code", "")
-            ip = request.remote_addr or ""
+            ip = _client_ip()
             try:
                 if ratelimit.is_blocked(ip):
                     # Not counted: a blocked address hammering away must not
@@ -1036,7 +1079,7 @@ def change_my_code():
     the accepted trade for a family game — but it must not also be enough to
     change the code and take the account for good.
     """
-    ip = request.remote_addr or ""
+    ip = _client_ip()
     try:
         if ratelimit.is_blocked(ip):
             raise ValueError("Too many wrong codes from this network. Try again in an hour.")

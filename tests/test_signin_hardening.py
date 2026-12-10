@@ -176,3 +176,73 @@ def test_blocked_attempts_do_not_keep_adding_to_the_record(client, db):
     for _ in range(ratelimit.MAX_FAILURES + 30):
         _login(client, "nobody", "9999")
     assert len(ratelimit._failures["203.0.113.7"]) == ratelimit.MAX_FAILURES
+
+
+# --- reading the client address ---
+
+@pytest.fixture
+def deployed(monkeypatch):
+    """Behave like a real deploy: no local leniency on private addresses."""
+    import elogim.app as app_module
+
+    monkeypatch.setattr(app_module, "IS_LOCAL", False)
+    monkeypatch.setattr(app_module, "_warned_ip_detection", False)
+    return app_module
+
+
+def _ip_for(app_module, headers=None, remote="10.1.2.3"):
+    with app_module.app.test_request_context(
+        "/login", headers=headers or {}, environ_base={"REMOTE_ADDR": remote}
+    ):
+        return app_module._client_ip()
+
+
+def test_on_render_the_cloudflare_header_names_the_player(deployed, monkeypatch):
+    monkeypatch.setattr(deployed, "CLIENT_IP_HEADER", "CF-Connecting-IP")
+    ip = _ip_for(
+        deployed,
+        headers={
+            "CF-Connecting-IP": "81.107.0.110",
+            # As Render delivers it: a client-sent value first, then real hops.
+            "X-Forwarded-For": "192.0.2.44, 81.107.0.110, 172.71.0.9, 10.0.0.5",
+        },
+    )
+    assert ip == "81.107.0.110"
+
+
+def test_an_internal_address_turns_the_ip_limit_off_not_on_everyone(
+    deployed, monkeypatch, caplog
+):
+    """If detection is wrong, every player arrives as the same proxy address.
+    Treating that as one client would let one guesser block the family, so
+    the per-IP limit stands down and says so once."""
+    monkeypatch.setattr(deployed, "CLIENT_IP_HEADER", "")
+    with caplog.at_level("WARNING"):
+        assert _ip_for(deployed, remote="10.0.0.5") is None
+        assert _ip_for(deployed, remote="10.0.0.6") is None
+    assert sum("per-IP limit" in r.message for r in caplog.records) == 1
+
+
+def test_a_missing_or_garbage_header_is_unknown(deployed, monkeypatch):
+    monkeypatch.setattr(deployed, "CLIENT_IP_HEADER", "CF-Connecting-IP")
+    assert _ip_for(deployed) is None
+    assert _ip_for(deployed, headers={"CF-Connecting-IP": "not-an-ip"}) is None
+
+
+def test_an_unknown_address_is_never_blocked_or_recorded():
+    for _ in range(ratelimit.MAX_FAILURES * 2):
+        ratelimit.record_failure(None)
+    assert not ratelimit.is_blocked(None)
+    assert not ratelimit._failures
+
+
+def test_with_detection_broken_the_per_player_lockout_still_holds(
+    deployed, client, db, monkeypatch
+):
+    monkeypatch.setattr(deployed, "CLIENT_IP_HEADER", "")
+    create_player(db, "alice", "1234")
+    for _ in range(ratelimit.MAX_FAILURES + 5):
+        _login(client, "alice", "9999", ip="10.0.0.5")
+    assert not ratelimit._failures
+    resp = _login(client, "alice", "1234", ip="10.0.0.5")
+    assert b"Too many wrong codes. Try again" in resp.data

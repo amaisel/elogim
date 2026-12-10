@@ -6,6 +6,12 @@ admin-assigned code, not an email -- so the reminder goes to whoever runs the
 league, as a failed workflow run, and the nudge itself is a text in the
 family chat. The list is in the run's summary.
 
+The repository is public, and so are its Actions run summaries. Player names
+are therefore left out of the summary unless the repository variable
+ELOGIM_REMIND_SHOW_NAMES is "1" (only set that while the repo is private);
+otherwise players are counted, not named, and the admin checks who is behind
+in the app.
+
 Quiet unless it has something to say: a week with nothing open, or everyone
 already in, is a green run. So is a player whose first unpicked game is
 still days off -- a Thursday reminder about Sunday is noise.
@@ -43,15 +49,18 @@ def behind(status: dict, now: datetime, within_hours: float) -> list[dict]:
     return out
 
 
-def report(status: dict, late: list[dict], now: datetime) -> str:
+def report(
+    status: dict, late: list[dict], now: datetime, show_names: bool = False
+) -> str:
     week = status.get("week")
     if not late:
         return f"Week {week}: everyone who needs to pick soon is in. Nothing to chase."
     lines = [f"## Week {week}: {len(late)} still to pick", ""]
-    for p in late:
+    for i, p in enumerate(late, start=1):
         hours = (_parse(p["next_deadline"]) - now).total_seconds() / 3600
+        who = p["username"] if show_names else f"Player {i}"
         lines.append(
-            f"- **{p['username']}** -- {p['picked']}/{p['open']} in, "
+            f"- **{who}** -- {p['picked']}/{p['open']} in, "
             f"next unpicked game kicks off in {hours:.0f} h ({p['next_deadline']})"
         )
     return "\n".join(lines)
@@ -110,8 +119,9 @@ def main() -> int:
         print(f"{type(exc).__name__}: {exc}")
         print("\nNo reminder was worked out, so nobody has been checked on.")
         return 1
+    show_names = os.environ.get("SHOW_NAMES", "") == "1"
     late = behind(status, now, within)
-    print(report(status, late, now))
+    print(report(status, late, now, show_names=show_names))
     # Failing is the notification: GitHub emails the workflow's owner.
     return 1 if late else 0
 

@@ -3,7 +3,7 @@
 # The app cannot reach players itself -- there are no emails on file, sign-in
 # is an admin-assigned code -- so this reminds the admin, who texts the
 # stragglers. A run fails when someone is behind, and the failure is the
-# notification; the names are in the run summary. Everyone in = green run,
+# notification; the count (and, if enabled, the names) is in the run summary. Everyone in = green run,
 # no email.
 #
 # The judgement lives in scripts/pick_reminder.py (tests/test_pick_reminder.py);
@@ -45,4 +45,7 @@ jobs:
           # The live URL lives in a repository variable, not in this public file.
           BASE: ${{ vars.ELOGIM_BASE_URL }}
           WITHIN_HOURS: ${{ vars.ELOGIM_REMIND_WITHIN_HOURS }}
+          # Run summaries are public on a public repo: names stay out unless
+          # this is set to "1" (only do that while the repo is private).
+          SHOW_NAMES: ${{ vars.ELOGIM_REMIND_SHOW_NAMES }}
         run: python3 scripts/pick_reminder.py >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,8 @@
 # Attributions and third-party data
 
-N4L (National Forecasting League) is a private, free-to-play pick'em game run
-among friends. It is **not affiliated with, endorsed by, or sponsored by** the
+N4L (National Forecasting League) is a free-to-play pick'em game run privately
+among friends and family. The source code is public; the running instance is
+invite-only. It is **not affiliated with, endorsed by, or sponsored by** the
 National Football League, any NFL club, FiveThirtyEight, ABC News, or ESPN.
 "National Forecasting League" and "N4L" are not NFL marks.
 
@@ -30,11 +31,22 @@ published Brier-based formula.
 `elogim/backfill.py` fetches 2021-2025 schedules and results from
 [nflverse/nfldata](https://github.com/nflverse/nfldata).
 
-**Licensing status: unresolved.** That repository ships no LICENSE file at its
-root, and its README states no terms. Related nflverse projects are permissive
-(nflfastR is MIT), and nflverse data releases have generally been offered under
-CC BY 4.0, but neither of those governs `nfldata` itself. We attribute in good
-faith and treat the contents as facts rather than as licensed material.
+**Licensing status: settled for this repository's purposes.** `nfldata` ships
+no LICENSE file and its README states no terms (rechecked December 2026), so
+there is no grant to rely on. None is needed here, for two reasons:
+
+- **Nothing from `nfldata` is redistributed.** This repository contains no
+  copy of its files. `backfill.py` downloads `games.csv` at run time, on the
+  operator's machine, the same way any reader of that public URL would. The
+  only third-party data committed here is 538's, under MIT (above).
+- **What is used are facts.** Schedules, final scores and dates are facts,
+  and facts are not copyrightable in the US (*Feist v. Rural*, 499 U.S. 340
+  (1991)). The app takes those fields only; it does not reproduce `nfldata`'s
+  selection or arrangement as a compilation.
+
+nflverse is credited here and in `backfill.py` as a courtesy. If `nfldata`
+ever adopts a license, follow its attribution terms. Do not start committing
+a cached copy of `games.csv` without revisiting this section first.
 
 ## ESPN
 

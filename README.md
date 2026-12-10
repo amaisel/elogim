@@ -1,5 +1,7 @@
 # N4L — National Forecasting League
 
+[![tests](https://github.com/amaisel/elogim/actions/workflows/tests.yml/badge.svg)](https://github.com/amaisel/elogim/actions/workflows/tests.yml)
+
 *Inspired by FiveThirtyEight's NFL forecasting game. Repo and Python package
 are named `elogim`; **N4L** is the name the app wears.*
 
@@ -8,6 +10,27 @@ Pick every NFL game each week by sliding a win-probability slider. Score
 confident wrong one) and compete on a leaderboard against your friends,
 family. Schedules and scores sync automatically
 from ESPN; picks lock at kickoff.
+
+## How it's built
+
+- **Flask + PostgreSQL (Neon) in one Docker container** on Render's free
+  tier; SQLite locally and in the fast test leg.
+- **Scoring is 538's Brier rule against a reimplemented Elo model.** The
+  model's pre-game line is frozen before a result updates the ratings, so a
+  finished game shows the forecast the model actually made, not one that has
+  already absorbed the outcome.
+- **Sync is externally scheduled.** GitHub's scheduled workflows were measured
+  firing a `*/10` cron a median of 46 minutes apart, which let the free
+  instance sleep and scores go stale. Syncing moved to an external cron, a
+  daily watchdog re-arms that cron if it disables itself, and a freshness
+  alarm fails loudly if ESPN data stops moving. The reasoning is in the
+  workflow headers and [DEPLOY.md](DEPLOY.md).
+- **~400 tests** run against both SQLite and PostgreSQL, plus a Playwright
+  suite for the slider, save-and-retry and phone layout, and an opt-in
+  contract test against the live ESPN endpoint.
+
+The game itself is invite-only: there is no self-signup, and an admin adds
+each player with a 4-digit code. This repository is the code, not a way in.
 
 ## Run locally
 
@@ -75,13 +98,13 @@ database and the code disagree about.
 
 ## Attribution and scope
 
-N4L is a private, free game among friends. It is **not affiliated with,
+N4L is a free, invite-only game among friends and family. It is **not affiliated with,
 endorsed by, or sponsored by** the NFL, any NFL club, FiveThirtyEight, or
 ESPN. Team names appear nominatively; club logos are deliberately not used.
 
 Historical data and the Elo methodology come from FiveThirtyEight (MIT, notice
 retained at [`og/LICENSE`](og/LICENSE)); recent seasons come from nflverse;
-live scores come from ESPN. Full details, including one unresolved licensing
-question, are in [NOTICE.md](NOTICE.md).
+live scores come from ESPN. Full details, including why the nflverse data
+needs no license grant here, are in [NOTICE.md](NOTICE.md).
 
 This project itself is MIT licensed — see [LICENSE](LICENSE).

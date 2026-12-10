@@ -39,19 +39,27 @@ jobs:
       - name: Re-enable sync jobs that hit the failure threshold
         env:
           CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
-          # Only jobs pointing at this host are ever touched.
-          SYNC_HOST: ${{ vars.ELOGIM_SYNC_HOST || 'elogim.onrender.com' }}
+          # Only jobs pointing at this host are ever touched. Taken from the
+          # ELOGIM_SYNC_HOST variable, else from ELOGIM_BASE_URL's host.
+          SYNC_HOST: ${{ vars.ELOGIM_SYNC_HOST }}
+          BASE: ${{ vars.ELOGIM_BASE_URL }}
         run: |
           if [ -z "$CRONJOB_API_KEY" ]; then
             echo "::warning::CRONJOB_API_KEY is not set -- the watchdog is not watching anything."
             exit 0
           fi
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
-          import json, os, urllib.request
+          import json, os, urllib.parse, urllib.request
 
           API = "https://api.cron-job.org"
           KEY = os.environ["CRONJOB_API_KEY"]
-          HOST = os.environ["SYNC_HOST"]
+          HOST = os.environ.get("SYNC_HOST") or urllib.parse.urlparse(
+              os.environ.get("BASE") or ""
+          ).hostname
+          if not HOST:
+              print("Set the repository variable `ELOGIM_BASE_URL` (or `ELOGIM_SYNC_HOST`):")
+              print("without it the watchdog cannot tell which cron jobs are ours.")
+              raise SystemExit(1)
 
           def call(path, method="GET", payload=None):
               req = urllib.request.Request(

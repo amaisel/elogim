@@ -181,7 +181,11 @@ def main(now: datetime | None = None, out=sys.stdout) -> int:
         )
         return 1
 
-    base = os.environ.get("BASE", "https://elogim.onrender.com").rstrip("/")
+    base = (os.environ.get("BASE") or "").rstrip("/")
+    if not base:
+        say("## Not configured\n")
+        say("Set the repository variable `ELOGIM_BASE_URL` to the app's address.")
+        return 1
     stale = float(os.environ.get("STALE_HOURS") or DEFAULT_STALE_HOURS) * 3600
     streak = int(os.environ.get("FAIL_STREAK") or DEFAULT_FAIL_STREAK)
     warmup = int(os.environ.get("WARMUP_MINUTES") or DEFAULT_WARMUP_MINUTES)

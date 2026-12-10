@@ -287,3 +287,9 @@ def test_a_probe_that_answers_nonsense_does_not_crash_the_alarm(env, answers):
     tell you why it is quiet."""
     answers({})
     assert run(utc(20, 12))[0] == 0
+
+
+def test_a_missing_base_url_fails_and_says_which_variable(env, monkeypatch):
+    monkeypatch.delenv("BASE")
+    code, text = run(utc(15, 18))
+    assert code == 1 and "ELOGIM_BASE_URL" in text

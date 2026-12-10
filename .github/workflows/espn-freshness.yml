@@ -52,7 +52,8 @@ jobs:
       - name: Ask the app how current its data is
         env:
           SYNC_TOKEN: ${{ secrets.ELOGIM_SYNC_TOKEN }}
-          BASE: ${{ vars.ELOGIM_BASE_URL || 'https://elogim.onrender.com' }}
+          # The live URL lives in a repository variable, not in this public file.
+          BASE: ${{ vars.ELOGIM_BASE_URL }}
           # All three have defaults in the script; set a repository variable
           # only to move one without a code change.
           STALE_HOURS: ${{ vars.ELOGIM_STALE_HOURS }}

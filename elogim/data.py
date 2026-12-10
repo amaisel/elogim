@@ -35,6 +35,12 @@ CODE_RE = re.compile(r"^\d{4}$")
 
 MAX_FAILED_ATTEMPTS = 10
 LOCKOUT_MINUTES = 15
+# Each lockout in a row doubles the next one (15 min, 30, 1 h, 2 h ... ) up to
+# a day. A flat 15-minute lockout still allowed ~960 guesses a day, enough to
+# walk a 4-digit code in about a week; with doubling capped at a day, a full
+# sweep of 10,000 codes takes years. A correct code, an admin unlock or a
+# code reset clears the streak.
+LOCKOUT_MAX_MINUTES = 24 * 60
 
 
 def is_postgres() -> bool:
@@ -164,7 +170,8 @@ def _schema_statements() -> list[str]:
             pin_hash TEXT,
             failed_attempts INTEGER NOT NULL DEFAULT 0,
             locked_until TEXT,
-            session_epoch INTEGER NOT NULL DEFAULT 0
+            session_epoch INTEGER NOT NULL DEFAULT 0,
+            lockouts INTEGER NOT NULL DEFAULT 0
         )""",
         f"""CREATE TABLE IF NOT EXISTS picks (
             id {id_pk},
@@ -229,6 +236,8 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("failed_attempts", "INTEGER NOT NULL DEFAULT 0"),
         ("locked_until", "TEXT"),
         ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
+        # Consecutive lockouts, which set how long the next one lasts.
+        ("lockouts", "INTEGER NOT NULL DEFAULT 0"),
         # Vestigial: the emailed sign-in code was replaced by admin-assigned
         # 4-digit codes. Kept so databases that carry the column keep matching
         # the schema, and its unique index keeps holding.
@@ -423,7 +432,7 @@ def set_user_code(db, user_id: int, code: str) -> None:
     # otherwise ignore it completely.
     db.execute(
         """UPDATE users SET pin_hash = ?, failed_attempts = 0, locked_until = NULL,
-                            session_epoch = session_epoch + 1
+                            lockouts = 0, session_epoch = session_epoch + 1
            WHERE id = ?""",
         (generate_password_hash(code), user_id),
     )
@@ -464,26 +473,44 @@ def create_player(db, username: str, code: str) -> dict:
     return dict(row)
 
 
-def _is_locked(user) -> bool:
-    """True while a player is inside their lockout window.
+def lockout_minutes(lockouts: int) -> int:
+    """How long the lockout numbered `lockouts` (1 = first) lasts."""
+    return min(LOCKOUT_MINUTES * 2 ** max(lockouts - 1, 0), LOCKOUT_MAX_MINUTES)
 
-    Tolerates NULL, malformed and offset-less values: the stored column is
-    plain TEXT, so it must never be able to raise."""
+
+def _locked_until(user) -> datetime | None:
+    """The stored lock expiry as an aware datetime, or None if unset or unreadable."""
     locked_until = _col(user, "locked_until")
     if not locked_until:
-        return False
+        return None
     if isinstance(locked_until, datetime):
         until = locked_until
     else:
         try:
             until = datetime.fromisoformat(str(locked_until))
         except (ValueError, TypeError):
-            return False
+            return None
     if until.tzinfo is None:
         # Everything we write is UTC; assume that for anything else too, so
         # the comparison below stays timezone-aware on both engines.
         until = until.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) < until
+    return until
+
+
+def _is_locked(user) -> bool:
+    """True while a player is inside their lockout window.
+
+    Tolerates NULL, malformed and offset-less values: the stored column is
+    plain TEXT, so it must never be able to raise."""
+    until = _locked_until(user)
+    return until is not None and datetime.now(timezone.utc) < until
+
+
+def _wait_text(until: datetime) -> str:
+    minutes = max(1, -(-int((until - datetime.now(timezone.utc)).total_seconds()) // 60))
+    if minutes < 90:
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{round(minutes / 60)} hours"
 
 
 def list_players(db) -> list[dict]:
@@ -524,13 +551,14 @@ def authenticate(db, username: str, code: str) -> dict:
     user = dict(row)
 
     if _is_locked(user):
-        raise ValueError(f"Too many wrong codes. Try again in {LOCKOUT_MINUTES} minutes.")
+        raise ValueError(f"Too many wrong codes. Try again in {_wait_text(_locked_until(user))}.")
 
     if _col(user, "locked_until") is not None:
         # A stale lock: the window has passed (or the stored value is garbage).
         # Clear the counter too, so the player gets a full fresh allowance —
         # leaving it at the cap would let one typo re-lock them immediately,
-        # every time, which is the opposite of a 15-minute lockout.
+        # every time, which is the opposite of a 15-minute lockout. The
+        # lockouts streak is kept: it is what makes the next lock longer.
         db.execute(
             "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
             (user["id"],),
@@ -542,19 +570,21 @@ def authenticate(db, username: str, code: str) -> dict:
     if not verify_user_code(user, code):
         attempts = (user.get("failed_attempts") or 0) + 1
         locked_until = None
+        lockouts = _col(user, "lockouts") or 0
         if attempts >= MAX_FAILED_ATTEMPTS:
+            lockouts += 1
             locked_until = (
-                datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+                datetime.now(timezone.utc) + timedelta(minutes=lockout_minutes(lockouts))
             ).isoformat()
         db.execute(
-            "UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?",
-            (attempts, locked_until, user["id"]),
+            "UPDATE users SET failed_attempts = ?, locked_until = ?, lockouts = ? WHERE id = ?",
+            (attempts, locked_until, lockouts, user["id"]),
         )
         db.commit()
         raise ValueError("Wrong code.")
 
     db.execute(
-        "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?",
+        "UPDATE users SET failed_attempts = 0, locked_until = NULL, lockouts = 0 WHERE id = ?",
         (user["id"],),
     )
     db.commit()
@@ -566,7 +596,7 @@ def authenticate(db, username: str, code: str) -> dict:
 def unlock_user(db, username: str) -> bool:
     """Clear a lockout. Returns False if no such player exists."""
     row = db.execute(
-        """UPDATE users SET failed_attempts = 0, locked_until = NULL
+        """UPDATE users SET failed_attempts = 0, locked_until = NULL, lockouts = 0
            WHERE LOWER(username) = LOWER(?) RETURNING id""",
         ((username or "").strip(),),
     ).fetchone()

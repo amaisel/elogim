@@ -83,3 +83,15 @@ def forget_quiet_sync_state():
     app_mod = sys.modules.get("elogim.app")
     if app_mod is not None:
         app_mod._last_full_cron_sync = None
+
+
+@pytest.fixture(autouse=True)
+def forget_signin_rate_limit():
+    """The per-IP sign-in limit is in-process state, and every test client
+    signs in from the same address: without this, wrong codes in one test
+    would block the next test's sign-in."""
+    from elogim import ratelimit
+
+    ratelimit.reset()
+    yield
+    ratelimit.reset()

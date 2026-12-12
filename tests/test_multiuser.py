@@ -237,3 +237,41 @@ def test_postgres_startup_does_not_index_email_before_the_column_exists(monkeypa
     assert not any("idx_users_email" in s for s in stmts)
 
 
+
+
+def test_tied_game_is_not_scored(db):
+    """538's game skips ties. Scoring one as an away win (the old rule)
+    swung 55 points between two players on a single NFL tie."""
+    alice = get_or_create_user(db, "alice")
+    bob = get_or_create_user(db, "bob")
+    gid = _add_game(db)
+    make_pick(db, alice["id"], gid, 0.8)
+    make_pick(db, bob["id"], gid, 0.2)
+    enter_score(db, gid, 20, 20)
+
+    for user in (alice, bob):
+        sb = get_scoreboard(db, 2026, user["id"])
+        assert sb["total_games"] == 0
+        assert sb["user_points"] == 0
+        assert sb["user_correct"] == 0
+
+    board = get_leaderboard(db, 2026)
+    assert {p["username"]: p["points"] for p in board} == {"alice": 0, "bob": 0}
+    assert all(p["picks"] == 0 for p in board)
+
+
+def test_tied_game_card_says_not_scored(db):
+    from elogim.app import app
+
+    alice = get_or_create_user(db, "alice")
+    gid = _add_game(db)
+    make_pick(db, alice["id"], gid, 0.8)
+    enter_score(db, gid, 20, 20)
+    row = db.execute("SELECT week FROM games WHERE id = ?", (gid,)).fetchone()
+
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = alice["id"]
+    html = client.get(f"/week/{row['week']}").get_data(as_text=True)
+    assert "Tie &middot; not scored" in html or "Tie · not scored" in html
+    assert "-39.0 pts" not in html

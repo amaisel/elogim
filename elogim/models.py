@@ -144,6 +144,8 @@ def get_model_accuracy(db, season: int, phase: str | None = None) -> dict[str, d
         total = 0
         points = 0.0
         for p in preds:
+            if p["home_score"] == p["away_score"]:
+                continue  # ties are not scored
             total += 1
             home_won = p["home_score"] > p["away_score"]
             outcome = 1.0 if home_won else 0.0

@@ -1024,8 +1024,8 @@ def get_scoreboard(db, season: int, user_id: int | None = None, phase: str = PHA
     total = 0
 
     for g in games:
-        if g["home_score"] is None:
-            continue
+        if g["home_score"] is None or g["home_score"] == g["away_score"]:
+            continue  # unplayed, or a tie: 538's game does not score ties
         total += 1
         home_won = g["home_score"] > g["away_score"]
         outcome = 1.0 if home_won else 0.0
@@ -1072,8 +1072,8 @@ def get_leaderboard(
                 r["id"],
                 {"username": r["username"], "points": 0.0, "correct": 0, "picks": 0},
             )
-            if r["home_score"] is None:
-                continue
+            if r["home_score"] is None or r["home_score"] == r["away_score"]:
+                continue  # unplayed, or a tie: not scored, as in 538's game
             home_won = r["home_score"] > r["away_score"]
             outcome = 1.0 if home_won else 0.0
             s["picks"] += 1

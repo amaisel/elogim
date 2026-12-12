@@ -925,8 +925,11 @@ def do_sync():
                 **totals,
             }
         )
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        # Logged, not echoed: an exception's text can carry SQL or a
+        # connection string, and the response goes to whoever clicked.
+        log.exception("Sync failed")
+        return jsonify({"error": "Sync failed; see the server log."}), 500
 
 
 @app.route("/sync-week/<int(signed=True):week>", methods=["POST"])
@@ -964,8 +967,11 @@ def do_sync_week(week):
         _update_elo_for_completed(g.db, season, week)
         snapshot_elo(g.db, season, week)
         return jsonify({"ok": True, "week": week, **result})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        # Logged, not echoed: an exception's text can carry SQL or a
+        # connection string, and the response goes to whoever clicked.
+        log.exception("Sync failed")
+        return jsonify({"error": "Sync failed; see the server log."}), 500
 
 
 def _sync_upcoming_weeks(db, season: int, week: int) -> bool:

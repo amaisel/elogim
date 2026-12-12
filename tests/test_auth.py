@@ -264,7 +264,7 @@ def test_expired_lockout_restores_the_full_attempt_allowance(db):
     _set_locked_until(db, "alice", past)
 
     # The first wrong code after the window is attempt 1 of a fresh allowance.
-    with pytest.raises(ValueError, match="[Ww]rong code"):
+    with pytest.raises(ValueError, match="don't match"):
         authenticate(db, "alice", "9999")
     row = db.execute(
         "SELECT failed_attempts, locked_until FROM users WHERE username = ?", ("alice",)
@@ -274,7 +274,7 @@ def test_expired_lockout_restores_the_full_attempt_allowance(db):
 
     # And the rest of the allowance is genuinely there: MAX-1 more misses, still open.
     for _ in range(MAX_FAILED_ATTEMPTS - 2):
-        with pytest.raises(ValueError, match="[Ww]rong code"):
+        with pytest.raises(ValueError, match="don't match"):
             authenticate(db, "alice", "9999")
     assert authenticate(db, "alice", "1234")["username"] == "alice"
 
@@ -349,11 +349,13 @@ def _login(client, username, code):
     return client.post("/login", data={"username": username, "code": code})
 
 
-def test_login_page_lists_roster(client, db):
+def test_login_page_does_not_list_the_roster(client, db):
+    """The page is public: anyone with the URL must not learn who plays."""
     create_player(db, "alice", "1234")
     resp = client.get("/login")
     assert resp.status_code == 200
-    assert b"alice" in resp.data
+    assert b"alice" not in resp.data
+    assert b'name="username"' in resp.data, "a name field to type into instead"
 
 
 def test_login_page_has_no_invite_code_field(client, db):

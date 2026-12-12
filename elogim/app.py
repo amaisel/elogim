@@ -1,11 +1,13 @@
 """Flask application for the NFL Elo prediction game."""
 
 import bisect
+import hmac
 import ipaddress
 import logging
 import os
 from datetime import timedelta
 
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from elogim import ratelimit
@@ -26,6 +28,7 @@ from elogim.data import (
     _col,
     add_game,
     advance_week,
+    BAD_SIGNIN,
     authenticate,
     create_player,
     enter_score,
@@ -172,7 +175,9 @@ def _has_sync_token() -> bool:
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
         supplied = supplied or auth[len("Bearer "):]
-    return supplied == SYNC_TOKEN
+    # Constant-time, so response timing cannot be used to recover the token a
+    # character at a time.
+    return hmac.compare_digest(supplied.encode(), SYNC_TOKEN.encode())
 
 
 # When a cron-driven /sync last ran in full. In-process, like the poller's
@@ -250,15 +255,50 @@ def close_db(exception):
         db.close()
 
 
+# A browser a player has signed in on before carries a signed device cookie
+# naming them. It does two jobs:
+#
+#   * The sign-in page greets that player by name, so a returning phone is one
+#     field (the code) rather than two. Nobody else's name is ever shown: the
+#     page no longer lists the roster, which used to publish every player's
+#     name to anyone who found the URL.
+#   * It exempts the player from their own account lockout (see
+#     data.authenticate). Without that, a stranger who knew a name could keep
+#     that player locked out for as long as they liked.
+#
+# The cookie identifies; it never authenticates. The code is still required.
+DEVICE_COOKIE = "n4l_device"
+DEVICE_MAX_AGE = 365 * 24 * 60 * 60
+_device_signer = URLSafeTimedSerializer(app.secret_key, salt="n4l-device")
+
+
+def _device_user(db):
+    """The player this browser's device cookie names, or None."""
+    raw = request.cookies.get(DEVICE_COOKIE)
+    if not raw:
+        return None
+    try:
+        user_id = _device_signer.loads(raw, max_age=DEVICE_MAX_AGE)
+    except BadSignature:
+        return None
+    return get_user(db, user_id) if isinstance(user_id, int) else None
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
     db = get_db()
     try:
+        # ?switch drops the greeting, for a shared phone: "Not Alex?"
+        device_user = None if "switch" in request.args else _device_user(db)
+
         if request.method == "POST":
             username = request.form.get("username", "").strip()
             code = request.form.get("code", "")
             ip = _client_ip()
+            trusted = device_user is not None and (
+                device_user["username"].lower() == username.lower()
+            )
             try:
                 if ratelimit.is_blocked(ip):
                     # Not counted: a blocked address hammering away must not
@@ -266,37 +306,37 @@ def login():
                     raise PermissionError(
                         "Too many wrong codes from this network. Try again in an hour."
                     )
-                user = authenticate(db, username, code)
+                user = authenticate(db, username, code, trusted_device=trusted)
                 session["user_id"] = user["id"]
                 # Pin the session to the code that minted it; set_user_code
                 # bumps session_epoch, which invalidates this session.
                 session["epoch"] = _col(user, "session_epoch", 0)
                 session.permanent = True
-                return redirect(url_for("index"))
+                resp = redirect(url_for("index"))
+                resp.set_cookie(
+                    DEVICE_COOKIE,
+                    _device_signer.dumps(user["id"]),
+                    max_age=DEVICE_MAX_AGE,
+                    httponly=True,
+                    secure=app.config["SESSION_COOKIE_SECURE"],
+                    samesite="Lax",
+                )
+                return resp
             except PermissionError as e:
                 error = str(e)
             except ValueError as e:
                 error = str(e)
                 ratelimit.record_failure(ip)
 
-        # Only players who can actually sign in belong on the picker; a
-        # code-less legacy row would be a tappable dead end.
-        roster = [p for p in list_players(db) if p["has_code"]]
-
-        # Greet a name only if it is genuinely on the roster. Echoing back
-        # whatever arrived would render "Hi, <anything>" plus a code prompt
-        # for an account that does not exist -- and after a failed POST it
-        # would sit directly beneath "That name isn't on the roster.",
-        # contradicting it. Matching is case-insensitive, so use the
-        # roster's own spelling rather than whatever was typed.
-        requested = (request.args.get("name") or request.form.get("username", "")).strip()
-        selected = next(
-            (p["username"] for p in roster if p["username"].lower() == requested.lower()),
-            "",
-        )
-
+        # Greet only the player this device already belongs to. Nothing the
+        # request names (a ?name=, a posted username) is ever echoed back as a
+        # greeting, since that would confirm whether a name is on the roster.
+        selected = device_user["username"] if device_user else ""
         return render_template(
-            "login.html", error=error, players=roster, selected=selected
+            "login.html",
+            error=error,
+            selected=selected,
+            roster_empty=not any(p["has_code"] for p in list_players(db)),
         )
     finally:
         db.close()
@@ -1088,8 +1128,11 @@ def change_my_code():
         # 4-digit code from behind an open session.
         try:
             authenticate(g.db, g.user["username"], request.form.get("current_code", ""))
-        except ValueError:
+        except ValueError as e:
             ratelimit.record_failure(ip)
+            # The name is not in doubt here, so say plainly what was wrong.
+            if str(e) == BAD_SIGNIN:
+                raise ValueError("Wrong code.") from None
             raise
         set_user_code(g.db, g.user["id"], request.form.get("new_code", ""))
     except ValueError as e:

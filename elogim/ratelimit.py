@@ -1,8 +1,8 @@
 """Per-IP limit on wrong sign-in codes.
 
 The per-account lockout in data.authenticate stops one name being guessed
-quickly, but not a guesser who spreads attempts across the whole roster (the
-sign-in page lists it). This caps wrong codes from one address, whichever
+quickly, but not a guesser who spreads attempts across many names (a
+player's name is not much of a secret among friends). This caps wrong codes from one address, whichever
 names they were aimed at.
 
 It lives in memory. That is enough here: the app runs as one gunicorn worker

@@ -26,7 +26,7 @@ The app is a single Flask process. It speaks two database dialects:
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `SECRET_KEY` | **Yes, in production** | Signs session cookies. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
+| `SECRET_KEY` | **Yes, in production** | Signs session cookies. `wsgi.py` (gunicorn) refuses to start without it. Generate with `python3 -c "import secrets; print(secrets.token_hex(32))"` |
 | `DATABASE_URL` | For Postgres | `postgresql://user:pass@host/db` connection string. Unset = SQLite |
 | `ELOGIM_DB` | For SQLite | Path to the SQLite file. Point at a persistent volume, e.g. `/data/elogim.db` |
 | `ELOGIM_ADMIN_USERS` | **Yes, in production** | Comma-separated usernames that can advance weeks, fetch a week from ESPN, add games, enter manual scores, and manage the player roster. See [Admin access](#admin-access) — unset means *nobody* on a deploy, and *everybody* only when running locally |

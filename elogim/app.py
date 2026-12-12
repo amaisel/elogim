@@ -363,7 +363,10 @@ def _render_week(season: int, week: int | None = None):
         week_title,
     )
 
-    _, current_week = get_current_season_week(g.db)
+    current_season, current_week = get_current_season_week(g.db)
+    # /week/<n> always means the current season, so a past season's week
+    # links carry the year or they would land back in this one.
+    week_base = "/week/" if season == current_season else f"/season/{season}/week/"
     all_weeks = g.db.execute(
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
@@ -402,6 +405,7 @@ def _render_week(season: int, week: int | None = None):
         "index.html",
         season=season,
         week=week,
+        week_base=week_base,
         current_week=current_week,
         phase=phase,
         is_preseason=phase == PHASE_PRESEASON,
@@ -549,6 +553,14 @@ def view_week(week):
 def view_season(season_year):
     """View a past season's data."""
     return _render_week(season_year)
+
+
+@app.route("/season/<int:season_year>/week/<int(signed=True):week>")
+def view_season_week(season_year, week):
+    """One week of any season; the week strip links here for past seasons."""
+    if week < 1:
+        return redirect(url_for("view_season", season_year=season_year))
+    return _render_week(season_year, week)
 
 
 @app.route("/pick", methods=["POST"])

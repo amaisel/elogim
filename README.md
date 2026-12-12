@@ -19,12 +19,18 @@ kickoff.
 
 ## How it's built
 
-- **Flask + PostgreSQL (Neon) in one Docker container** on Render's free
-  tier; SQLite locally and in the fast test leg.
+- **Flask on Render's free tier** (its native Python runtime) with a
+  **Neon PostgreSQL** database; SQLite locally and in the fast test leg. A
+  Dockerfile is included for other hosts.
 - **Scoring is 538's Brier rule against a reimplemented Elo model.** The
-  model's pre-game line is frozen before a result updates the ratings, so a
-  finished game shows the forecast the model actually made, not one that has
-  already absorbed the outcome.
+  rating update follows FiveThirtyEight's published code, and a test replays
+  538's game history to check it reproduces their probabilities; home-field
+  advantage and the between-season reversion target are tuned differently
+  (see [`elogim/elo.py`](elogim/elo.py)). Ties aren't scored, as in 538's
+  game, but playoff points aren't doubled. The model's pre-game line is
+  frozen before a result updates the ratings, so a finished game shows the
+  forecast the model actually made, not one that has already absorbed the
+  outcome.
 - **Sync is externally scheduled.** GitHub's scheduled workflows were measured
   firing a `*/10` cron a median of 46 minutes apart, which let the free
   instance sleep and scores go stale. Syncing moved to an external cron, a
@@ -64,12 +70,16 @@ agents themselves:
 ## Run locally
 
 ```bash
-pip install .
+pip install -e .
+python -m elogim.backfill      # seed team ratings from history (downloads recent seasons)
 python -m elogim.roster "Alex" 1234
 python -m elogim.app
 ```
 
-That command creates a local player unless `.env` has `DATABASE_URL` (the
+Install it editable (`-e`), from the checkout: the backfill reads 538's
+historical game file from `og/data/`, which isn't packaged. Skip the backfill
+and every team starts at a flat 1500, so the model just picks the home team.
+The roster command creates a local player unless `.env` has `DATABASE_URL` (the
 Neon string). Open http://127.0.0.1:5050, sign in with that name and
 4-digit code, and click **Sync ESPN** to pull the season's results, the week in progress, and
 the next couple of weeks' schedules.
@@ -86,7 +96,7 @@ picks and season points are tracked on the leaderboard.
 ## Tests
 
 ```bash
-pip install pytest
+pip install -e ".[test]"
 pytest tests/
 ```
 
@@ -131,7 +141,7 @@ N4L is a free, invite-only game among friends and family. It is **not affiliated
 endorsed by, or sponsored by** the NFL, any NFL club, FiveThirtyEight, or
 ESPN. Team names appear nominatively; club logos are deliberately not used.
 
-Historical data and the Elo methodology come from FiveThirtyEight (MIT, notice
+Historical data and the Elo update rule come from FiveThirtyEight (MIT, notice
 retained at [`og/LICENSE`](og/LICENSE)); recent seasons come from nflverse;
 live scores come from ESPN. Full details, including why the nflverse data
 needs no license grant here, are in [NOTICE.md](NOTICE.md).

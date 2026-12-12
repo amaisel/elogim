@@ -386,10 +386,14 @@ each player's count of picks made, never which side. Other players do not
 see it. `/picks/status` returns the same thing as JSON, to an admin or with
 the sync token; any other signed-in player gets a 403.
 
-`.github/workflows/pick-reminder.yml` reads it Thursday morning, Friday
+`.github/workflows/pick-reminder.yml` (currently disabled in the Actions
+tab; re-enable it there) reads it Thursday morning, Friday
 midday, Saturday evening and Sunday morning (ET) and **fails the run —
 which emails you — when someone still owes a pick on a game kicking off
-within 36 hours**, with the names in the run summary. A run that cannot
+within 36 hours**. The run summary lists players as "Player 1", "Player 2"
+and so on, because run summaries are public on a public repo; set the
+repository variable `ELOGIM_REMIND_SHOW_NAMES` to `1` to show names, only
+while the repo is private. A run that cannot
 reach the app also fails, and its summary says so rather than listing
 anyone. The app has no way to contact players itself, so the nudge is yours
 to send. It uses the same `ELOGIM_SYNC_TOKEN` secret and notification
@@ -671,12 +675,18 @@ deploy, use the roster CLI to create yourself:
 python -m elogim.roster "Alex" 1234
 ```
 
-1. Run the command above (on the host, or locally with `DATABASE_URL`
+1. Seed the team ratings: from a checkout installed with `pip install -e .`,
+   with `DATABASE_URL` pointed at your Neon database, run
+   `python -m elogim.backfill`. It replays 538's history and the seasons
+   since from nflverse. Without it every team starts at 1500 and the model
+   picks the home team every time. (It reads `og/data/`, which the Docker
+   image and a plain `pip install .` leave out, so run it from the checkout.)
+2. Run the roster command above (on the host, or locally with `DATABASE_URL`
    pointed at your Neon database) to create the first player. Use a
    username that's also listed in `ELOGIM_ADMIN_USERS` so you land with
    admin controls.
-2. Open the site and sign in with that name and 4-digit code.
-3. Click **Sync ESPN**. One press catches the season up: results for any
+3. Open the site and sign in with that name and 4-digit code.
+4. Click **Sync ESPN**. One press catches the season up: results for any
    past week that's missing them, the week in progress, and the next
    `SYNC_AHEAD_WEEKS` schedules (two) — the slates people still have picks
    to make on. On a brand-new database it may take a few passes to work
@@ -685,7 +695,7 @@ python -m elogim.roster "Alex" 1234
    the links at the foot of a slate step between them. Which week the site
    *opens* on is not a setting: it follows the week ESPN names, walking
    forward past any slate that is already final.
-4. Add everyone else from the **Players** panel on the main page — each
+5. Add everyone else from the **Players** panel on the main page — each
    gets a name and a 4-digit code you set for them. Share the URL; players
    sign in with their name and that code.
 

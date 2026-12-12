@@ -17,8 +17,7 @@ import requests
 from elogim.elo import (
     HOME_ADVANTAGE,
     INITIAL_ELO,
-    K_FACTOR,
-    margin_of_victory_multiplier,
+    game_shift,
     regress_to_mean,
 )
 
@@ -71,15 +70,8 @@ def replay_538_csv() -> dict[str, float]:
             elo1, elo2 = teams[t1]["elo"], teams[t2]["elo"]
             hfa = 0 if neutral else HOME_ADVANTAGE
 
-            # Compute expected outcome (team1 is home unless neutral)
-            prob1 = 1.0 / (1.0 + 10 ** (-(elo1 - elo2 + hfa) / 400))
-            result1 = 1.0 if score1 > score2 else (0.0 if score1 < score2 else 0.5)
-
-            elo_diff = abs(elo1 - elo2 + hfa)
-            margin = abs(score1 - score2)
-            mov = margin_of_victory_multiplier(elo_diff, margin)
-
-            shift = K_FACTOR * mov * (result1 - prob1)
+            # team1 is home unless the game was neutral
+            shift = game_shift(elo1 - elo2 + hfa, score1, score2)
             teams[t1]["elo"] += shift
             teams[t2]["elo"] -= shift
 
@@ -162,18 +154,7 @@ def run_backfill() -> dict[str, float]:
         elo_h, elo_a = ratings[home], ratings[away]
         hfa = 0 if game["neutral"] else HOME_ADVANTAGE
 
-        prob_h = 1.0 / (1.0 + 10 ** (-(elo_h - elo_a + hfa) / 400))
-        result_h = (
-            1.0
-            if game["home_score"] > game["away_score"]
-            else (0.0 if game["home_score"] < game["away_score"] else 0.5)
-        )
-
-        elo_diff = abs(elo_h - elo_a + hfa)
-        margin = abs(game["home_score"] - game["away_score"])
-        mov = margin_of_victory_multiplier(elo_diff, margin)
-
-        shift = K_FACTOR * mov * (result_h - prob_h)
+        shift = game_shift(elo_h - elo_a + hfa, game["home_score"], game["away_score"])
         ratings[home] += shift
         ratings[away] -= shift
 

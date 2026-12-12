@@ -1227,15 +1227,7 @@ body.login-page {
 
 .login-card form { display: flex; flex-direction: column; gap: 10px; }
 
-.player-picker {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-    gap: 10px;
-}
-
 /* Roomy enough to hit with a thumb — this is the whole sign-in on a phone. */
-.player-picker .btn { padding: 14px 12px; font-size: 0.95rem; }
-
 .login-card input {
     padding: 10px 12px;
     background: var(--surface);

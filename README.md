@@ -51,7 +51,8 @@ the next couple of weeks' schedules.
 See [DEPLOY.md](DEPLOY.md) — the recommended path is **$0/month** on
 Render's free tier with a free Neon Postgres database. There is no
 self-signup: an admin adds each player to the roster with a 4-digit code,
-and players sign in by tapping their name and entering that code. Everyone's
+and players sign in with their name and that code (a phone that has signed in
+before only asks for the code). Everyone's
 picks and season points are tracked on the leaderboard.
 
 ## Tests

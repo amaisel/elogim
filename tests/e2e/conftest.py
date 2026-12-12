@@ -244,9 +244,10 @@ def phone(browser):
 
 
 def sign_in(pg, slate, name=ALEX, code=ALEX_CODE):
-    """Through the front door: tap your name, key in the code."""
-    pg.goto(slate.url("/login"))
-    pg.click(f"text={name}")
+    """Through the front door: type your name, key in the code. ?switch, so a
+    browser that already remembers a player still gets the name field."""
+    pg.goto(slate.url("/login?switch"))
+    pg.fill("input[name=username]", name)
     pg.fill("input[name=code]", code)
     pg.click("button[type=submit]")
     pg.wait_for_selector(".game-card")

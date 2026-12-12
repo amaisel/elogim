@@ -40,7 +40,7 @@ def client(db):
         yield c
 
 
-# --- a code-less roster row must not appear on the sign-in picker ---
+# --- code-less roster rows ---
 
 def test_list_players_reports_whether_a_player_has_a_code(db):
     create_player(db, "alice", "1234")
@@ -51,13 +51,15 @@ def test_list_players_reports_whether_a_player_has_a_code(db):
     assert by_name["player1"]["has_code"] is False
 
 
-def test_signin_picker_hides_players_who_cannot_sign_in(client, db):
+def test_signin_page_names_nobody(client, db):
+    """The sign-in page is public, so it lists no one -- a code-holder or a
+    code-less legacy row alike."""
     create_player(db, "alice", "1234")
     get_or_create_user(db, "player1")
 
     body = client.get("/login").data
-    assert b"alice" in body
-    assert b"player1" not in body, "a code-less name on the picker is a dead end"
+    assert b"alice" not in body
+    assert b"player1" not in body
 
 
 # --- prose reads correctly for every week ---
@@ -95,37 +97,46 @@ def test_games_without_a_kickoff_sort_last(db):
     assert order[-1][1] is None, "kickoff-less games come last on both engines"
 
 
-# --- the login page must not greet a name that is not on the roster ---
+# --- the login page must not greet a name the request supplied ---
 
-def test_unknown_name_in_the_query_string_is_not_greeted(client, db):
+def test_a_name_in_the_query_string_is_never_greeted(client, db):
+    """Greeting ?name= would confirm who is on the roster, one URL at a time."""
     create_player(db, "alice", "1234")
 
-    body = client.get("/login?name=NotARealName").data
-    assert b"NotARealName" not in body, "greeting a nonexistent account with a code prompt"
-    assert b"Who&#39;s picking?" in body or b"Who's picking?" in body, "falls back to the picker"
+    for name in ("alice", "NotARealName"):
+        body = client.get(f"/login?name={name}").data
+        assert b"Hi, " not in body
+        assert name.encode() not in body
 
 
-def test_failed_signin_does_not_contradict_its_own_error(client, db):
+def test_unknown_name_and_wrong_code_get_the_same_answer(client, db):
+    """Different messages would let anyone rebuild the roster by guessing."""
     create_player(db, "alice", "1234")
 
-    resp = client.post("/login", data={"username": "mallory", "code": "1234"})
-    body = resp.data
-    assert b"isn&#39;t on the roster" in body or b"isn't on the roster" in body
-    assert b"Hi, mallory" not in body, "error says the name is unknown; greeting says otherwise"
+    unknown = client.post("/login", data={"username": "mallory", "code": "1234"}).data
+    wrong = client.post("/login", data={"username": "alice", "code": "9999"}).data
+    for body in (unknown, wrong):
+        assert b"don&#39;t match" in body or b"don't match" in body
+    assert b"mallory" not in unknown
+    assert b"alice" not in wrong
 
 
-def test_a_real_name_is_still_greeted(client, db):
-    create_player(db, "alice", "1234")
-
-    body = client.get("/login?name=alice").data
-    assert b"Hi, alice" in body
-    assert b"code" in body.lower()
-
-
-def test_greeting_uses_the_roster_spelling_not_the_url(client, db):
-    """The roster is matched case-insensitively, so echo the canonical name."""
+def test_a_returning_device_is_greeted_by_its_own_player(client, db):
+    """After signing in once, this browser says "Hi, Alex" -- and only that."""
     create_player(db, "Alex", "1234")
+    create_player(db, "alice", "5678")
+    client.post("/login", data={"username": "aLeX", "code": "1234"})
+    client.post("/logout")
 
-    body = client.get("/login?name=aLeX").data
-    assert b"Hi, Alex" in body
-    assert b"aLeX" not in body
+    body = client.get("/login").data
+    assert b"Hi, Alex" in body, "the roster's spelling, not what was typed"
+    assert b"alice" not in body
+
+    switched = client.get("/login?switch").data
+    assert b"Hi, Alex" not in switched, "Not Alex? gives the blank form"
+
+
+def test_a_forged_device_cookie_is_ignored(client, db):
+    create_player(db, "alice", "1234")
+    client.set_cookie("n4l_device", "1.forged")
+    assert b"Hi, " not in client.get("/login").data

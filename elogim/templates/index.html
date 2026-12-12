@@ -158,7 +158,7 @@
                     <span class="week-group-label">{{ group_name }}</span>
                     <div class="week-group-links">
                         {% for w in group_weeks_list %}
-                        <a href="/week/{{ w }}" class="{{ 'active' if w == week else '' }}"
+                        <a href="{{ week_base }}{{ w }}" class="{{ 'active' if w == week else '' }}"
                            {% if w == week %}aria-current="page"{% endif %}>
                             {{ week_label(w) }}
                         </a>
@@ -418,11 +418,11 @@
                 {% if prev_week or next_week %}
                 <nav class="week-jump" aria-label="Nearby weeks">
                     {% if prev_week %}
-                    <a class="btn btn-secondary" rel="prev" href="/week/{{ prev_week }}">
+                    <a class="btn btn-secondary" rel="prev" href="{{ week_base }}{{ prev_week }}">
                         &larr; {{ week_name(prev_week) }}</a>
                     {% endif %}
                     {% if next_week %}
-                    <a class="btn btn-secondary" rel="next" href="/week/{{ next_week }}">
+                    <a class="btn btn-secondary" rel="next" href="{{ week_base }}{{ next_week }}">
                         {{ week_name(next_week) }} &rarr;</a>
                     {% endif %}
                 </nav>

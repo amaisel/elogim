@@ -439,6 +439,22 @@ def set_user_code(db, user_id: int, code: str) -> None:
     db.commit()
 
 
+# A real hash of a code nobody has, checked when a name is not on the
+# roster so that path costs the same as a wrong code for a real player.
+# Without it, an unknown name answered ~100x faster, and the response time
+# alone confirmed which names exist. Built on first use, not at import.
+_DUMMY_PIN_HASH: str | None = None
+
+
+def _burn_a_hash_check(code: str) -> None:
+    from werkzeug.security import check_password_hash, generate_password_hash
+
+    global _DUMMY_PIN_HASH
+    if _DUMMY_PIN_HASH is None:
+        _DUMMY_PIN_HASH = generate_password_hash("not-a-player")
+    check_password_hash(_DUMMY_PIN_HASH, code or "")
+
+
 def verify_user_code(user, code: str) -> bool:
     from werkzeug.security import check_password_hash
 
@@ -560,6 +576,7 @@ def authenticate(db, username: str, code: str, trusted_device: bool = False) -> 
         "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", ((username or "").strip(),)
     ).fetchone()
     if row is None:
+        _burn_a_hash_check(code)
         raise ValueError(BAD_SIGNIN)
     user = dict(row)
 

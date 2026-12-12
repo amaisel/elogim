@@ -295,3 +295,26 @@ def test_wrong_codes_from_the_owners_device_do_not_lock_the_account(client, db):
         _login(client, "alice", "9999", ip=f"198.51.100.{i + 10}")
     row = db.execute("SELECT locked_until FROM users WHERE username = 'alice'").fetchone()
     assert row["locked_until"] is None
+
+
+def test_unknown_name_costs_the_same_hash_check_as_a_known_one(db, monkeypatch):
+    """A wrong code for a real player runs a slow password hash (~100 ms);
+    an unknown name used to return at once (~1 ms), so timing alone said
+    which names are on the roster. Both paths must hash exactly once."""
+    import werkzeug.security
+
+    from elogim import data
+
+    data.create_player(db, "Riley", "4821")
+    calls = []
+    real = werkzeug.security.check_password_hash
+    monkeypatch.setattr(
+        werkzeug.security, "check_password_hash", lambda h, c: calls.append(h) or real(h, c)
+    )
+
+    for name in ("Riley", "Nobody"):
+        calls.clear()
+        with pytest.raises(ValueError) as err:
+            data.authenticate(db, name, "0000")
+        assert str(err.value) == data.BAD_SIGNIN
+        assert len(calls) == 1, name

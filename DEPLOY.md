@@ -6,6 +6,22 @@ The app is a single Flask process. It speaks two database dialects:
 - **PostgreSQL** — set `DATABASE_URL` and data lives in an external database,
   which is what makes free hosting work (free tiers don't give you a disk)
 
+
+**Contents**
+
+- [Configuration (environment variables)](#configuration-environment-variables)
+- [Admin access](#admin-access)
+- [Option A: Render + Neon, $0/month (recommended)](#option-a-render--neon--0month-recommended)
+  - [When it needs to run](#when-it-needs-to-run) and [why the windows open early](#why-the-windows-open-early)
+  - [Pick reminders](#pick-reminders) and [the app's address](#repository-variable-the-apps-address)
+  - [The failure that answers 200](#the-failure-that-answers-200)
+  - [Setting up cron-job.org from scratch](#setting-up-cron-joborg-from-scratch)
+- [Option B: Fly.io](#option-b-flyio--2-3month-no-cold-starts)
+- [Option C: any Docker host](#option-c-any-docker-host-a-vps-a-home-server)
+- [First boot](#first-boot) and [roster management](#roster-management)
+- [Keeping a live database in step with the code](#keeping-a-live-database-in-step-with-the-code)
+- [Backups](#backups) and [moving hosts later](#moving-hosts-later)
+
 ## Configuration (environment variables)
 
 | Variable | Required | Purpose |

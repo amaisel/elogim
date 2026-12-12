@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import elogim.data as data
-from elogim.data import add_game, create_player, get_db, init_db, make_pick, set_setting
+from elogim.data import add_game, create_player, get_db, init_db, set_setting
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 

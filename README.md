@@ -7,9 +7,15 @@ are named `elogim`; **N4L** is the name the app wears.*
 
 Pick every NFL game each week by sliding a win-probability slider. Score
 538-style Brier points (+25 max for a confident correct pick, -75 for a
-confident wrong one) and compete on a leaderboard against your friends,
-family. Schedules and scores sync automatically
-from ESPN; picks lock at kickoff.
+confident wrong one) and compete on a leaderboard against friends and
+family. Schedules and scores sync automatically from ESPN, and picks lock at
+kickoff.
+
+<p align="center">
+  <img src="docs/images/desktop.png" alt="The week's matchups with probability sliders, the leaderboard and Elo power rankings" width="72%">
+  <img src="docs/images/phone.png" alt="The same slate on a phone" width="22%">
+</p>
+<p align="center"><sub>Screenshots use test data and made-up players.</sub></p>
 
 ## How it's built
 
@@ -23,14 +29,37 @@ from ESPN; picks lock at kickoff.
   firing a `*/10` cron a median of 46 minutes apart, which let the free
   instance sleep and scores go stale. Syncing moved to an external cron, a
   daily watchdog re-arms that cron if it disables itself, and a freshness
-  alarm fails loudly if ESPN data stops moving. The reasoning is in the
+  alarm can fail loudly if ESPN data stops moving (it is paused for now,
+  after it fired more often than it found real problems). The reasoning is in the
   workflow headers and [DEPLOY.md](DEPLOY.md).
-- **~400 tests** run against both SQLite and PostgreSQL, plus a Playwright
+- **~430 tests** run against both SQLite and PostgreSQL, plus a Playwright
   suite for the slider, save-and-retry and phone layout, and an opt-in
   contract test against the live ESPN endpoint.
 
 The game itself is invite-only: there is no self-signup, and an admin adds
 each player with a 4-digit code. This repository is the code, not a way in.
+
+## How it was built: with coding agents, under review
+
+Most of the code was written by coding agents (Claude Code, plus a couple of
+Cursor commits) working from my specs, with me as the reviewer and the one
+who merges. The parts I'd point to are the guardrails around that, not the
+agents themselves:
+
+- **Spec, then plan, then code.** Larger changes started as a written design
+  and a step-by-step plan before any code; a few are kept in
+  [`docs/archive/superpowers/`](docs/archive/superpowers/).
+- **Tests are the contract.** Fixes come with a test that pins the behaviour,
+  and CI runs the suite on SQLite and PostgreSQL plus the browser suite.
+  The Postgres leg exists because a schema change once passed every local
+  test and still missed the deployed database (see the header of
+  [`tests.yml`](.github/workflows/tests.yml)).
+- **Independent review before merge.** PRs got a separate review pass that
+  read the diff cold, and the follow-ups it found were tracked to closure
+  ([example](docs/archive/superpowers/2026-08-18-follow-ups.md)).
+- **Comments explain why.** The long comments in the code are deliberate:
+  they record the failure each rule prevents, so the next agent (or person)
+  doesn't undo it.
 
 ## Run locally
 
@@ -42,8 +71,7 @@ python -m elogim.app
 
 That command creates a local player unless `.env` has `DATABASE_URL` (the
 Neon string). Open http://127.0.0.1:5050, sign in with that name and
-4-digit code, and
-click **Sync ESPN** to pull the season's results, the week in progress, and
+4-digit code, and click **Sync ESPN** to pull the season's results, the week in progress, and
 the next couple of weeks' schedules.
 
 ## Deploy and share

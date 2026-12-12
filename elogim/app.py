@@ -980,7 +980,7 @@ def _sync_upcoming_weeks(db, season: int, week: int) -> bool:
 
 def _store_model_predictions(db, season: int, week: int) -> None:
     """Store predictions from all models for upcoming games in a week."""
-    from elogim.models import get_models, store_predictions
+    from elogim.models import store_predictions
 
     games = db.execute(
         "SELECT * FROM games WHERE season = ? AND week = ? AND completed = 0",

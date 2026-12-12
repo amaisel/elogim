@@ -16,7 +16,6 @@ from elogim.weeks import (
     GROUP_PRESEASON,
     GROUP_REGULAR,
     MAX_WEEK,
-    MIN_WEEK,
     group_weeks,
     nav_group,
 )

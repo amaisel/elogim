@@ -18,7 +18,6 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from elogim.data import (
     get_db,
-    init_db,
     set_current_season_week,
     set_setting,
     snapshot_pregame_line,

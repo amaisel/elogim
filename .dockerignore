@@ -7,6 +7,6 @@ __pycache__
 *.db-shm
 og/
 tests/
-PLAN.md
+docs/
 DEPLOY.md
 seed_2026.py

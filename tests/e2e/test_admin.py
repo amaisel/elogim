@@ -71,7 +71,7 @@ def test_an_admin_can_enter_a_score_by_hand(page, slate):
     form.locator("input[name=home_score]").fill("24")
     form.locator("button[type=submit]").click()
 
-    page.wait_for_selector(f".game-card:has-text('17 - 24')")
+    page.wait_for_selector(".game-card:has-text('17 - 24')")
     conn = get_db()
     row = conn.execute(
         "SELECT home_score, away_score, completed FROM games WHERE id = ?", (game,)

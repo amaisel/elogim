@@ -20,7 +20,6 @@ from elogim.elo import (
     K_FACTOR,
     margin_of_victory_multiplier,
     regress_to_mean,
-    win_probability,
 )
 
 NFLVERSE_URL = "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv"

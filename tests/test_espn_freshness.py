@@ -20,7 +20,7 @@ import sys
 import pytest
 
 import elogim.data as data
-from elogim.data import create_player, get_db, get_setting, init_db, set_setting
+from elogim.data import get_db, get_setting, init_db, set_setting
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 

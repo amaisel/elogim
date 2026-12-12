@@ -128,7 +128,8 @@
             </p>
             <p>
                 Because that penalty is squared, overconfidence costs far more than it pays.
-                Weeks 1&ndash;18 and the playoffs both count.
+                Weeks 1&ndash;18 and the playoffs both count, at the same weight (538 doubled
+                playoff points; this league doesn't). A tied game isn't scored.
             </p>
             </section>
             </div>
@@ -338,7 +339,9 @@
                                 Model: {{ game.elo_pick }} {{ elo_conf | round | int }}%
                                 {% if elo_spread_abs > 0 %}<span class="model-spread">(-{{ '%.1f' | format(elo_spread_abs) }})</span>{% endif %}
                             </span>
-                            {% if game.completed and game.user_home_prob is not none %}
+                            {% if game.completed and game.user_home_prob is not none and game.home_score == game.away_score %}
+                                <span class="points-badge zero">Tie &middot; not scored</span>
+                            {% elif game.completed and game.user_home_prob is not none %}
                                 {% set outcome = 1.0 if game.home_score > game.away_score else 0.0 %}
                                 {% set pts = 25.0 - 100.0 * (game.user_home_prob - outcome) ** 2 %}
                                 {% set winner = game.home_team if game.home_score > game.away_score else game.away_team %}

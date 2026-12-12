@@ -67,7 +67,7 @@ def test_preseason_game_is_marked_completed(db):
     assert row["home_score"] == 31
 
 
-from elogim.data import get_leaderboard, get_or_create_user, get_scoreboard, make_pick
+from elogim.data import get_leaderboard, get_or_create_user, get_scoreboard
 from elogim.models import get_model_accuracy
 from elogim.weeks import PHASE_PRESEASON, PHASE_REGULAR
 

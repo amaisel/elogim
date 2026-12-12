@@ -11,7 +11,6 @@ The fixtures below force a fresh import for this file's tests only, and
 evict the module again afterwards so later imports get the default config.
 """
 
-import os
 import sys
 
 import pytest

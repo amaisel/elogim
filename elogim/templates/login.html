@@ -32,7 +32,11 @@
             <div class="login-error">{{ error }}</div>
             {% endif %}
 
-            {% if selected %}
+            {% if roster_empty %}
+            <h2>No players yet</h2>
+            <p class="login-hint">Nobody's on the roster. Add the first player with
+               <code>python -m elogim.roster "Your Name" 1234</code>, then reload.</p>
+            {% elif selected %}
             <h2>Hi, {{ selected }}</h2>
             <p class="login-hint">Enter your 4-digit code.</p>
             <form method="POST" action="/login">
@@ -42,21 +46,19 @@
                        autofocus required>
                 <button type="submit" class="btn btn-primary">Let's Go</button>
             </form>
-            <p class="login-hint"><a href="/login">Not {{ selected }}?</a></p>
-            {% elif players %}
-            <h2>Who's picking?</h2>
-            <p class="login-hint">Tap your name.</p>
-            <div class="player-picker">
-                {% for p in players %}
-                <a class="btn btn-secondary" href="/login?name={{ p.username|urlencode }}">
-                    {{ p.username }}
-                </a>
-                {% endfor %}
-            </div>
+            <p class="login-hint"><a href="/login?switch">Not {{ selected }}?</a></p>
             {% else %}
-            <h2>No players yet</h2>
-            <p class="login-hint">Nobody's on the roster. Add the first player with
-               <code>python -m elogim.roster "Your Name" 1234</code>, then reload.</p>
+            <h2>Who's picking?</h2>
+            <p class="login-hint">Your name and 4-digit code.</p>
+            <form method="POST" action="/login{{ '?switch' if request.args.get('switch') is not none else '' }}">
+                <input type="text" name="username" placeholder="Name" autocomplete="username"
+                       autocapitalize="words" autocorrect="off" spellcheck="false"
+                       maxlength="24" autofocus required>
+                <input type="password" name="code" inputmode="numeric" pattern="[0-9]{4}"
+                       maxlength="4" placeholder="････" autocomplete="current-password"
+                       required>
+                <button type="submit" class="btn btn-primary">Let's Go</button>
+            </form>
             {% endif %}
         </div>
     </div>

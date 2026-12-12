@@ -514,12 +514,11 @@ def _wait_text(until: datetime) -> str:
 
 
 def list_players(db) -> list[dict]:
-    """The roster, for the sign-in name picker and the admin panel.
+    """The roster, for the admin panel.
 
     `has_code` distinguishes a player who can actually sign in from a legacy
     row with no code (get_or_create_user creates those, and seed_2026 leaves
-    one behind). The sign-in picker hides them -- a name nobody can sign in
-    as is just a dead end -- while the admin panel shows them so they can be
+    one behind). The admin panel shows them so they can be
     given a code or removed.
     """
     rows = db.execute(
@@ -537,20 +536,39 @@ def list_players(db) -> list[dict]:
     ]
 
 
-def authenticate(db, username: str, code: str) -> dict:
+# One message for an unknown name and a wrong code alike. The sign-in page no
+# longer lists the roster, so it must not confirm names one guess at a time
+# either: "that name isn't on the roster" versus "wrong code" would let anyone
+# rebuild the list.
+BAD_SIGNIN = "That name and code don't match."
+
+
+def authenticate(db, username: str, code: str, trusted_device: bool = False) -> dict:
     """Verify a roster name and 4-digit code.
 
     Never creates accounts — an unknown name is an error, so nobody can typo
     themselves onto the roster. Raises ValueError on any failure.
+
+    `trusted_device` is True when the request carries this player's own
+    device cookie (a browser they have signed in on before). Such a request
+    ignores the account lockout and does not add to it: the lockout exists to
+    stop strangers guessing, and without this exemption a stranger could keep
+    any player -- the admin included -- locked out indefinitely just by
+    typing wrong codes at their name. The per-IP limit still applies.
     """
     row = db.execute(
         "SELECT * FROM users WHERE LOWER(username) = LOWER(?)", ((username or "").strip(),)
     ).fetchone()
     if row is None:
-        raise ValueError("That name isn't on the roster.")
+        raise ValueError(BAD_SIGNIN)
     user = dict(row)
 
-    if _is_locked(user):
+    if trusted_device:
+        if not verify_user_code(user, code):
+            raise ValueError(BAD_SIGNIN)
+        # Fall through to the success path, which also clears any lock a
+        # stranger ran up against this account.
+    elif _is_locked(user):
         raise ValueError(f"Too many wrong codes. Try again in {_wait_text(_locked_until(user))}.")
 
     if _col(user, "locked_until") is not None:
@@ -567,7 +585,7 @@ def authenticate(db, username: str, code: str) -> dict:
         user["failed_attempts"] = 0
         user["locked_until"] = None
 
-    if not verify_user_code(user, code):
+    if not trusted_device and not verify_user_code(user, code):
         attempts = (user.get("failed_attempts") or 0) + 1
         locked_until = None
         lockouts = _col(user, "lockouts") or 0
@@ -581,7 +599,7 @@ def authenticate(db, username: str, code: str) -> dict:
             (attempts, locked_until, lockouts, user["id"]),
         )
         db.commit()
-        raise ValueError("Wrong code.")
+        raise ValueError(BAD_SIGNIN)
 
     db.execute(
         "UPDATE users SET failed_attempts = 0, locked_until = NULL, lockouts = 0 WHERE id = ?",
@@ -1118,7 +1136,7 @@ def get_pick_status(db, season: int, week: int) -> dict:
     and counting it would leave a Monday-night straggler looking behind
     all week for something they can no longer fix.
 
-    Players are the roster the sign-in picker shows: a legacy row with no
+    Players are the roster entries with a code: a legacy row with no
     code cannot sign in, so it cannot pick, and listing it would only ever
     read as someone who never showed up.
     """

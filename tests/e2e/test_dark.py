@@ -246,10 +246,10 @@ def test_the_sign_in_screen_is_readable_in_the_dark(browser, slate):
         pg.goto(slate.url("/login"))
         _assert_readable(pg, ".login-card h2")
         _assert_readable(pg, ".login-hint")
-        _assert_readable(pg, ".player-picker .btn")
+        _assert_readable(pg, ".login-card input[name=username]")
 
         # And the error, which is red text and has to clear the dark card.
-        pg.click(f"text={ALEX}")
+        pg.fill("input[name=username]", ALEX)
         pg.fill("input[name=code]", "0000")
         pg.click("button[type=submit]")
         pg.wait_for_selector(".login-error")

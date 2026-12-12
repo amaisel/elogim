@@ -246,3 +246,52 @@ def test_with_detection_broken_the_per_player_lockout_still_holds(
     assert not ratelimit._failures
     resp = _login(client, "alice", "1234", ip="10.0.0.5")
     assert b"Too many wrong codes. Try again" in resp.data
+
+
+# --- a stranger cannot lock a player out of their own phone ---
+
+def _lock_out_over_http(client, name):
+    from elogim.data import MAX_FAILED_ATTEMPTS
+
+    for i in range(MAX_FAILED_ATTEMPTS):
+        # A fresh address each time, so the per-IP limit is not what stops it.
+        _login(client, name, "9999", ip=f"198.51.100.{i + 10}")
+
+
+def test_a_player_signs_in_from_their_own_device_through_a_strangers_lockout(client, db):
+    create_player(db, "alice", "1234")
+    assert _login(client, "alice", "1234").status_code == 302  # this phone, once
+    client.post("/logout")
+
+    with client.application.test_client() as stranger:
+        _lock_out_over_http(stranger, "alice")
+        locked = _login(stranger, "alice", "1234")
+        assert b"Too many wrong codes. Try again" in locked.data, "strangers still stopped"
+
+    resp = _login(client, "alice", "1234")
+    assert resp.status_code == 302, "the owner's phone is not shut out"
+    row = db.execute("SELECT locked_until FROM users WHERE username = 'alice'").fetchone()
+    assert row["locked_until"] is None, "and signing in clears the stranger's lock"
+
+
+def test_a_device_cookie_for_one_player_does_not_exempt_another(client, db):
+    create_player(db, "alice", "1234")
+    create_player(db, "bob", "5678")
+    _login(client, "alice", "1234")
+    client.post("/logout")
+    _lock_out_over_http(client, "bob")
+
+    resp = _login(client, "bob", "5678", ip="192.0.2.50")
+    assert b"Too many wrong codes. Try again" in resp.data
+
+
+def test_wrong_codes_from_the_owners_device_do_not_lock_the_account(client, db):
+    from elogim.data import MAX_FAILED_ATTEMPTS
+
+    create_player(db, "alice", "1234")
+    _login(client, "alice", "1234")
+    client.post("/logout")
+    for i in range(MAX_FAILED_ATTEMPTS):
+        _login(client, "alice", "9999", ip=f"198.51.100.{i + 10}")
+    row = db.execute("SELECT locked_until FROM users WHERE username = 'alice'").fetchone()
+    assert row["locked_until"] is None

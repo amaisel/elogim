@@ -49,7 +49,6 @@ from elogim.data import (
     list_players,
     make_pick,
     set_setting,
-    snapshot_pregame_line,
     set_user_code,
     snapshot_elo,
     unlock_user,
@@ -1002,37 +1001,9 @@ def _store_model_predictions(db, season: int, week: int) -> None:
 
 def _update_elo_for_completed(db, season: int, week: int) -> None:
     """Update Elo ratings for completed games that haven't been processed yet."""
-    games = db.execute(
-        """SELECT g.* FROM games g
-           WHERE g.season = ? AND g.week = ? AND g.completed = 1
-           AND g.home_score IS NOT NULL AND g.elo_applied = 0
-           AND g.season_type != 1""",
-        (season, week),
-    ).fetchall()
+    from elogim.data import apply_completed_results
 
-    for game in games:
-        # Before the ratings move -- see snapshot_pregame_line.
-        snapshot_pregame_line(db, game)
-
-        home_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
-        ).fetchone()["elo"]
-        away_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
-        ).fetchone()["elo"]
-
-        from elogim.elo import update_ratings as elo_update
-
-        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
-        new_home, new_away = elo_update(
-            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
-        )
-
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
-        db.execute("UPDATE games SET elo_applied = 1 WHERE id = ?", (game["id"],))
-
-    db.commit()
+    apply_completed_results(db, season, week)
 
 
 @app.route("/advance", methods=["POST"])

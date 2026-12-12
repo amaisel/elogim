@@ -975,36 +975,73 @@ def backfill_pregame_lines(db) -> int:
     return len(rows)
 
 
+def apply_result(db, game_id: int) -> bool:
+    """Move both teams' ratings for one finished game, exactly once.
+
+    The only place a result reaches team ratings. The score poller (a
+    background thread) and page-load syncs (request threads) can both reach
+    the same game, and each used to read "elo_applied = 0", compute, then
+    write -- so an unlucky interleaving applied a result twice. Here the
+    claim is a conditional UPDATE in the same transaction as the rating
+    change: whoever claims the game applies it, anyone else gets False.
+    Preseason games are claimed but never move ratings (starters barely
+    play). Returns True if this call applied the result.
+    """
+    claimed = db.execute(
+        """UPDATE games SET elo_applied = 1
+           WHERE id = ? AND elo_applied = 0 AND completed = 1
+           AND home_score IS NOT NULL AND away_score IS NOT NULL""",
+        (game_id,),
+    )
+    if claimed.rowcount != 1:
+        db.commit()
+        return False
+
+    game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    # Before the ratings move -- see snapshot_pregame_line.
+    snapshot_pregame_line(db, game)
+    season_type = game["season_type"] if "season_type" in game.keys() else 2
+    if season_type != 1:
+        home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
+        away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]
+        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
+        new_home, new_away = update_ratings(
+            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
+        )
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
+        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
+    db.commit()
+    return True
+
+
+def apply_completed_results(db, season: int, week: int) -> None:
+    """Apply every finished, not-yet-applied regular or postseason game of a week."""
+    rows = db.execute(
+        """SELECT id FROM games
+           WHERE season = ? AND week = ? AND completed = 1
+           AND home_score IS NOT NULL AND elo_applied = 0
+           AND season_type != 1""",
+        (season, week),
+    ).fetchall()
+    for row in rows:
+        apply_result(db, row["id"])
+
+
 def enter_score(db, game_id: int, home_score: int, away_score: int) -> None:
+    """Record a final score by hand and apply it to ratings.
+
+    Re-entering a score for a game already applied records the new score but
+    does not move ratings a second time.
+    """
     game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
         raise ValueError("Game not found")
 
     db.execute(
-        "UPDATE games SET home_score = ?, away_score = ?, completed = 1, elo_applied = 1 WHERE id = ?",
+        "UPDATE games SET home_score = ?, away_score = ?, completed = 1 WHERE id = ?",
         (home_score, away_score, game_id),
     )
-
-    # Before the preseason branch below: a preseason game never moves ratings,
-    # so nothing downstream would ever freeze its line, and it would drift all
-    # season on other teams' results.
-    snapshot_pregame_line(db, game)
-
-    # Preseason results are noise (starters barely play) and must never move
-    # team ratings. Record the score, skip the Elo update.
-    season_type = game["season_type"] if "season_type" in game.keys() else 2
-    if season_type == 1:
-        db.commit()
-        return
-
-    home_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)).fetchone()["elo"]
-    away_elo = db.execute("SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)).fetchone()["elo"]
-    is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
-    new_home, new_away = update_ratings(home_elo, away_elo, home_score, away_score, is_neutral)
-
-    db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
-    db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
-    db.commit()
+    apply_result(db, game_id)
 
 
 def brier_points(prob: float, outcome: float) -> float:

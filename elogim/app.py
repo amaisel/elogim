@@ -205,6 +205,17 @@ def _cron_sync_can_rest() -> bool:
     return datetime.now(timezone.utc) - _last_full_cron_sync < QUIET_RESYNC
 
 
+@app.after_request
+def _security_headers(resp):
+    """Stop other sites framing the app (the admin forms act on one click),
+    stop MIME sniffing, and keep page URLs out of outbound Referer headers."""
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
+
+
 @app.before_request
 def before_request():
     if request.endpoint in ("login", "static", "health"):

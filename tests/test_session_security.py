@@ -81,3 +81,13 @@ def test_signing_in_still_works_after_a_reset(client, db):
     assert client.post("/login", data={"username": "alice", "code": "4321"}).status_code == 302
     assert client.get("/").status_code == 200
     assert authenticate(db, "alice", "4321")["username"] == "alice"
+
+
+def test_pages_cannot_be_framed_by_another_site(client, db):
+    """The admin forms (reset a player's code, unlock) act on one click.
+    Framed inside another site's page, that click can be stolen."""
+    resp = client.get("/login")
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert "frame-ancestors 'none'" in resp.headers.get("Content-Security-Policy", "")
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("Referrer-Policy") == "same-origin"

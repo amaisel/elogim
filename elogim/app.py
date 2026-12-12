@@ -1136,12 +1136,17 @@ def api_ratings():
 def main():
     init_db()
 
-    # Start background scheduler (only in the main process, not the reloader)
-    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-        from elogim.tasks import start_scheduler
-        start_scheduler()
+    # Off unless asked for: the Werkzeug debugger runs code typed into the
+    # browser, so it must never be one ELOGIM_HOST=0.0.0.0 away from a LAN.
+    debug = os.environ.get("ELOGIM_DEBUG", "0") == "1"
 
-    debug = os.environ.get("ELOGIM_DEBUG", "1") == "1"
+    # One poller. With debug on, the reloader runs this twice: a parent that
+    # only watches files and a child (WERKZEUG_RUN_MAIN=true) that serves.
+    if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        from elogim import tasks
+
+        tasks.start_scheduler()
+
     port = int(os.environ.get("PORT", 5050))
     app.run(debug=debug, host=os.environ.get("ELOGIM_HOST", "127.0.0.1"), port=port)
 

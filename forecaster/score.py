@@ -1,0 +1,100 @@
+"""Score saved picks against results.
+
+Every pick is scored with the league's own 538 Brier points, plus the plain
+Brier score, log loss, accuracy and a calibration table. A model that fails
+to give a usable number on a game is scored as 50%, which is what a blank
+slider is worth in N4L, so a model can't look better by skipping hard games.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+from pathlib import Path
+
+from elogim.data import brier_points
+
+from forecaster.games import Game
+
+
+def load_run(path: Path) -> tuple[dict, dict[str, dict]]:
+    lines = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return lines[0], {row["game_id"]: row for row in lines[1:]}
+
+
+def _probs(picks: dict[str, dict], games: list[Game]) -> list[tuple[float, float]]:
+    pairs = []
+    for g in games:
+        if g.outcome is None:
+            continue
+        row = picks.get(g.game_id)
+        p = row["prob"] if row and row.get("prob") is not None else 0.5
+        pairs.append((p, g.outcome))
+    return pairs
+
+
+def metrics(picks: dict[str, dict], games: list[Game]) -> dict:
+    pairs = _probs(picks, games)
+    n = len(pairs)
+    scored = [g for g in games if g.outcome is not None]
+    missing = sum(1 for g in scored if (picks.get(g.game_id) or {}).get("prob") is None)
+    eps = 1e-6
+    return {
+        "games": n,
+        "unusable": missing,
+        "points_538": round(sum(brier_points(p, o) for p, o in pairs), 1),
+        "brier": round(sum((p - o) ** 2 for p, o in pairs) / n, 4),
+        "log_loss": round(-sum(o * math.log(max(p, eps)) + (1 - o) * math.log(max(1 - p, eps))
+                               for p, o in pairs) / n, 4),
+        "accuracy": round(sum((p > 0.5) == (o == 1.0) for p, o in pairs if p != 0.5) / n, 3),
+    }
+
+
+def calibration(picks: dict[str, dict], games: list[Game], bins: int = 5) -> list[dict]:
+    """Bucket picks by the favourite's probability and compare with how often favourites won."""
+    buckets: list[list[tuple[float, float]]] = [[] for _ in range(bins)]
+    for p, o in _probs(picks, games):
+        fav_p, fav_won = (p, o) if p >= 0.5 else (1 - p, 1 - o)
+        i = min(int((fav_p - 0.5) / (0.5 / bins)), bins - 1)
+        buckets[i].append((fav_p, fav_won))
+    out = []
+    for i, b in enumerate(buckets):
+        lo = 0.5 + i * 0.5 / bins
+        out.append({
+            "range": f"{lo:.0%}-{lo + 0.5 / bins:.0%}",
+            "n": len(b),
+            "said": round(sum(p for p, _ in b) / len(b), 3) if b else None,
+            "won": round(sum(o for _, o in b) / len(b), 3) if b else None,
+        })
+    return out
+
+
+def bootstrap_vs(a: dict[str, dict], b: dict[str, dict], games: list[Game],
+                 n: int = 2000, seed: int = 0) -> dict:
+    """538 points of a minus b, with a 95% interval from resampling games."""
+    pa, pb = _probs(a, games), _probs(b, games)
+    diffs = [brier_points(x[0], x[1]) - brier_points(y[0], y[1]) for x, y in zip(pa, pb)]
+    rng = random.Random(seed)
+    totals = sorted(sum(rng.choice(diffs) for _ in diffs) for _ in range(n))
+    return {
+        "diff": round(sum(diffs), 1),
+        "ci95": (round(totals[int(0.025 * n)], 1), round(totals[int(0.975 * n) - 1], 1)),
+        "share_better": round(sum(t > 0 for t in totals) / n, 3),
+    }
+
+
+def misses(picks: dict[str, dict], games: list[Game], k: int = 5) -> list[dict]:
+    """The k picks that cost the most points."""
+    rows = []
+    for g in games:
+        row = picks.get(g.game_id)
+        if g.outcome is None or not row or row.get("prob") is None:
+            continue
+        rows.append({
+            "game_id": g.game_id, "prob": row["prob"],
+            "points": round(brier_points(row["prob"], g.outcome), 1),
+            "score": f"{g.away} {g.away_score} at {g.home} {g.home_score}",
+            "reason": row.get("reason", ""),
+        })
+    return sorted(rows, key=lambda r: r["points"])[:k]

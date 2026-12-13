@@ -1,0 +1,117 @@
+"""Command line: python -m forecaster <snapshot|baselines|run|probe|report>."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from forecaster import backends, predict, probe, score
+from forecaster.games import replay, load_games
+
+RESULTS = Path(__file__).parent / "results"
+
+
+def _games(weeks: str) -> list:
+    lo, _, hi = weeks.partition("-")
+    lo, hi = int(lo), int(hi or lo)
+    return [g for g in replay(load_games())
+            if g.season == 2026 and g.game_type == "REG" and lo <= g.week <= hi and g.played]
+
+
+def _slug(s: str) -> str:
+    return s.replace("/", "_").replace(":", "_")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m forecaster")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("snapshot", help="re-download and freeze the nflverse inputs")
+
+    b = sub.add_parser("baselines", help="write Elo and market picks")
+    b.add_argument("--weeks", default="1-13")
+
+    for name in ("run", "probe"):
+        p = sub.add_parser(name)
+        p.add_argument("--backend", required=True, choices=["llm", "mlx", "openai", "fake"])
+        p.add_argument("--model", required=True)
+        p.add_argument("--base-url")
+        p.add_argument("--reasoning-effort")
+        p.add_argument("--weeks", default="1-13")
+        p.add_argument("--out")
+        if name == "run":
+            p.add_argument("--condition", choices=list(predict.CONDITIONS), default="alone")
+            p.add_argument("--limit", type=int)
+        else:
+            p.add_argument("-n", type=int, default=20)
+
+    r = sub.add_parser("report", help="score saved runs")
+    r.add_argument("paths", nargs="+")
+    r.add_argument("--weeks", default="1-13")
+    r.add_argument("--against", default=str(RESULTS / "baseline-elo.jsonl"))
+    r.add_argument("--misses", type=int, default=0)
+    r.add_argument("--json", action="store_true")
+
+    a = ap.parse_args(argv)
+
+    if a.cmd == "snapshot":
+        from forecaster.snapshot import freeze
+        print(freeze())
+        return 0
+
+    if a.cmd == "baselines":
+        for path in predict.baselines(RESULTS, _games(a.weeks)):
+            print(path)
+        return 0
+
+    if a.cmd in ("run", "probe"):
+        be = backends.make(a.backend, a.model, base_url=a.base_url, reasoning_effort=a.reasoning_effort)
+        if a.cmd == "run":
+            out = Path(a.out) if a.out else RESULTS / f"{_slug(be.name)}-{a.condition}.jsonl"
+            predict.run(be, a.condition, out, games=_games(a.weeks), limit=a.limit)
+            print(out)
+        else:
+            out = Path(a.out) if a.out else RESULTS / f"probe-{_slug(be.name)}.json"
+            result = probe.run(be, _games(a.weeks), n=a.n)
+            probe.save(result, out)
+            print({k: v for k, v in result.items() if k != "rows"})
+        return 0
+
+    games = _games(a.weeks)
+    against = score.load_run(Path(a.against))[1] if Path(a.against).exists() else None
+    report = []
+    for path in a.paths:
+        meta, picks = score.load_run(Path(path))
+        entry = {"model": meta["model"], "condition": meta["condition"], **score.metrics(picks, games)}
+        if against is not None and Path(path).resolve() != Path(a.against).resolve():
+            entry["vs_elo"] = score.bootstrap_vs(picks, against, games)
+        entry["calibration"] = score.calibration(picks, games)
+        if a.misses:
+            entry["misses"] = score.misses(picks, games, a.misses)
+        report.append(entry)
+
+    if a.json:
+        print(json.dumps(report, indent=2))
+        return 0
+
+    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc':>7}  vs Elo (95% CI)")
+    for e in sorted(report, key=lambda e: -e["points_538"]):
+        vs = e.get("vs_elo")
+        vs_s = f"{vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f})" if vs else ""
+        print(f"{e['model']:<34}{e['condition']:<10}{e['games']:>6}{e['points_538']:>9.1f}"
+              f"{e['brier']:>8.4f}{e['log_loss']:>9.4f}{e['accuracy']:>7.1%}  {vs_s}"
+              + (f"  [{e['unusable']} unusable]" if e["unusable"] else ""))
+    for e in report:
+        print(f"\nCalibration, {e['model']} {e['condition']} (favourite's chance said vs won):")
+        for c in e["calibration"]:
+            if c["n"]:
+                print(f"  {c['range']:<9} n={c['n']:<4} said {c['said']:.0%}  won {c['won']:.0%}")
+        for m in e.get("misses", []):
+            print(f"  miss {m['points']:+.1f}: {m['score']} (said {m['prob']:.0%} home) {m['reason']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

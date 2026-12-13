@@ -1,0 +1,176 @@
+"""Tests for the offline forecaster backtest (forecaster/).
+
+They use small hand-made games, so they run without the nflverse snapshot
+and without the network.
+"""
+
+import json
+
+import pytest
+
+from forecaster import predict, probe, score
+from forecaster.backends import Fake
+from forecaster.context import fact_sheet, records_before
+from forecaster.games import Game, market_prob, replay
+
+
+def game(gid, week, away, home, away_score=None, home_score=None, **kw):
+    base = dict(
+        game_id=gid, season=2026, game_type="REG", week=week, gameday=f"2026-09-{10 + week:02d}",
+        gametime="13:00", away=away, home=home, neutral=False, away_rest=7, home_rest=7,
+        div_game=False, roof="outdoors", home_moneyline=-150, away_moneyline=130, spread_line=3.0,
+        away_score=away_score, home_score=home_score,
+    )
+    base.update(kw)
+    return Game(**base)
+
+
+@pytest.fixture
+def games():
+    return [
+        game("w1a", 1, "NE", "SEA", 10, 13),
+        game("w1b", 1, "BUF", "NYJ", 31, 7),
+        game("w2a", 2, "SEA", "BUF", 20, 24),
+        game("w2b", 2, "NYJ", "NE", 17, 17),
+        game("w3a", 3, "NE", "BUF"),  # not played yet
+    ]
+
+
+# ---------------------------------------------------------------- market
+
+def test_market_prob_removes_the_bookmakers_margin():
+    g = game("x", 1, "A", "B", home_moneyline=-150, away_moneyline=130)
+    raw_home, raw_away = 150 / 250, 100 / 230
+    assert raw_home + raw_away > 1
+    assert market_prob(g) == pytest.approx(raw_home / (raw_home + raw_away))
+
+
+def test_market_prob_is_none_without_both_lines():
+    assert market_prob(game("x", 1, "A", "B", home_moneyline=None)) is None
+
+
+# ---------------------------------------------------------------- leakage guards
+
+def test_records_count_only_earlier_weeks(games):
+    recs = records_before(games, 2026, 2)
+    assert recs["SEA"] == (1, 0, 0)
+    assert recs["BUF"] == (1, 0, 0)
+    assert "w2a" not in str(recs)  # week 2 results stay out of week 2 sheets
+    assert records_before(games, 2026, 3)["NE"] == (0, 1, 1)
+
+
+def test_fact_sheet_has_no_score_line_or_elo(games):
+    g = game("w2c", 2, "MIA", "DAL", 41, 37, elo_prob=0.731)
+    sheet = fact_sheet(g, games + [g], injuries={("DAL", 2): [
+        {"report_status": "Out", "full_name": "Test Player", "position": "QB",
+         "report_primary_injury": "Knee"}]})
+    assert "Out: Test Player (QB, Knee)" in sheet
+    assert "41" not in sheet and "37" not in sheet  # this game's final score
+    assert "73" not in sheet and "elo" not in sheet.lower()
+    assert "moneyline" not in sheet.lower() and "spread" not in sheet.lower()
+    assert "MIA, 0-0" in sheet  # its own result is not in its record
+
+
+def test_replay_uses_only_earlier_results(games):
+    replay(games)
+    first, later = games[0], games[2]
+    # SEA's week-2 rating reflects its week-1 win, so it differs from its week-1 rating
+    assert later.elo_away != first.elo_home
+    # Unplayed games still get a pregame probability
+    assert 0 < games[4].elo_prob < 1
+
+
+# ---------------------------------------------------------------- parsing
+
+@pytest.mark.parametrize("text,expected", [
+    ('{"home_win_prob": 0.62, "reason": "rest"}', 0.62),
+    ('Sure! {"home_win_prob": "62%", "reason": "x"}', 0.62),
+    ('{"home_win_prob": 62, "reason": "x"}', 0.62),
+    ("<think>hmm 0.9</think>home_win_prob: 0.4", 0.4),
+    ('{"home_win_prob": 1.0}', 0.99),
+    ('{"home_win_prob": 0}', 0.01),
+])
+def test_parse_reads_common_shapes(text, expected):
+    prob, _ = predict.parse(text)
+    assert prob == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", ["I think the home team", '{"home_win_prob": "likely"}', ""])
+def test_parse_returns_none_when_no_number(text):
+    assert predict.parse(text)[0] is None
+
+
+def test_prompts_differ_only_by_the_elo_hint(games):
+    g = games[0]
+    g.elo_prob = 0.66
+    alone = predict.build_prompt("alone", g, "FACTS")
+    with_elo = predict.build_prompt("with_elo", g, "FACTS")
+    assert "66%" in with_elo and "66%" not in alone
+
+
+# ---------------------------------------------------------------- runs
+
+def test_run_writes_header_and_resumes(tmp_path, games):
+    played = [g for g in games if g.played]
+    calls = []
+
+    def reply(system, prompt):
+        calls.append(prompt)
+        return '{"home_win_prob": 0.7, "reason": "home"}'
+
+    out = tmp_path / "run.jsonl"
+    predict.run(Fake(reply), "alone", out, games=played[:2], all_games=games, injuries={}, log=lambda *_: None)
+    predict.run(Fake(reply), "alone", out, games=played, all_games=games, injuries={}, log=lambda *_: None)
+
+    lines = [json.loads(line) for line in out.read_text().splitlines()]
+    assert lines[0]["condition"] == "alone"
+    assert [row["game_id"] for row in lines[1:]] == [g.game_id for g in played]
+    assert len(calls) == len(played)  # resumed games were not asked twice
+
+
+def test_run_records_unparseable_answers(tmp_path, games):
+    out = tmp_path / "run.jsonl"
+    predict.run(Fake(lambda s, p: "no idea"), "alone", out, games=games[:1], all_games=games,
+                injuries={}, retries=0, log=lambda *_: None)
+    row = json.loads(out.read_text().splitlines()[1])
+    assert row["prob"] is None and row["parse_ok"] is False
+
+
+# ---------------------------------------------------------------- scoring
+
+def test_metrics_match_the_leagues_points(games):
+    picks = {"w1a": {"prob": 0.75}, "w1b": {"prob": 0.25}, "w2a": {"prob": None}}
+    m = score.metrics(picks, games)
+    # w2b is a tie and is not scored; w3a is unplayed
+    assert m["games"] == 3
+    assert m["unusable"] == 1
+    # 25 - 100*(0.75-1)^2 = 18.75, twice; a missing pick counts as 50% (0 points)
+    assert m["points_538"] == pytest.approx(37.5)
+
+
+def test_bootstrap_is_zero_against_itself(games):
+    picks = {"w1a": {"prob": 0.8}, "w1b": {"prob": 0.3}, "w2a": {"prob": 0.6}}
+    result = score.bootstrap_vs(picks, picks, games, n=200)
+    assert result["diff"] == 0 and result["ci95"] == (0, 0)
+
+
+def test_calibration_folds_underdogs_onto_favourites(games):
+    picks = {"w1a": {"prob": 0.85}, "w1b": {"prob": 0.15}, "w2a": {"prob": 0.55}}
+    rows = {r["range"]: r for r in score.calibration(picks, games)}
+    assert rows["80%-90%"]["n"] == 2 and rows["80%-90%"]["won"] == 1.0  # both favourites won
+    assert rows["50%-60%"]["n"] == 1
+
+
+# ---------------------------------------------------------------- probe
+
+def test_probe_flags_a_model_that_knows_scores(games):
+    played = [g for g in games if g.outcome is not None]
+
+    def knows(system, prompt):
+        g = next(g for g in played if f"{g.away} at {g.home}" in prompt)
+        winner = g.home if g.home_score > g.away_score else g.away
+        return json.dumps({"winner": winner, "away_score": g.away_score, "home_score": g.home_score})
+
+    assert probe.run(Fake(knows), played, n=3)["looks_contaminated"]
+    unknown = probe.run(Fake(lambda s, p: '{"winner": "UNKNOWN"}'), played, n=3)
+    assert not unknown["looks_contaminated"] and unknown["claimed"] == 0

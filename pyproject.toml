@@ -19,6 +19,9 @@ test = ["pytest>=8"]
 e2e = ["playwright>=1.45"]
 
 [tool.pytest.ini_options]
+# The repo root, so tests can import the offline forecaster/ package,
+# which is deliberately not part of the installed elogim package.
+pythonpath = ["."]
 markers = [
     "live_espn: test really does reach ESPN; exempt from the no_live_espn guard",
 ]

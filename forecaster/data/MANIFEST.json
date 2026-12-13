@@ -1,0 +1,15 @@
+{
+  "retrieved_at": "2026-12-13T07:12:09+00:00",
+  "sources": {
+    "games.csv": "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv",
+    "injuries_2026.csv": "https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_2026.csv"
+  },
+  "rows": {
+    "games.csv": 1696,
+    "injuries_2026.csv": 1972
+  },
+  "sha256": {
+    "games.csv": "68562ff705bd44a987b4a77cd52ca407179d9f27e08df65b6b58ebdc28301f87",
+    "injuries_2026.csv": "2eed0e3da92bb9aed990785f4a6fdf795539e0dce73dcbc8194d5f1f462b5e92"
+  }
+}

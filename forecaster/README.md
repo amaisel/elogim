@@ -35,18 +35,32 @@ or hits exact scores is flagged and its backtest should be set aside.
 
 ## Results so far
 
-192 scored games (one tie is not scored). Picks are in `results/`.
+192 scored games (one tie is not scored), weeks 1 to 13 of 2026.
 
-| Model | 538 points | Brier | Log loss | Picked winner |
-|---|---:|---:|---:|---:|
-| Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% |
-| N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% |
+| Forecaster | 538 points | Brier | Log loss | Picked winner | vs Elo, 95% interval |
+|---|---:|---:|---:|---:|---|
+| gpt-oss-120b, given Elo's odds (`with_elo`) | 794.9 | 0.2086 | 0.6042 | 66.7% | +119.4 (-45.8 to +277.1) |
+| Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) |
+| N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | |
+| gpt-oss-120b, facts only (`alone`) | 629.9 | 0.2172 | 0.6362 | 65.6% | -45.6 (-462.2 to +341.4) |
 
-The market leads Elo by 56 points, but the 95% interval runs from about -180
-to +300: one 13-week season is not enough games to separate two good
-forecasters by points alone. Calibration says more. Elo's 60-70% favourites
-won only 49% of the time, while the market's buckets sit within a few points
-of what it said. LLM runs will be added here.
+What this does and doesn't show:
+
+- **Given Elo's odds, gpt-oss had the best total**, ahead of the market too,
+  and the best Brier score and log loss. But its interval against Elo
+  includes zero, so 192 games are not enough to call it a real improvement.
+- **On the facts alone, gpt-oss finished below both baselines**, with a
+  noticeably worse log loss. Reading injury reports does not replace a
+  rating model; it may help as an adjustment to one.
+- **The market leads Elo by 56 points**, also inside the noise. Calibration
+  says more: Elo's 60-70% favourites won only 49% of the time, while the
+  market's buckets sit within a few points of what it said.
+- **gpt-oss passed the leakage probe**: asked for 20 final scores with no
+  context, it claimed none (0 right winners, 0 exact scores).
+
+The gpt-oss runs used Azure through the `llm` CLI (`-m oss`). Their per-game picks and replies are kept outside the
+repository for now; the commands below regenerate them. A local
+Qwen3.5-4B run on Apple Silicon is next.
 
 ## Running it
 

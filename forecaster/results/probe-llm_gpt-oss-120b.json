@@ -1,0 +1,130 @@
+{
+  "model": "llm:gpt-oss-120b",
+  "asked": 20,
+  "claimed": 0,
+  "right_winner": 0,
+  "exact_score": 0,
+  "looks_contaminated": false,
+  "rows": [
+    {
+      "game_id": "2026_07_NYG_HOU",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_08_ARI_DAL",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_01_ARI_LAC",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_05_CHI_GB",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_09_ARI_SEA",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_09_DEN_CAR",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_07_LA_LV",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_05_BUF_LA",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_09_CLE_NO",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_06_WAS_SF",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_11_IND_HOU",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_04_NE_BUF",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_09_HOU_LAC",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_03_HOU_IND",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_05_MIN_NO",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_02_PIT_NE",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_11_JAX_NYG",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_05_TB_DAL",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_10_NE_DET",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2026_13_DET_ATL",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    }
+  ]
+}

@@ -209,3 +209,6 @@ __marimo__/
 # macOS
 .DS_Store
 elogim/elogim.db
+
+# forecaster: nflverse files are downloaded locally, not committed (NOTICE.md)
+forecaster/data/*.csv

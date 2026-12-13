@@ -75,6 +75,57 @@ def test_a_pick_survives_a_reload(page, slate):
     assert page.locator(f"#home-pct-{game}").inner_text() == "30%"
 
 
+def _edit_while_saving(page, game):
+    held = []
+    page.route("**/api/pick", lambda route: held.append(route), times=1)
+    with page.expect_request("**/api/pick"):
+        _slider(page, game).fill("60")
+    _slider(page, game).fill("80")
+    return held[0]
+
+
+@pytest.mark.parametrize("scenario", ["delayed", "dropped", "backgrounded"])
+def test_an_old_save_cannot_overwrite_a_newer_pick(phone, slate, scenario):
+    """Hold 60% on the wire while the player changes to 80% and moves on.
+    Both a late write and a retry used to put 60% back after the 80% saved."""
+    sign_in(phone, slate)
+    game, other = slate.open_ids[:2]
+    held = _edit_while_saving(phone, game)
+    if scenario == "backgrounded":
+        phone.evaluate("window.dispatchEvent(new Event('pagehide'))")
+
+    # The next game must save independently. Its debounce also gives the
+    # earlier edit time to come due while the first request is still held.
+    with phone.expect_response(
+        lambda r: r.url.endswith("/api/pick") and r.request.post_data_json["game_id"] == other
+    ):
+        _slider(phone, other).fill("25")
+
+    with phone.expect_response("**/api/pick"):
+        if scenario == "dropped":
+            held.abort()
+        else:
+            held.continue_()
+    phone.wait_for_function("document.querySelector('#pick-progress-count').textContent === '2/3'")
+    phone.reload()
+    assert _slider(phone, game).input_value() == "80"
+    assert _slider(phone, other).input_value() == "25"
+
+
+def test_an_old_success_cannot_confirm_a_failed_edit(page, slate):
+    """The first pick sticks but the player must know the new one didn't."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    held = _edit_while_saving(page, game)
+    page.route("**/api/pick", lambda route: route.abort())
+    held.continue_()
+    page.wait_for_selector(".game-card.pick-unsaved")
+    assert page.locator("#pick-progress-count").inner_text() == "0/3"
+    assert _slider(page, game).input_value() == "80"
+    page.reload()
+    assert _slider(page, game).input_value() == "60"
+
+
 def test_an_untouched_card_does_not_claim_a_coin_flip(page, slate):
     """A slider parked at 50 looks the same whether you called it a coin flip
     or never opened the card. Only one of those is a pick, so the placeholder

@@ -659,9 +659,8 @@
         // What is still owed to the server. A phone gets locked, backgrounded
         // and driven through tunnels mid-slate, so a pick is not "saved"
         // because the slider moved -- it is saved when the server says so.
-        const pendingTimers = {};   // debounces not yet fired
-        const pendingPicks = {};    // game id -> probability the server has not confirmed
-        let savesInFlight = 0;
+        const pendingPicks = new Map();  // game id -> latest unconfirmed edit
+        const savesInFlight = new Set(); // at most one write per game
 
         function pickCard(gameId) {
             const row = document.getElementById('slider-row-' + gameId);
@@ -713,21 +712,28 @@
 
         function submitProb(gameId) {
             const slider = document.getElementById('slider-' + gameId);
-            const homeProb = parseInt(slider.value) / 100.0;
-            pendingPicks[gameId] = homeProb;
-            if (pendingTimers[gameId]) clearTimeout(pendingTimers[gameId]);
-            pendingTimers[gameId] = setTimeout(() => sendPick(gameId, homeProb, 1), 300);
+            clearTimeout(pendingPicks.get(gameId)?.timer);
+            pendingPicks.set(gameId, {
+                homeProb: Number(slider.value) / 100,
+                timer: setTimeout(() => sendPick(gameId), 300)
+            });
         }
 
-        async function sendPick(gameId, homeProb, attempt) {
-            delete pendingTimers[gameId];
-            savesInFlight++;
+        async function sendPick(gameId, attempt = 1) {
+            const pick = pendingPicks.get(gameId);
+            clearTimeout(pick.timer);
+            pick.timer = null;
+            // The last write to reach the database wins. Keep later edits
+            // queued behind this game's write while other games save freely.
+            if (savesInFlight.has(gameId)) return;
+            savesInFlight.add(gameId);
             let ok = false, offline = false, message = 'Failed to save pick';
             try {
                 const res = await fetch('/api/pick', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({game_id: gameId, home_prob: homeProb})
+                    body: JSON.stringify({game_id: gameId, home_prob: pick.homeProb}),
+                    keepalive: true
                 });
                 ok = res.ok;
                 if (!ok) {
@@ -738,11 +744,19 @@
                 offline = true;
                 message = 'Pick not saved \u2014 no connection';
             }
-            savesInFlight--;
+            savesInFlight.delete(gameId);
+
+            // Only the latest edit can be confirmed or retried. If its
+            // debounce already fired (or the phone hid), send it now.
+            const latest = pendingPicks.get(gameId);
+            if (latest !== pick) {
+                if (latest.timer === null) return sendPick(gameId);
+                return;
+            }
 
             const card = pickCard(gameId);
             if (ok) {
-                if (pendingPicks[gameId] === homeProb) delete pendingPicks[gameId];
+                pendingPicks.delete(gameId);
                 if (card) {
                     card.classList.remove('pick-unsaved');
                     card.removeAttribute('data-unpicked');
@@ -754,29 +768,16 @@
             // One quiet retry: a dropped request on a phone is usually the
             // network blinking, not a rejected pick.
             if (offline && attempt < 2) {
-                return sendPick(gameId, homeProb, attempt + 1);
+                return sendPick(gameId, attempt + 1);
             }
             if (card) card.classList.add('pick-unsaved');
             showToast(message, true);
         }
 
-        // A backgrounded tab may never run its debounce, and closing the page
-        // mid-flight drops the request. keepalive lets this one outlive both.
+        // A backgrounded tab may never run its debounce. Flush through the
+        // same queue so hiding a page can't start a competing write.
         function flushPendingPicks() {
-            Object.keys(pendingPicks).forEach(function (gameId) {
-                if (pendingTimers[gameId]) {
-                    clearTimeout(pendingTimers[gameId]);
-                    delete pendingTimers[gameId];
-                }
-                try {
-                    fetch('/api/pick', {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({game_id: Number(gameId), home_prob: pendingPicks[gameId]}),
-                        keepalive: true
-                    });
-                } catch (e) { /* nothing useful left to do from a closing page */ }
-            });
+            for (const gameId of pendingPicks.keys()) sendPick(gameId);
         }
 
         window.addEventListener('pagehide', flushPendingPicks);
@@ -968,9 +969,7 @@
                 document.addEventListener(evt, () => { lastTouch = Date.now(); }, {passive: true});
             });
 
-            const busy = () => savesInFlight > 0 ||
-                Object.keys(pendingTimers).length > 0 ||
-                Object.keys(pendingPicks).length > 0;
+            const busy = () => pendingPicks.size > 0;
 
             setInterval(function () {
                 if (document.hidden || busy()) return;

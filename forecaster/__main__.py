@@ -129,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _stability(a: argparse.Namespace) -> int:
+    missing = [p for p in [*a.paths, a.against] if not Path(p).exists()]
+    if missing:
+        print(f"stability: no such file: {', '.join(missing)}", file=sys.stderr)
+        return 2
     games = _games(a.weeks)
     runs = [score.load_run(Path(p)) for p in a.paths]
     labels = {(meta["model"], meta["condition"]) for meta, _ in runs}

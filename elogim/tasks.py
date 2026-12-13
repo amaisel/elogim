@@ -17,12 +17,11 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from elogim.data import (
+    apply_completed_results,
     get_db,
     set_current_season_week,
     set_setting,
-    snapshot_pregame_line,
 )
-from elogim.elo import update_ratings
 
 log = logging.getLogger(__name__)
 
@@ -240,34 +239,7 @@ def poll_scores() -> None:
 
 def _update_elo_for_week(db, season: int, week: int) -> None:
     """Update Elo ratings for completed games not yet applied to team ratings."""
-    games = db.execute(
-        """SELECT * FROM games
-           WHERE season = ? AND week = ? AND completed = 1
-           AND home_score IS NOT NULL AND elo_applied = 0
-           AND season_type != 1""",
-        (season, week),
-    ).fetchall()
-
-    for game in games:
-        # Before the ratings move -- see snapshot_pregame_line.
-        snapshot_pregame_line(db, game)
-
-        home_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
-        ).fetchone()["elo"]
-        away_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
-        ).fetchone()["elo"]
-
-        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
-        new_home, new_away = update_ratings(
-            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
-        )
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
-        db.execute("UPDATE games SET elo_applied = 1 WHERE id = ?", (game["id"],))
-
-    db.commit()
+    apply_completed_results(db, season, week)
 
 
 def start_scheduler() -> None:

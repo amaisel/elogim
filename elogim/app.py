@@ -49,7 +49,6 @@ from elogim.data import (
     list_players,
     make_pick,
     set_setting,
-    snapshot_pregame_line,
     set_user_code,
     snapshot_elo,
     unlock_user,
@@ -204,6 +203,17 @@ def _cron_sync_can_rest() -> bool:
     if _last_full_cron_sync is None or not confirmed_fresh_within(timedelta(minutes=10)):
         return False
     return datetime.now(timezone.utc) - _last_full_cron_sync < QUIET_RESYNC
+
+
+@app.after_request
+def _security_headers(resp):
+    """Stop other sites framing the app (the admin forms act on one click),
+    stop MIME sniffing, and keep page URLs out of outbound Referer headers."""
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
 
 
 @app.before_request
@@ -364,7 +374,10 @@ def _render_week(season: int, week: int | None = None):
         week_title,
     )
 
-    _, current_week = get_current_season_week(g.db)
+    current_season, current_week = get_current_season_week(g.db)
+    # /week/<n> always means the current season, so a past season's week
+    # links carry the year or they would land back in this one.
+    week_base = "/week/" if season == current_season else f"/season/{season}/week/"
     all_weeks = g.db.execute(
         "SELECT DISTINCT week FROM games WHERE season = ? ORDER BY week", (season,)
     ).fetchall()
@@ -403,6 +416,7 @@ def _render_week(season: int, week: int | None = None):
         "index.html",
         season=season,
         week=week,
+        week_base=week_base,
         current_week=current_week,
         phase=phase,
         is_preseason=phase == PHASE_PRESEASON,
@@ -550,6 +564,14 @@ def view_week(week):
 def view_season(season_year):
     """View a past season's data."""
     return _render_week(season_year)
+
+
+@app.route("/season/<int:season_year>/week/<int(signed=True):week>")
+def view_season_week(season_year, week):
+    """One week of any season; the week strip links here for past seasons."""
+    if week < 1:
+        return redirect(url_for("view_season", season_year=season_year))
+    return _render_week(season_year, week)
 
 
 @app.route("/pick", methods=["POST"])
@@ -903,8 +925,11 @@ def do_sync():
                 **totals,
             }
         )
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        # Logged, not echoed: an exception's text can carry SQL or a
+        # connection string, and the response goes to whoever clicked.
+        log.exception("Sync failed")
+        return jsonify({"error": "Sync failed; see the server log."}), 500
 
 
 @app.route("/sync-week/<int(signed=True):week>", methods=["POST"])
@@ -942,8 +967,11 @@ def do_sync_week(week):
         _update_elo_for_completed(g.db, season, week)
         snapshot_elo(g.db, season, week)
         return jsonify({"ok": True, "week": week, **result})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        # Logged, not echoed: an exception's text can carry SQL or a
+        # connection string, and the response goes to whoever clicked.
+        log.exception("Sync failed")
+        return jsonify({"error": "Sync failed; see the server log."}), 500
 
 
 def _sync_upcoming_weeks(db, season: int, week: int) -> bool:
@@ -1002,37 +1030,9 @@ def _store_model_predictions(db, season: int, week: int) -> None:
 
 def _update_elo_for_completed(db, season: int, week: int) -> None:
     """Update Elo ratings for completed games that haven't been processed yet."""
-    games = db.execute(
-        """SELECT g.* FROM games g
-           WHERE g.season = ? AND g.week = ? AND g.completed = 1
-           AND g.home_score IS NOT NULL AND g.elo_applied = 0
-           AND g.season_type != 1""",
-        (season, week),
-    ).fetchall()
+    from elogim.data import apply_completed_results
 
-    for game in games:
-        # Before the ratings move -- see snapshot_pregame_line.
-        snapshot_pregame_line(db, game)
-
-        home_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["home_team"],)
-        ).fetchone()["elo"]
-        away_elo = db.execute(
-            "SELECT elo FROM teams WHERE abbr = ?", (game["away_team"],)
-        ).fetchone()["elo"]
-
-        from elogim.elo import update_ratings as elo_update
-
-        is_neutral = bool(game["neutral"]) if "neutral" in game.keys() else False
-        new_home, new_away = elo_update(
-            home_elo, away_elo, game["home_score"], game["away_score"], is_neutral
-        )
-
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_home, game["home_team"]))
-        db.execute("UPDATE teams SET elo = ? WHERE abbr = ?", (new_away, game["away_team"]))
-        db.execute("UPDATE games SET elo_applied = 1 WHERE id = ?", (game["id"],))
-
-    db.commit()
+    apply_completed_results(db, season, week)
 
 
 @app.route("/advance", methods=["POST"])
@@ -1165,12 +1165,17 @@ def api_ratings():
 def main():
     init_db()
 
-    # Start background scheduler (only in the main process, not the reloader)
-    if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-        from elogim.tasks import start_scheduler
-        start_scheduler()
+    # Off unless asked for: the Werkzeug debugger runs code typed into the
+    # browser, so it must never be one ELOGIM_HOST=0.0.0.0 away from a LAN.
+    debug = os.environ.get("ELOGIM_DEBUG", "0") == "1"
 
-    debug = os.environ.get("ELOGIM_DEBUG", "1") == "1"
+    # One poller. With debug on, the reloader runs this twice: a parent that
+    # only watches files and a child (WERKZEUG_RUN_MAIN=true) that serves.
+    if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        from elogim import tasks
+
+        tasks.start_scheduler()
+
     port = int(os.environ.get("PORT", 5050))
     app.run(debug=debug, host=os.environ.get("ELOGIM_HOST", "127.0.0.1"), port=port)
 

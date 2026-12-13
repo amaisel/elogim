@@ -162,4 +162,24 @@ def test_a_preseason_page_points_forward_into_the_season(client, db):
 
     body = client.get("/season/%d" % (SEASON - 1)).data.decode()
     assert "Preseason Week 3" in body, "the fixture did not land on a preseason week"
-    assert _links(body) == {"next": "/week/5"}
+    assert _links(body) == {"next": "/season/%d/week/5" % (SEASON - 1)}
+
+
+def test_a_past_season_links_to_its_own_weeks(client, db):
+    """Week links used to be /week/<n>, which always renders the *current*
+    season, so a past season could not be browsed past its first slate."""
+    for week, (home, away) in enumerate([("DAL", "NYG"), ("PHI", "SF")], 1):
+        add_game(db, SEASON - 1, week, home, away)
+    db.commit()
+
+    body = client.get(f"/season/{SEASON - 1}").get_data(as_text=True)
+    assert f'href="/season/{SEASON - 1}/week/2"' in body
+    assert 'href="/week/2"' not in body
+
+    week2 = client.get(f"/season/{SEASON - 1}/week/2").get_data(as_text=True)
+    assert f'href="/season/{SEASON - 1}/week/2" class="active"' in week2
+
+
+def test_the_current_season_keeps_short_week_links(client):
+    body = client.get("/week/2").get_data(as_text=True)
+    assert 'href="/week/3"' in body

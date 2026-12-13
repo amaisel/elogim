@@ -19,9 +19,10 @@ Two distinct things come from 538, and they are worth separating:
 - **Historical game data.** `og/data/nfl_games.csv` (NFL results back to 1920
   with 538's Elo win probabilities) is read directly by `elogim/backfill.py`.
   This is the part the MIT grant actually does work for.
-- **The Elo model.** `elogim/elo.py` and `elogim/models.py` are an independent
-  reimplementation of 538's published methodology, not a copy of their source.
-  Algorithms are not copyrightable in any case.
+- **The Elo model.** `elogim/elo.py` reimplements the rating update in 538's
+  published code (`og/forecast.py`, covered by the same MIT grant), with
+  home-field advantage and the reversion target tuned differently.
+  `tests/test_elo_math.py` checks it against that file.
 
 The 538 scoring rule used here (25 - 100 x (prob - outcome)^2) is their
 published Brier-based formula.

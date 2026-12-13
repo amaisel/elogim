@@ -81,3 +81,29 @@ def test_signing_in_still_works_after_a_reset(client, db):
     assert client.post("/login", data={"username": "alice", "code": "4321"}).status_code == 302
     assert client.get("/").status_code == 200
     assert authenticate(db, "alice", "4321")["username"] == "alice"
+
+
+def test_pages_cannot_be_framed_by_another_site(client, db):
+    """The admin forms (reset a player's code, unlock) act on one click.
+    Framed inside another site's page, that click can be stolen."""
+    resp = client.get("/login")
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert "frame-ancestors 'none'" in resp.headers.get("Content-Security-Policy", "")
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("Referrer-Policy") == "same-origin"
+
+
+def test_a_failed_sync_does_not_echo_the_exception(client, db, monkeypatch, caplog):
+    """A crash inside /sync-week used to return str(e) -- which can carry a
+    connection string or SQL -- to whoever clicked, and logged nothing."""
+    create_player(db, "alice", "1234")
+    client.post("/login", data={"username": "alice", "code": "1234"})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("postgresql://user:hunter2@db.internal/elogim")
+
+    monkeypatch.setattr("elogim.espn.sync_week", boom)
+    resp = client.post("/sync-week/3")
+    assert resp.status_code == 500
+    assert "hunter2" not in resp.get_data(as_text=True)
+    assert "hunter2" in caplog.text

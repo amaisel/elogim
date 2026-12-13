@@ -161,6 +161,48 @@ def _refuse_picks(pg, sent, status=400, error="Game is locked (past kickoff or c
     pg.route("**/api/pick", handle)
 
 
+@pytest.mark.parametrize("dragging", [False, True])
+def test_a_late_save_after_a_refusal_restores_the_pick_unless_dragging(page, slate, dragging):
+    """The 60% pick reached the server before kickoff. Hold its response
+    until the 80% edit has been refused and the card has rolled back."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    slider = _slider(page, game)
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            window.fetch = fetch;
+            const response = await fetch(...args);
+            await new Promise(resolve => { window.releaseSave = resolve; });
+            return response;
+        };
+    }""")
+    with page.expect_response("**/api/pick") as saved:
+        slider.fill("60")
+    assert saved.value.ok
+    page.wait_for_function("!!window.releaseSave")
+    _refuse_picks(page, [])
+    slider.fill("80")
+    page.wait_for_selector("#toast.show.error")
+    assert slider.input_value() == "50"
+
+    if dragging:
+        slider.evaluate("""s => {
+            s.value = 90;
+            s.dispatchEvent(new Event('input', {bubbles: true}));
+        }""")
+    page.evaluate("window.releaseSave()")
+    page.wait_for_function("id => savedPicks.get(id).homeProb === 0.6", arg=game)
+    expected = "90" if dragging else "60"
+    assert slider.input_value() == expected
+    assert page.locator(f"#home-pct-{game}").inner_text() == expected + "%"
+    assert slider.get_attribute("aria-valuetext").endswith(expected + "%")
+    assert page.locator("#pick-progress-count").inner_text() == "1/3"
+    assert "locked" in page.locator("#toast").inner_text().lower()
+    page.reload()
+    assert slider.input_value() == "60"
+
+
 @pytest.mark.parametrize("saved_before", [True, False])
 def test_a_refused_pick_is_reported_once_and_put_back(page, slate, saved_before):
     """Kickoff passing mid-edit is a definite no. Keeping the edit owed would

@@ -660,11 +660,14 @@
         // and driven through tunnels mid-slate, so a pick is not "saved"
         // because the slider moved -- it is saved when the server says so.
         const pendingPicks = new Map();  // game id -> latest unconfirmed edit
+        // A drag can already be showing a new value before change queues it.
+        const editingPicks = new Set();
         // What the server holds for each game, so a rejected edit can be put
         // back. null is "no pick yet". Seeded from the page as rendered.
         const savedPicks = new Map();
         document.querySelectorAll('.prob-slider-row[id^="slider-row-"] input[type=range]').forEach(function (slider) {
             const gameId = Number(slider.id.slice('slider-'.length));
+            slider.addEventListener('input', () => editingPicks.add(gameId));
             const card = slider.closest('.game-card');
             savedPicks.set(gameId, {
                 homeProb: card && card.hasAttribute('data-unpicked') ? null : Number(slider.defaultValue) / 100,
@@ -727,6 +730,7 @@
 
         function submitProb(gameId) {
             const slider = document.getElementById('slider-' + gameId);
+            editingPicks.delete(gameId);
             clearTimeout(pendingPicks.get(gameId)?.timer);
             pendingPicks.set(gameId, {
                 homeProb: Number(slider.value) / 100,
@@ -742,9 +746,20 @@
             const slider = document.getElementById('slider-' + gameId);
             if (!saved || !slider) return;
             const unset = saved.homeProb === null;
-            slider.value = unset ? 50 : Math.round(saved.homeProb * 100);
-            updateSliderDisplay(gameId);
             const card = pickCard(gameId);
+            if (card) {
+                if (unset) card.setAttribute('data-unpicked', '1');
+                else card.removeAttribute('data-unpicked');
+                card.classList.remove('pick-unsaved');
+            }
+            refreshProgress();
+            if (editingPicks.has(gameId)) return;
+
+            slider.value = unset ? 50 : Math.round(saved.homeProb * 100);
+            // Update the percentages and the accessible label without
+            // firing change, which would submit the restored value.
+            slider.dispatchEvent(new Event('input'));
+            editingPicks.delete(gameId);
             if (unset) {
                 ['away-pct-', 'home-pct-'].forEach(function (prefix) {
                     const el = document.getElementById(prefix + gameId);
@@ -752,10 +767,7 @@
                 });
                 const label = document.getElementById('your-pick-' + gameId);
                 if (label) label.textContent = 'No pick yet';
-                if (card) card.setAttribute('data-unpicked', '1');
             }
-            if (card) card.classList.remove('pick-unsaved');
-            refreshProgress();
         }
 
         async function sendPick(gameId, attempt = 1) {
@@ -800,6 +812,9 @@
             const saved = savedPicks.get(gameId);
             if (ok && !stale && (!saved || saved.seq < pick.seq)) {
                 savedPicks.set(gameId, {homeProb: pick.homeProb, seq: pick.seq});
+                // A later edit was rejected before this response arrived.
+                // Correct its rollback without replacing the refusal toast.
+                if (!pendingPicks.has(gameId)) restoreSavedPick(gameId);
             }
 
             // Only the latest edit can be confirmed, retried or reported. A

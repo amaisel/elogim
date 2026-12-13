@@ -41,12 +41,19 @@ or hits exact scores is flagged and its backtest should be set aside.
 |---|---:|---:|---:|---:|
 | Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% |
 | N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% |
+| gpt-oss-120b, given Elo | 794.9 | 0.2086 | 0.6042 | 66.7% |
+| GPT-6.1 Terra, given Elo | 699.3 | 0.2136 | 0.6147 | 66.1% |
+| gpt-oss-120b, alone | 629.9 | 0.2172 | 0.6362 | 65.6% |
 
 The market leads Elo by 56 points, but the 95% interval runs from about -180
 to +300: one 13-week season is not enough games to separate two good
 forecasters by points alone. Calibration says more. Elo's 60-70% favourites
 won only 49% of the time, while the market's buckets sit within a few points
-of what it said. LLM runs will be added here.
+of what it said.
+
+No LLM run separates from Elo either: gpt-oss-120b given Elo is +119 points
+(95% interval -46 to +277), Terra given Elo +24 (-94 to +150), gpt-oss alone
+-46 (-462 to +341). Full output: `results/report.txt`.
 
 ## Running it
 

@@ -1,0 +1,65 @@
+model                             cond       games  538 pts   brier  logloss    acc  vs Elo (95% CI)
+llm:gpt-oss-120b                  with_elo     192    794.9  0.2086   0.6042  66.7%  +119.4 (-45.8, +277.1)
+market                            baseline     192    731.4  0.2119   0.6124  67.2%  +56.0 (-179.9, +299.1)
+llm:gpt-6.1-terra                 with_elo     192    699.3  0.2136   0.6147  66.1%  +23.8 (-93.8, +149.9)
+elo                               baseline     192    675.5  0.2148   0.6148  65.1%  
+llm:gpt-oss-120b                  alone        192    629.9  0.2172   0.6362  65.6%  -45.6 (-462.2, +341.4)
+
+Calibration, elo baseline (favourite's chance said vs won):
+  50%-60%   n=62   said 55%  won 61%
+  60%-70%   n=69   said 65%  won 49%
+  70%-80%   n=42   said 74%  won 83%
+  80%-90%   n=18   said 83%  won 94%
+  90%-100%  n=1    said 90%  won 100%
+  miss -39.8: ARI 18 at LAR 16 (said 81% home) 
+  miss -37.2: SEA 31 at WAS 33 (said 21% home) 
+  miss -33.6: TEN 26 at IND 20 (said 77% home) 
+  miss -28.4: ARI 26 at LAC 14 (said 73% home) 
+  miss -28.3: NO 24 at BAL 17 (said 73% home) 
+
+Calibration, market baseline (favourite's chance said vs won):
+  50%-60%   n=61   said 56%  won 57%
+  60%-70%   n=62   said 65%  won 66%
+  70%-80%   n=51   said 75%  won 74%
+  80%-90%   n=16   said 84%  won 81%
+  90%-100%  n=2    said 91%  won 100%
+  miss -45.6: ARI 18 at LAR 16 (said 84% home) 
+  miss -40.3: TB 24 at DAL 16 (said 81% home) 
+  miss -39.7: NYG 27 at HOU 21 (said 80% home) 
+  miss -37.4: BUF 24 at NE 26 (said 21% home) 
+  miss -36.9: ARI 26 at LAC 14 (said 79% home) 
+
+Calibration, llm:gpt-6.1-terra with_elo (favourite's chance said vs won):
+  50%-60%   n=62   said 56%  won 60%
+  60%-70%   n=77   said 65%  won 62%
+  70%-80%   n=38   said 75%  won 82%
+  80%-90%   n=15   said 85%  won 87%
+  miss -49.0: SEA 31 at WAS 33 (said 14% home) Washington is missing Jayden Daniels and several other key starters, outweighing Seattle’s injuries.
+  miss -40.6: ARI 18 at LAR 16 (said 81% home) The Elo model strongly favors the Rams, with the injury and rest differences roughly offsetting.
+  miss -34.3: TEN 26 at IND 20 (said 77% home) Equal rest and the reported injuries do not clearly justify adjusting the Elo estimate.
+  miss -34.3: BUF 24 at NE 26 (said 23% home) New England’s missing starting quarterback and key defenders, along with Buffalo’s extra rest, lower its chance from the Elo baseline.
+  miss -31.2: ARI 26 at LAC 14 (said 75% home) Arizona's multiple defensive back absences slightly strengthen the Chargers' 73% Elo baseline.
+
+Calibration, llm:gpt-oss-120b alone (favourite's chance said vs won):
+  50%-60%   n=67   said 56%  won 52%
+  60%-70%   n=82   said 65%  won 71%
+  70%-80%   n=32   said 76%  won 75%
+  80%-90%   n=10   said 84%  won 90%
+  90%-100%  n=1    said 99%  won 0%
+  miss -73.0: MIA 9 at BUF 26 (said 1% home) 
+  miss -47.2: BUF 24 at NE 26 (said 15% home) Patriots lack their starting quarterback and key defenders, while Bills are dominant and well-rested
+  miss -35.8: SEA 31 at WAS 33 (said 22% home) Washington lacks its starter QB and several key players, while Seattle is undefeated and healthy.
+  miss -35.8: HOU 34 at JAX 31 (said 78% home) JAX is 4‑1 with few key injuries, while HOU is 1‑4 and missing a starting RB and WR
+  miss -35.8: MIN 30 at GB 10 (said 78% home) Vikings lack a quarterback while Packers have fewer critical losses
+
+Calibration, llm:gpt-oss-120b with_elo (favourite's chance said vs won):
+  50%-60%   n=66   said 56%  won 55%
+  60%-70%   n=79   said 66%  won 67%
+  70%-80%   n=28   said 75%  won 86%
+  80%-90%   n=18   said 84%  won 83%
+  90%-100%  n=1    said 90%  won 100%
+  miss -49.0: ARI 18 at LAR 16 (said 86% home) LAR has slight edge with fewer key injuries and home-field advantage, raising the base 81%
+  miss -47.2: SEA 31 at WAS 33 (said 15% home) WAS missing starting QB and several key players, making them weaker than Elo suggests
+  miss -39.0: TEN 26 at IND 20 (said 80% home) Indians retain key players while Titans miss a starting safety and have more uncertain skill positions
+  miss -35.8: BUF 24 at NE 26 (said 22% home) NE missing its starting quarterback and key defenders lowers its Elo‑based win chance below the baseline 34%
+  miss -31.2: ARI 26 at LAC 14 (said 75% home) LAC injuries are minor while ARI loses a starting CB, safety, and a guard, slightly increasing LAC's advantage.

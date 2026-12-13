@@ -48,7 +48,7 @@ Elo. The write-up covers the setup, leakage controls, results and limits:
   alarm can fail loudly if ESPN data stops moving (it is paused for now,
   after it fired more often than it found real problems). The reasoning is in the
   workflow headers and [DEPLOY.md](DEPLOY.md).
-- **~430 tests** run against both SQLite and PostgreSQL, plus a Playwright
+- **~510 test cases** in the SQLite and PostgreSQL suite, plus a Playwright
   suite for the slider, save-and-retry and phone layout, and an opt-in
   contract test against the live ESPN endpoint.
 
@@ -79,6 +79,11 @@ agents themselves:
 
 ## Run locally
 
+From the checkout root, use Python 3.10 or newer (3.11 or newer for the
+tests). For local SQLite, leave `DATABASE_URL` unset in both your shell
+and the checkout's `.env`. The roster command also reads that file and
+resets the code if the name already exists.
+
 ```bash
 pip install -e .
 python -m elogim.backfill      # seed team ratings from history (downloads recent seasons)
@@ -89,8 +94,7 @@ python -m elogim.app
 Install it editable (`-e`), from the checkout: the backfill reads 538's
 historical game file from `og/data/`, which isn't packaged. Skip the backfill
 and every team starts at a flat 1500, so the model just picks the home team.
-The roster command creates a local player unless `.env` has `DATABASE_URL` (the
-Neon string). Open http://127.0.0.1:5050, sign in with that name and
+Open http://127.0.0.1:5050, sign in with that name and
 4-digit code, and click **Sync ESPN** to pull the season's results, the week in progress, and
 the next couple of weeks' schedules.
 
@@ -110,11 +114,15 @@ pip install -e ".[test]"
 pytest tests/
 ```
 
-That runs against SQLite. The app is deployed on PostgreSQL, so run it there
+That runs against SQLite. The slider display checks that use Node.js skip
+themselves if `node` isn't on your path.
+
+The app is deployed on PostgreSQL, so run it there
 too before shipping anything that touches the schema — a scratch database,
 never a real one, since the fixtures drop every table:
 
 ```bash
+pip install -e ".[postgres,test]"
 createdb elogim_test
 TEST_DATABASE_URL=postgresql://localhost/elogim_test pytest tests/
 ```
@@ -123,7 +131,7 @@ The pick slider, the save-and-retry, the sync button and the phone layout are
 only testable in a browser, so those live in `tests/e2e` and need Playwright:
 
 ```bash
-pip install .[e2e]
+pip install -e ".[test,e2e]"
 playwright install chromium
 pytest tests/e2e
 ```

@@ -628,14 +628,19 @@ def api_pick():
         if save_client is None:
             return jsonify({"error": "base needs client and seq"}), 400
         if base is not None:
-            tag_client, tag_seq = (base.get("client"), base.get("seq")) if isinstance(base, dict) else (0, 0)
-            well_formed = (tag_client is None and tag_seq is None) or (
-                isinstance(tag_client, str)
-                and 0 < len(tag_client) <= 64
-                and type(tag_seq) is int
-                and 0 <= tag_seq < 2**31
+            # Both keys, always: null and null for a pick saved without tags.
+            has_both = isinstance(base, dict) and "client" in base and "seq" in base
+            tag_client, tag_seq = (base["client"], base["seq"]) if has_both else (None, None)
+            well_formed = has_both and (
+                (tag_client is None and tag_seq is None)
+                or (
+                    isinstance(tag_client, str)
+                    and 0 < len(tag_client) <= 64
+                    and type(tag_seq) is int
+                    and 0 <= tag_seq < 2**31
+                )
             )
-            if not (isinstance(base, dict) and well_formed):
+            if not well_formed:
                 return jsonify({"error": "base must be null or a client and seq"}), 400
             base = (tag_client, tag_seq)
     user_id = g.user["id"]

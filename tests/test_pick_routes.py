@@ -319,6 +319,7 @@ def test_the_base_does_not_hold_back_the_pages_own_later_edits(client, db, game)
     "base",
     [
         {"client": "page-a"},                   # half a tag
+        {},                                     # no tag at all
         {"client": "page-a", "seq": "1"},
         {"client": 7, "seq": 1},
         "page-a",
@@ -385,3 +386,12 @@ def test_the_page_carries_the_stored_picks_base(client, db, game):
     assert rendered_base() is None
     _tagged(client, game, 0.7, 3)
     assert rendered_base() == {"client": "page-a", "seq": 3}
+
+
+def test_a_resent_edit_with_a_bad_probability_is_still_a_400(client, db, game):
+    _tagged(client, game, 0.7, 5)
+
+    resp = _tagged(client, game, 7.5, 5)
+
+    assert resp.status_code == 400
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.7)

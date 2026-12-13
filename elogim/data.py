@@ -936,6 +936,8 @@ def make_pick(
         raise ValueError("Game not found")
     if (save_client is None) != (save_seq is None):
         raise ValueError("save_client and save_seq go together")
+    if not 0.0 <= home_prob <= 1.0:
+        raise ValueError("home_prob must be between 0.0 and 1.0")
     if save_client is not None:
         # A retry of an edit that is already stored, or an older one from the
         # same page, changes nothing, so it is answered before the lock: the
@@ -946,8 +948,6 @@ def make_pick(
             return stored["seq"] == save_seq
     if is_game_locked(game):
         raise ValueError("Game is locked (past kickoff or completed)")
-    if not 0.0 <= home_prob <= 1.0:
-        raise ValueError("home_prob must be between 0.0 and 1.0")
     if get_user(db, user_id) is None:
         raise ValueError("User not found")
 

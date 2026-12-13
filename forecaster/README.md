@@ -35,20 +35,23 @@ or hits exact scores is flagged and its backtest should be set aside.
 
 ## Results so far
 
-192 scored games (one tie is not scored), weeks 1 to 13 of 2026.
+192 scored games (one tie is not scored), weeks 1 to 13 of 2026. Every
+run's picks are in `results/`, and `results/report.txt` has the full
+report, with calibration tables and each forecaster's worst misses.
 
 | Forecaster | 538 points | Brier | Log loss | Picked winner | vs Elo, 95% interval |
 |---|---:|---:|---:|---:|---|
 | gpt-oss-120b, given Elo's odds (`with_elo`) | 794.9 | 0.2086 | 0.6042 | 66.7% | +119.4 (-45.8 to +277.1) |
 | Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) |
+| GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) |
 | N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | |
 | gpt-oss-120b, facts only (`alone`) | 629.9 | 0.2172 | 0.6362 | 65.6% | -45.6 (-462.2 to +341.4) |
 
 What this does and doesn't show:
 
-- **Given Elo's odds, gpt-oss had the best total**, ahead of the market too,
-  and the best Brier score and log loss. But its interval against Elo
-  includes zero, so 192 games are not enough to call it a real improvement.
+- **Given Elo's odds, both LLMs finished ahead of Elo**, gpt-oss by 119
+  points and Terra by 24. Neither interval excludes zero, so 192 games are
+  not enough to call either a real improvement.
 - **On the facts alone, gpt-oss finished below both baselines**, with a
   noticeably worse log loss. Reading injury reports does not replace a
   rating model; it may help as an adjustment to one.
@@ -56,10 +59,11 @@ What this does and doesn't show:
   says more: Elo's 60-70% favourites won only 49% of the time, while the
   market's buckets sit within a few points of what it said.
 - **gpt-oss passed the leakage probe**: asked for 20 final scores with no
-  context, it claimed none (0 right winners, 0 exact scores).
+  context, it claimed none (0 right winners, 0 exact scores). Terra has
+  not been probed yet, so its row should be read with that caveat.
 
-The gpt-oss runs used Azure through the `llm` CLI (`-m oss`). Their per-game picks and replies are kept outside the
-repository for now; the commands below regenerate them. A local
+The LLM runs used Azure through the `llm` CLI (`-m oss`, `-m terra`), all
+on the snapshot whose hashes are in `data/MANIFEST.json`. A local
 Qwen3.5-4B run on Apple Silicon is next.
 
 ## Running it

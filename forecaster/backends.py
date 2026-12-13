@@ -1,6 +1,6 @@
 """Ways to ask a model for a pick. Each backend takes (system, prompt) and returns text.
 
-- llm:    Simon Willison's `llm` CLI, as set up on the Azure VM (e.g. -m oss).
+- llm:    Simon Willison's `llm` CLI (e.g. -m gpt-oss-120b).
 - mlx:    a local model on Apple Silicon through mlx-lm (e.g. the Qwen3.5-4B Elms uses).
 - openai: any OpenAI-compatible chat endpoint, such as `mlx_lm.server` on localhost.
 - fake:   a deterministic stand-in for tests.

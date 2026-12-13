@@ -42,7 +42,8 @@ def build_prompt(condition: str, g: Game, facts: str) -> str:
     return CONDITIONS[condition].format(facts=facts, home=g.home, elo=g.elo_prob)
 
 
-_NUM = re.compile(r'"?home_win_prob"?\s*[:=]\s*"?([0-9]*\.?[0-9]+)\s*(%?)')
+# The negative lookahead stops a garbled number like "0. nine" being read as 0.
+_NUM = re.compile(r'"?home_win_prob"?\s*[:=]\s*"?([0-9]*\.?[0-9]+)(?![0-9.])\s*(%?)')
 
 
 def parse(text: str) -> tuple[float | None, str]:

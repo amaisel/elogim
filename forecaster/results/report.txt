@@ -1,9 +1,9 @@
 model                             cond       games  538 pts   brier  logloss    acc  vs Elo (95% CI)
 llm:gpt-oss-120b                  with_elo     192    794.9  0.2086   0.6042  66.7%  +119.4 (-45.8, +277.1)
 market                            baseline     192    731.4  0.2119   0.6124  67.2%  +56.0 (-179.9, +299.1)
+llm:gpt-oss-120b                  alone        192    702.9  0.2134   0.6159  65.6%  +27.5 (-319.4, +380.6)  [1 unusable]
 llm:gpt-6.1-terra                 with_elo     192    699.3  0.2136   0.6147  66.1%  +23.8 (-93.8, +149.9)
 elo                               baseline     192    675.5  0.2148   0.6148  65.1%  
-llm:gpt-oss-120b                  alone        192    629.9  0.2172   0.6362  65.6%  -45.6 (-462.2, +341.4)
 
 Calibration, elo baseline (favourite's chance said vs won):
   50%-60%   n=62   said 55%  won 61%
@@ -41,16 +41,15 @@ Calibration, llm:gpt-6.1-terra with_elo (favourite's chance said vs won):
   miss -31.2: ARI 26 at LAC 14 (said 75% home) Arizona's multiple defensive back absences slightly strengthen the Chargers' 73% Elo baseline.
 
 Calibration, llm:gpt-oss-120b alone (favourite's chance said vs won):
-  50%-60%   n=67   said 56%  won 52%
+  50%-60%   n=68   said 56%  won 53%
   60%-70%   n=82   said 65%  won 71%
   70%-80%   n=32   said 76%  won 75%
   80%-90%   n=10   said 84%  won 90%
-  90%-100%  n=1    said 99%  won 0%
-  miss -73.0: MIA 9 at BUF 26 (said 1% home) 
   miss -47.2: BUF 24 at NE 26 (said 15% home) Patriots lack their starting quarterback and key defenders, while Bills are dominant and well-rested
   miss -35.8: SEA 31 at WAS 33 (said 22% home) Washington lacks its starter QB and several key players, while Seattle is undefeated and healthy.
   miss -35.8: HOU 34 at JAX 31 (said 78% home) JAX is 4‑1 with few key injuries, while HOU is 1‑4 and missing a starting RB and WR
   miss -35.8: MIN 30 at GB 10 (said 78% home) Vikings lack a quarterback while Packers have fewer critical losses
+  miss -35.8: WAS 20 at TEN 27 (said 22% home) Titans are 1‑10, missing several starters, while Commanders are .500 and healthier
 
 Calibration, llm:gpt-oss-120b with_elo (favourite's chance said vs won):
   50%-60%   n=66   said 56%  won 55%

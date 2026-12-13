@@ -95,7 +95,8 @@ def test_parse_reads_common_shapes(text, expected):
     assert prob == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("text", ["I think the home team", '{"home_win_prob": "likely"}', ""])
+@pytest.mark.parametrize("text", ["I think the home team", '{"home_win_prob": "likely"}', "",
+                                  '{"home_win_prob": 0. nine, "reason": "x"}'])
 def test_parse_returns_none_when_no_number(text):
     assert predict.parse(text)[0] is None
 

@@ -271,6 +271,7 @@
                                 id="slider-{{ game.id }}"
                                 style="--thumb-mix: {{ home_pct }}%;"
                                 data-away="{{ game.away_team }}" data-home="{{ game.home_team }}"
+                                data-base='{{ game.user_pick_base | tojson }}'
                                 aria-label="{{ game.away_team }} vs {{ game.home_team }} win probability"
                                 aria-valuetext="{{ game.away_team }} {{ 100 - home_pct }}%, {{ game.home_team }} {{ home_pct }}%"
                                 oninput="updateSliderDisplay({{ game.id }})"
@@ -664,6 +665,10 @@
         const editingPicks = new Set();
         // What the server holds for each game, so a rejected edit can be put
         // back. null is "no pick yet". Seeded from the page as rendered.
+        // `base` is the stored pick this page's edits are made against (which
+        // page edit wrote it, or null for none): the server refuses an edit
+        // whose base another device has replaced since, rather than let a
+        // choice made earlier land on top of a newer one.
         const savedPicks = new Map();
         document.querySelectorAll('.prob-slider-row[id^="slider-row-"] input[type=range]').forEach(function (slider) {
             const gameId = Number(slider.id.slice('slider-'.length));
@@ -671,7 +676,8 @@
             const card = slider.closest('.game-card');
             savedPicks.set(gameId, {
                 homeProb: card && card.hasAttribute('data-unpicked') ? null : Number(slider.defaultValue) / 100,
-                seq: 0
+                seq: 0,
+                base: JSON.parse(slider.dataset.base || 'null')
             });
         });
         // Every edit carries this page's id and a counter. The server keeps
@@ -781,13 +787,17 @@
             pick.sending = true;
             let ok = false, offline = false, rejected = false, stale = false;
             let message = 'Failed to save pick';
+            // What a refusal says the server holds now, when it says.
+            let serverPick;
+            const known = savedPicks.get(gameId);
             try {
                 const res = await fetch('/api/pick', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
                         game_id: gameId, home_prob: pick.homeProb,
-                        client: pageId, seq: pick.seq
+                        client: pageId, seq: pick.seq,
+                        base: known ? known.base : undefined
                     }),
                     keepalive: true
                 });
@@ -797,6 +807,7 @@
                     stale = !!data.stale;
                 } else {
                     message = data.error || message;
+                    if ('pick' in data) serverPick = data.pick;
                     // A 4xx is the server saying no to this pick (kickoff
                     // passed, signed out), and sending it again will not
                     // change that. A 5xx, a timeout or a rate limit might.
@@ -811,7 +822,9 @@
 
             const saved = savedPicks.get(gameId);
             if (ok && !stale && (!saved || saved.seq < pick.seq)) {
-                savedPicks.set(gameId, {homeProb: pick.homeProb, seq: pick.seq});
+                savedPicks.set(gameId, {
+                    homeProb: pick.homeProb, seq: pick.seq, base: saved ? saved.base : null
+                });
                 // A later edit was rejected before this response arrived.
                 // Correct its rollback without replacing the refusal toast.
                 if (!pendingPicks.has(gameId)) restoreSavedPick(gameId);
@@ -836,6 +849,16 @@
                 // Said once, then dropped: keeping it pending would hold off
                 // auto-refresh and repeat the same refusal on every hide.
                 pendingPicks.delete(gameId);
+                // Put back what the server holds now, which another device
+                // may have changed since this page loaded, and make later
+                // edits against it.
+                if (serverPick !== undefined) {
+                    savedPicks.set(gameId, {
+                        homeProb: serverPick ? serverPick.home_prob : null,
+                        seq: pick.seq,
+                        base: serverPick ? {client: serverPick.client, seq: serverPick.seq} : null
+                    });
+                }
                 restoreSavedPick(gameId);
                 showToast(message, true);
                 return;

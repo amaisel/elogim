@@ -405,3 +405,115 @@ def test_the_control_reaches_its_ends(page, slate, value, expected):
         slider.fill(value)
 
     assert page.locator(f"#home-pct-{game}").inner_text() == expected
+
+
+# -- Across devices, and across kickoff. Each edit says which stored pick it
+# was made against, so an edit owed from before another device's newer save
+# cannot land on top of it; and a save that already landed is not called
+# "locked" when its retry arrives after kickoff.
+
+def _lock(game_id):
+    """Kickoff passes. The slate fixture points elogim.data at its database."""
+    from datetime import datetime, timedelta, timezone
+
+    from elogim.data import get_db
+
+    conn = get_db()
+    conn.execute(
+        "UPDATE games SET kickoff = ? WHERE id = ?",
+        ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), game_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _stored_prob(game_id, name=ALEX):
+    from elogim.data import get_db
+
+    conn = get_db()
+    row = conn.execute(
+        "SELECT p.home_prob FROM picks p JOIN users u ON p.user_id = u.id "
+        "WHERE p.game_id = ? AND u.username = ?",
+        (game_id, name),
+    ).fetchone()
+    conn.close()
+    return row["home_prob"] if row else None
+
+
+def _toast_says(pg, words):
+    pg.wait_for_function(
+        """w => {
+            const t = document.getElementById('toast');
+            return !!t && t.classList.contains('show') && t.textContent.toLowerCase().includes(w);
+        }""",
+        arg=words,
+    )
+
+
+@pytest.mark.parametrize("then", ["still_open", "locked"])
+def test_an_owed_edit_cannot_replace_a_newer_pick_from_another_device(phone, page, slate, then):
+    """60% fails to save on the phone and stays owed. The player sets 30% on
+    the laptop. When the phone is put away it sends its owed 60%, which was
+    chosen first: the laptop's 30% must stand, and the phone must show it."""
+    sign_in(phone, slate)
+    game = slate.open_ids[0]
+    phone.route("**/api/pick", lambda route: route.abort())
+    _slider(phone, game).fill("60")
+    phone.wait_for_selector(".game-card.pick-unsaved")
+
+    sign_in(page, slate)
+    with page.expect_response("**/api/pick") as saved:
+        _slider(page, game).fill("30")
+    assert saved.value.ok
+    if then == "locked":
+        _lock(game)
+
+    phone.unroute("**/api/pick")
+    with phone.expect_response("**/api/pick") as late:
+        phone.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    assert late.value.status == (409 if then == "still_open" else 400)
+
+    _toast_says(phone, "another device" if then == "still_open" else "locked")
+    phone.wait_for_function("id => document.getElementById('slider-' + id).value === '30'", arg=game)
+    assert phone.locator(f"#home-pct-{game}").inner_text() == "30%"
+    assert phone.locator(".game-card.pick-unsaved").count() == 0
+    assert phone.evaluate("pendingPicks.size") == 0
+    assert _stored_prob(game) == pytest.approx(0.3)
+
+    if then == "still_open":
+        # And the phone's next edit is made against the laptop's pick, so it
+        # saves like any other.
+        with phone.expect_response("**/api/pick") as next_edit:
+            _slider(phone, game).fill("70")
+        assert next_edit.value.json() == {"ok": True}
+        assert _stored_prob(game) == pytest.approx(0.7)
+
+
+def test_a_save_whose_answer_was_lost_is_not_called_locked_after_kickoff(page, slate):
+    """60% reaches the server before kickoff, but both answers are lost on
+    the way back, so the page still owes it. Sent again after kickoff, it is
+    the pick that is stored: the page must say saved, not roll it back."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+
+    def deliver_then_drop(route):
+        route.fetch()   # the server stores the pick
+        route.abort()   # and the page never hears back
+
+    page.route("**/api/pick", deliver_then_drop)
+    slider = _slider(page, game)
+    slider.scroll_into_view_if_needed()
+    slider.fill("60")
+    page.wait_for_selector(".game-card.pick-unsaved")
+    assert _stored_prob(game) == pytest.approx(0.6)
+
+    _lock(game)
+    page.unroute("**/api/pick")
+    with page.expect_response("**/api/pick") as again:
+        page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    assert again.value.json() == {"ok": True}
+
+    _toast_says(page, "pick saved")
+    assert slider.input_value() == "60"
+    assert page.locator(".game-card.pick-unsaved").count() == 0
+    assert page.evaluate("pendingPicks.size") == 0

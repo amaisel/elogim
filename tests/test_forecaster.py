@@ -172,6 +172,14 @@ def test_repeat_paths_name_each_pass(tmp_path):
         predict.repeat_paths(out, 0)
 
 
+def test_run_rejects_zero_repeats_before_building_a_backend():
+    from forecaster.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["run", "--backend", "fake", "--model", "x", "--repeats", "0"])
+    assert exc.value.code == 2
+
+
 def test_average_runs_skips_blanks_but_keeps_all_blank_games_blank():
     runs = [
         {"w1a": {"prob": 0.6}, "w1b": {"prob": None}, "w2a": {"prob": None}},

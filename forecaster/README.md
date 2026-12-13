@@ -79,7 +79,7 @@ remember, how the games went.
   claimed none of them (0 right winners, 0 exact scores). Its published
   knowledge cutoff is June 2024, well before this season.
 - **Every result names its data.** `data/MANIFEST.json` holds the SHA-256 of
-  each downloaded file, and every run copies those hashes into its header.
+  each downloaded file, and every model run copies those hashes into its header.
 
 ## Results
 
@@ -196,7 +196,9 @@ which resumes on its own. `stability` scores each pass, gives the mean,
 standard deviation and range of their points, then averages the usable
 probabilities per game and compares that averaged pick with Elo using the
 same bootstrap as `report`. A game with no usable answer in any pass still
-scores as 50%.
+scores as 50%. Passes only differ when the backend samples: the `openai`
+backend asks for temperature 0 and `mlx` decodes greedily, so their passes
+would come out the same or nearly so.
 
 Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 `mlx-lm`), `openai` (any OpenAI-compatible server such as `mlx_lm.server`).

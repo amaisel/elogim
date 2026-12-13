@@ -63,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--json", action="store_true")
 
     a = ap.parse_args(argv)
+    if a.cmd == "run" and a.repeats < 1:
+        ap.error("--repeats must be at least 1")
 
     if a.cmd == "snapshot":
         from forecaster.snapshot import freeze

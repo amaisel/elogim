@@ -180,6 +180,15 @@ def test_run_rejects_zero_repeats_before_building_a_backend():
     assert exc.value.code == 2
 
 
+def test_stability_reports_a_missing_file_instead_of_crashing(tmp_path, capsys):
+    from forecaster.__main__ import main
+
+    code = main(["stability", str(tmp_path / "run.jsonl"), "--against", str(tmp_path / "elo.jsonl")])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "no such file" in err and "elo.jsonl" in err and "run.jsonl" in err
+
+
 def test_average_runs_skips_blanks_but_keeps_all_blank_games_blank():
     runs = [
         {"w1a": {"prob": 0.6}, "w1b": {"prob": None}, "w2a": {"prob": None}},

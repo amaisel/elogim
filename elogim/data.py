@@ -179,6 +179,8 @@ def _schema_statements() -> list[str]:
             game_id INTEGER NOT NULL REFERENCES games(id),
             picked_team TEXT NOT NULL REFERENCES teams(abbr),
             home_prob REAL NOT NULL DEFAULT 0.5,
+            save_client TEXT,
+            save_seq INTEGER,
             UNIQUE(user_id, game_id)
         )""",
         """CREATE TABLE IF NOT EXISTS settings (
@@ -243,6 +245,13 @@ ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         # the schema, and its unique index keeps holding.
         ("email", "TEXT"),
     ],
+    "picks": [
+        # Which page wrote the stored pick and that page's edit counter, so a
+        # delayed save or a retry from the same page cannot put an older edit
+        # back over a newer one. NULL for picks saved without them.
+        ("save_client", "TEXT"),
+        ("save_seq", "INTEGER"),
+    ],
 }
 
 # Columns present since the first release, which therefore need no in-place
@@ -253,6 +262,9 @@ ORIGINAL_COLUMNS: dict[str, set[str]] = {
         "home_score", "away_score", "completed",
     },
     "users": {"id", "username", "created_at"},
+    # home_prob and user_id predate this list; _migrate_sqlite still carries
+    # their own one-off upgrades.
+    "picks": {"id", "user_id", "game_id", "picked_team", "home_prob"},
 }
 
 
@@ -325,6 +337,12 @@ def _migrate_sqlite(db) -> None:
                     "INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (?, ?, ?, ?)",
                     (legacy_id, p["game_id"], p["picked_team"], p["home_prob"]),
                 )
+
+    # After the rebuild above, which recreates picks without these columns.
+    pick_cols = {row[1] for row in db.execute("PRAGMA table_info(picks)").fetchall()}
+    for col, defn in ADDED_COLUMNS["picks"]:
+        if col not in pick_cols:
+            db.execute(f"ALTER TABLE picks ADD COLUMN {col} {defn}")
 
     # Games completed before the elo_applied column existed have already had
     # their Elo applied — mark them so sync doesn't re-apply.
@@ -862,11 +880,26 @@ def is_game_locked(game) -> bool:
     return False
 
 
-def make_pick(db, user_id: int, game_id: int, home_prob: float) -> None:
+def make_pick(
+    db,
+    user_id: int,
+    game_id: int,
+    home_prob: float,
+    save_client: str | None = None,
+    save_seq: int | None = None,
+) -> bool:
     """Record a probabilistic pick for a game by a specific user.
 
     Args:
         home_prob: User's predicted probability that the home team wins (0.0-1.0).
+        save_client, save_seq: The page that sent this edit and its edit
+            counter. A save is skipped when the stored pick came from the same
+            page with the same or a later counter: that is a delayed request
+            or a retry arriving after a newer edit. Saves from another page,
+            or without these, always win, as before.
+
+    Returns:
+        False when the save was skipped as older than the stored pick.
     """
     game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
@@ -878,16 +911,32 @@ def make_pick(db, user_id: int, game_id: int, home_prob: float) -> None:
     if get_user(db, user_id) is None:
         raise ValueError("User not found")
 
+    if (save_client is None) != (save_seq is None):
+        raise ValueError("save_client and save_seq go together")
+
     picked_team = game["home_team"] if home_prob >= 0.5 else game["away_team"]
     db.execute(
-        """INSERT INTO picks (user_id, game_id, picked_team, home_prob)
-           VALUES (?, ?, ?, ?)
+        """INSERT INTO picks (user_id, game_id, picked_team, home_prob, save_client, save_seq)
+           VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT (user_id, game_id)
            DO UPDATE SET picked_team = excluded.picked_team,
-                         home_prob = excluded.home_prob""",
-        (user_id, game_id, picked_team, home_prob),
+                         home_prob = excluded.home_prob,
+                         save_client = excluded.save_client,
+                         save_seq = excluded.save_seq
+           WHERE picks.save_client IS NULL
+              OR excluded.save_client IS NULL
+              OR picks.save_client <> excluded.save_client
+              OR picks.save_seq < excluded.save_seq""",
+        (user_id, game_id, picked_team, home_prob, save_client, save_seq),
     )
+    stored = db.execute(
+        "SELECT save_client, save_seq FROM picks WHERE user_id = ? AND game_id = ?",
+        (user_id, game_id),
+    ).fetchone()
     db.commit()
+    return save_client is None or (
+        stored["save_client"] == save_client and stored["save_seq"] == save_seq
+    )
 
 
 def snapshot_pregame_line(db, game) -> None:

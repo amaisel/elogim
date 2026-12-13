@@ -75,6 +75,193 @@ def test_a_pick_survives_a_reload(page, slate):
     assert page.locator(f"#home-pct-{game}").inner_text() == "30%"
 
 
+def _edit_while_saving(page, game):
+    held = []
+    page.route("**/api/pick", lambda route: held.append(route), times=1)
+    with page.expect_request("**/api/pick"):
+        _slider(page, game).fill("60")
+    _slider(page, game).fill("80")
+    return held[0]
+
+
+@pytest.mark.parametrize("scenario", ["delayed", "dropped", "backgrounded"])
+def test_an_old_save_cannot_overwrite_a_newer_pick(phone, slate, scenario):
+    """Hold 60% on the wire while the player changes to 80% and moves on.
+    Both a late write and a retry used to put 60% back after the 80% saved."""
+    sign_in(phone, slate)
+    game, other = slate.open_ids[:2]
+    held = _edit_while_saving(phone, game)
+    if scenario == "backgrounded":
+        phone.evaluate("window.dispatchEvent(new Event('pagehide'))")
+
+    # The next game must save independently. Its debounce also gives the
+    # earlier edit time to come due while the first request is still held.
+    with phone.expect_response(
+        lambda r: r.url.endswith("/api/pick") and r.request.post_data_json["game_id"] == other
+    ):
+        _slider(phone, other).fill("25")
+
+    if scenario == "dropped":
+        # Nothing answers a dropped request. The 80% edit went out on its
+        # own, so there is no resend to wait for either.
+        held.abort()
+    else:
+        with phone.expect_response("**/api/pick"):
+            held.continue_()
+    phone.wait_for_function("document.querySelector('#pick-progress-count').textContent === '2/3'")
+    phone.reload()
+    assert _slider(phone, game).input_value() == "80"
+    assert _slider(phone, other).input_value() == "25"
+
+
+def test_an_old_success_cannot_confirm_a_failed_edit(page, slate):
+    """The first pick sticks but the player must know the new one didn't."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    # Registered first so the hold below still takes the 60% save, and every
+    # later request, the 80% edit included, is dropped from the start.
+    page.route("**/api/pick", lambda route: route.abort())
+    held = _edit_while_saving(page, game)
+    with page.expect_response(lambda r: r.request.post_data_json["home_prob"] == 0.6):
+        held.continue_()
+    page.wait_for_selector(".game-card.pick-unsaved")
+    assert page.locator("#pick-progress-count").inner_text() == "0/3"
+    assert _slider(page, game).input_value() == "80"
+    page.reload()
+    assert _slider(page, game).input_value() == "60"
+
+
+def test_hiding_the_page_sends_the_newest_edit_even_mid_save(phone, slate):
+    """A closing page gets one chance. Hiding it must send the newest edit at
+    once, even while an older save for the same game is still on the wire,
+    and that older save must not land on top of it afterwards."""
+    sign_in(phone, slate)
+    game = slate.open_ids[0]
+    held = _edit_while_saving(phone, game)
+
+    with phone.expect_response(
+        lambda r: r.url.endswith("/api/pick") and r.request.post_data_json["home_prob"] == 0.8
+    ) as newest:
+        phone.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    assert newest.value.ok
+
+    with phone.expect_response("**/api/pick") as late:
+        held.continue_()
+    assert late.value.json() == {"ok": True, "stale": True}
+
+    phone.reload()
+    assert _slider(phone, game).input_value() == "80"
+
+
+def _refuse_picks(pg, sent, status=400, error="Game is locked (past kickoff or completed)"):
+    def handle(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=status, content_type="application/json",
+                      body='{"error": "%s"}' % error)
+    pg.route("**/api/pick", handle)
+
+
+@pytest.mark.parametrize("dragging", [False, True])
+def test_a_late_save_after_a_refusal_restores_the_pick_unless_dragging(page, slate, dragging):
+    """The 60% pick reached the server before kickoff. Hold its response
+    until the 80% edit has been refused and the card has rolled back."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    slider = _slider(page, game)
+    page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            window.fetch = fetch;
+            const response = await fetch(...args);
+            await new Promise(resolve => { window.releaseSave = resolve; });
+            return response;
+        };
+    }""")
+    with page.expect_response("**/api/pick") as saved:
+        slider.fill("60")
+    assert saved.value.ok
+    page.wait_for_function("!!window.releaseSave")
+    _refuse_picks(page, [])
+    slider.fill("80")
+    page.wait_for_selector("#toast.show.error")
+    assert slider.input_value() == "50"
+
+    if dragging:
+        slider.evaluate("""s => {
+            s.value = 90;
+            s.dispatchEvent(new Event('input', {bubbles: true}));
+        }""")
+    page.evaluate("window.releaseSave()")
+    page.wait_for_function("id => savedPicks.get(id).homeProb === 0.6", arg=game)
+    expected = "90" if dragging else "60"
+    assert slider.input_value() == expected
+    assert page.locator(f"#home-pct-{game}").inner_text() == expected + "%"
+    assert slider.get_attribute("aria-valuetext").endswith(expected + "%")
+    assert page.locator("#pick-progress-count").inner_text() == "1/3"
+    assert "locked" in page.locator("#toast").inner_text().lower()
+    page.reload()
+    assert slider.input_value() == "60"
+
+
+@pytest.mark.parametrize("saved_before", [True, False])
+def test_a_refused_pick_is_reported_once_and_put_back(page, slate, saved_before):
+    """Kickoff passing mid-edit is a definite no. Keeping the edit owed would
+    hold off auto-refresh and repeat the same refusal on every hide, so the
+    card goes back to what the server holds and the error is said once."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    slider = _slider(page, game)
+    slider.scroll_into_view_if_needed()
+    if saved_before:
+        with page.expect_response("**/api/pick"):
+            slider.fill("30")
+        page.wait_for_function("pendingPicks.size === 0")
+    progress = page.locator("#pick-progress-count").inner_text()
+
+    sent = []
+    _refuse_picks(page, sent)
+    slider.fill("70")
+    page.wait_for_selector("#toast.show.error")
+    assert "locked" in page.locator("#toast").inner_text().lower()
+
+    assert page.evaluate("pendingPicks.size") == 0
+    assert page.locator(".game-card.pick-unsaved").count() == 0
+    assert page.locator("#pick-progress-count").inner_text() == progress
+    home = page.locator(f"#home-pct-{game}")
+    if saved_before:
+        assert slider.input_value() == "30"
+        assert home.inner_text() == "30%"
+    else:
+        assert slider.input_value() == "50"
+        assert "is-unset" in (home.get_attribute("class") or "")
+        assert page.locator(f".game-card[data-unpicked]:has(#slider-{game})").count() == 1
+
+    # Nothing is owed, so hiding the page sends nothing and says nothing.
+    page.evaluate(
+        """() => {
+            window.dispatchEvent(new Event('pagehide'));
+            document.dispatchEvent(new Event('visibilitychange'));
+        }"""
+    )
+    page.wait_for_timeout(500)
+    assert len(sent) == 1
+
+
+def test_a_server_error_is_not_taken_as_a_refusal(page, slate):
+    """A 5xx might clear up, so the edit stays owed and the card says so."""
+    sign_in(page, slate)
+    game = slate.open_ids[0]
+    sent = []
+    _refuse_picks(page, sent, status=503, error="Service Unavailable")
+    slider = _slider(page, game)
+    slider.scroll_into_view_if_needed()
+    slider.fill("70")
+    page.wait_for_selector(".game-card.pick-unsaved")
+
+    assert slider.input_value() == "70"
+    assert page.evaluate("pendingPicks.size") == 1
+
+
 def test_an_untouched_card_does_not_claim_a_coin_flip(page, slate):
     """A slider parked at 50 looks the same whether you called it a coin flip
     or never opened the card. Only one of those is a pick, so the placeholder

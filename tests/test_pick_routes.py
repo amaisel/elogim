@@ -171,3 +171,73 @@ def test_a_second_pick_replaces_the_first_rather_than_adding_one(client, db, gam
     rows = db.execute("SELECT home_prob FROM picks WHERE game_id = ?", (game,)).fetchall()
     assert len(rows) == 1
     assert rows[0]["home_prob"] == pytest.approx(0.2)
+
+
+# -- Ordering. The page tags every edit with its own id and a counter, so a
+# delayed save or a retry that reaches the server after a newer edit from the
+# same page is dropped rather than putting the old value back.
+
+def _tagged(client, game, home_prob, seq, page="page-a"):
+    return client.post(
+        "/api/pick",
+        json={"game_id": game, "home_prob": home_prob, "client": page, "seq": seq},
+    )
+
+
+def test_an_older_edit_from_the_same_page_cannot_overwrite_a_newer_one(client, db, game):
+    assert _tagged(client, game, 0.8, 2).get_json() == {"ok": True}
+
+    late = _tagged(client, game, 0.6, 1)
+
+    assert late.status_code == 200
+    assert late.get_json() == {"ok": True, "stale": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.8)
+
+
+def test_a_retry_of_the_stored_edit_is_a_quiet_success(client, db, game):
+    """The first copy got through but its answer was lost on the way back."""
+    _tagged(client, game, 0.8, 3)
+
+    again = _tagged(client, game, 0.8, 3)
+
+    assert again.status_code == 200
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.8)
+
+
+def test_newer_edits_from_the_same_page_still_save(client, db, game):
+    _tagged(client, game, 0.6, 1)
+    assert _tagged(client, game, 0.8, 2).get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_another_page_or_an_untagged_save_always_wins(client, db, game, tagged):
+    """Counters only order one page's own edits. A second tab, another
+    device, or a request with no tag at all is last-write-wins, as before."""
+    _tagged(client, game, 0.8, 50)
+
+    if tagged:
+        resp = _tagged(client, game, 0.3, 1, page="page-b")
+    else:
+        resp = client.post("/api/pick", json={"game_id": game, "home_prob": 0.3})
+
+    assert resp.get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.3)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"client": "page-a"},                   # no counter
+        {"seq": 1},                             # no page
+        {"client": "page-a", "seq": "1"},       # counter not a number
+        {"client": "page-a", "seq": -1},
+        {"client": "", "seq": 1},
+        {"client": "x" * 65, "seq": 1},
+    ],
+)
+def test_a_half_or_malformed_tag_is_a_400(client, db, game, extra):
+    resp = client.post("/api/pick", json={"game_id": game, "home_prob": 0.7, **extra})
+
+    assert resp.status_code == 400
+    assert _stored(db, game) is None

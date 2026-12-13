@@ -1,72 +1,179 @@
-# N4L forecaster: can an LLM beat Elo at N4L?
+# Can an LLM beat Elo at N4L?
 
-An offline backtest. Each 2026 regular-season game from weeks 1 to 13 gets a
-fact sheet built only from what was public before kickoff, a language model
-gives the home team's win probability, and the pick is scored with the same
-538 Brier points the league uses. The baselines are the app's own Elo model
-and the betting market.
+N4L scores every NFL pick with FiveThirtyEight's Brier points, and the app
+ships its own Elo model as the line to beat. This folder asks a narrow
+question: if a language model gets the same pre-game facts a fan would have,
+does it forecast better than that Elo model, and better than the betting
+market?
 
-Nothing here is imported by the web app or writes to its database.
+It is an offline backtest. Nothing here is imported by the web app or writes
+to its database.
 
-## What a model sees
+## Short answer
 
-Teams, home or neutral site, rest days, division game, roof, each team's
-record from **earlier weeks only**, and the final injury report for the week
-(Out, Doubtful, Questionable). It never sees the score, the betting line,
-weather readings or the actual starting quarterbacks: those are recorded
-after the game, so the snapshot drops them. `tests/test_forecaster.py` checks
-these guards.
+- **Given Elo's odds as a starting point, gpt-oss-120b scored 795 points
+  against Elo's 676**, about 0.6 points a game, and came out ahead in 93% of
+  bootstrap resamples. That is a promising sign, not a proven edge: the 95%
+  interval still includes zero.
+- **On the facts alone, no model reliably beat Elo.** gpt-oss-120b finished
+  28 points ahead, with an interval of about plus or minus 350 points.
+- **Nothing here is statistically significant at 192 games.** At the gap
+  gpt-oss showed, telling it apart from noise would take roughly 390 games,
+  about a season and a half.
 
-Two conditions:
+## How the backtest works
+
+**Games.** Every 2026 regular-season game from weeks 1 to 13: 193 games, of
+which 192 are scored (ties aren't scored, as in the app).
+
+**Inputs.** Each game gets a short fact sheet: the two teams, home or
+neutral site, rest days, division game, roof, each team's record from
+earlier weeks only, and the final injury report for that week (Out,
+Doubtful, Questionable, most important positions first).
+
+**Two conditions.**
 
 - `alone`: the fact sheet only.
-- `with_elo`: the fact sheet plus Elo's probability, to adjust where the
-  facts justify it.
+- `with_elo`: the fact sheet plus Elo's probability, with an instruction to
+  adjust it only where the facts justify it.
 
-A reply with no usable number scores as 50%, what a blank slider is worth,
-so skipping hard games can't help a model.
+The two prompts differ only by that Elo line, which a test checks.
 
-## Leakage
+**The model's answer** is JSON with a home win probability and one sentence
+of reasoning. A reply with no usable number is scored as 50%, which is what
+a blank slider is worth in N4L, so a model can't look better by skipping
+hard games.
 
-A model trained on text from after these games would just remember the
-results. `python -m forecaster probe` asks for the final scores of 20
-sampled games with no context; a model that names winners far above chance
-or hits exact scores is flagged and its backtest should be set aside.
+**Scoring.** Each pick earns the league's own points, `25 - 100 * (p - outcome)^2`:
+up to +25 for a confident right pick, down to -75 for a confident wrong one,
+and 0 for a coin flip. The report also gives the plain Brier score, log
+loss, how often the favourite won, and a calibration table.
 
-## Results so far
+**Baselines.**
 
-192 scored games (one tie is not scored), weeks 1 to 13 of 2026. Every
-run's picks are in `results/`, and `results/report.txt` has the full
-report, with calibration tables and each forecaster's worst misses.
+- **N4L Elo:** the app's own rating engine (`elogim/elo.py`), replayed from
+  538's history through the snapshot in kickoff order, so each game's line
+  uses only results that finished before it.
+- **Betting market:** the moneylines nflverse records for each game, turned
+  into a probability with the bookmaker's margin removed.
 
-| Forecaster | 538 points | Brier | Log loss | Picked winner | vs Elo, 95% interval |
-|---|---:|---:|---:|---:|---|
-| gpt-oss-120b, given Elo's odds (`with_elo`) | 794.9 | 0.2086 | 0.6042 | 66.7% | +119.4 (-45.8 to +277.1) |
-| Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) |
-| gpt-oss-120b, facts only (`alone`) | 702.9 | 0.2134 | 0.6159 | 65.6% | +27.5 (-319.4 to +380.6) |
-| GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) |
-| N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | |
+**Uncertainty.** Each comparison with Elo is paired by game: take the
+per-game point difference, resample the 192 games with replacement 2,000
+times, and read off the middle 95% of the totals.
 
-What this does and doesn't show:
+## Keeping it honest
 
-- **Given Elo's odds, both LLMs finished ahead of Elo**, gpt-oss by 119
-  points and Terra by 24. Neither interval excludes zero, so 192 games are
-  not enough to call either a real improvement.
-- **On the facts alone, gpt-oss finished between Elo and the market**, 28
-  points ahead of Elo with almost the same log loss, and an interval far
-  wider than either gap. One of its 192 replies had no usable number and
-  scored as 50%.
-- **The market leads Elo by 56 points**, also inside the noise. Calibration
-  says more: Elo's 60-70% favourites won only 49% of the time, while the
-  market's buckets sit within a few points of what it said.
-- **gpt-oss passed the leakage probe**: asked for 20 final scores with no
-  context, it claimed none (0 right winners, 0 exact scores). Terra has
-  not been probed yet, so its row should be read with that caveat.
+A backtest on a finished season is only fair if the model can't see, or
+remember, how the games went.
 
-The LLM runs went through the `llm` CLI (`--model gpt-oss-120b`,
-`--model gpt-6.1-terra`), all on the snapshot whose hashes are in
-`data/MANIFEST.json`. A local
-Qwen3.5-4B run on Apple Silicon is next.
+- **Nothing post-game reaches a prompt.** The snapshot drops the scores,
+  weather readings, the actual starting quarterbacks and the referee before
+  any prompt is built. Records count weeks before the game's week, so a
+  Thursday result never reaches a Sunday prompt. The betting line is also
+  kept out, so the market stays a separate benchmark.
+  `tests/test_forecaster.py` checks these guards.
+- **Elo can't peek either.** A test checks that the replay sets each game's
+  line before that game's result moves the ratings.
+- **Memory is tested directly.** `python -m forecaster probe` asks a model
+  for the final scores of 20 sampled games with no context. gpt-oss-120b
+  claimed none of them (0 right winners, 0 exact scores). Its published
+  knowledge cutoff is June 2024, well before this season.
+- **Every result names its data.** `data/MANIFEST.json` holds the SHA-256 of
+  each downloaded file, and every model run copies those hashes into its header.
+
+## Results
+
+| Forecaster | 538 points | Brier | Log loss | Picked winner | vs Elo, 95% interval | Ahead of Elo in resamples |
+|---|---:|---:|---:|---:|---|---:|
+| gpt-oss-120b, given Elo's odds (`with_elo`) | 794.9 | 0.2086 | 0.6042 | 66.7% | +119.4 (-45.8 to +277.1) | 93% |
+| Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) | 68% |
+| gpt-oss-120b, facts only (`alone`) | 702.9 | 0.2134 | 0.6159 | 65.6% | +27.5 (-319.4 to +380.6) | 57% |
+| GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) | 64% |
+| N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | | |
+
+192 scored games. One of gpt-oss's `alone` replies had no usable number and
+scored as 50%. Every run's picks are in `results/`, and `results/report.txt`
+has the full report, with calibration tables and each forecaster's worst
+misses.
+
+### How sure we are
+
+Not very. Every interval in the table includes zero, so none of these
+forecasters is shown to be better than Elo, and the market isn't either.
+The ordering is a result to retest, not a ranking.
+
+A few things point the same way, which is why the `with_elo` result is worth
+following up:
+
+- **gpt-oss with Elo is the steadiest gain.** It led Elo in both halves of
+  the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), and its interval is
+  much narrower than the `alone` run's, because it mostly makes small changes
+  to a decent line rather than starting from scratch.
+- **The `alone` result is not stable.** gpt-oss on facts only led Elo by 114
+  points in weeks 1 to 6 and trailed it by 86 in weeks 7 to 13. One guess,
+  not tested: Elo's early lines lean on last season's ratings, and the
+  injury report helps most while those are stale.
+- **Sample size is the binding limit.** From the spread of the per-game
+  differences, gpt-oss's `with_elo` gap would need about 390 games to clear
+  the usual 95% bar if it held at the same size. Terra's smaller gap would
+  need several thousand.
+
+### What the models did with Elo's number
+
+The two `with_elo` runs behaved differently.
+
+- **Terra mostly kept Elo's line.** Its median change was about 2
+  percentage points, and it moved 5 percentage points or more on 33 of 192
+  games.
+- **gpt-oss adjusted more.** Its median change was about 5 percentage
+  points, and it moved 5 or more on 89 games. Head to head, gpt-oss beat Terra by 96 points
+  (95% interval -15 to +207), so this is not a settled difference either.
+
+### Calibration and misses
+
+- **Elo's mid-range picks were off.** Teams Elo gave a 60 to 70% chance won
+  only 49% of the time (69 games). The market's buckets, and gpt-oss's
+  `with_elo` buckets, sit within a few points of what they said for most
+  ranges.
+- **The worst LLM misses share a pattern.** All three LLM runs have the
+  same two games among their five worst picks: Seattle at Washington and
+  Buffalo at New England, where the model marked down a team missing its
+  starting quarterback and that team won. Five misses per run are an
+  anecdote, not a finding, but they suggest where the injury reasoning
+  overreaches.
+
+## Limits
+
+- **192 games**, one season, weeks 1 to 13. See above.
+- **Two LLMs, one prompt.** Results could move with the prompt wording, the
+  sampling settings, or another run of the same model; each run here is a
+  single pass.
+- **Terra hasn't been through the leakage probe yet**, so its row should be
+  read with that caveat.
+- **The fact sheet is thin on purpose.** It has records and injuries but no
+  stats, depth charts or news. A model's own background knowledge of rosters
+  and coaches is older than the season (gpt-oss's stops in mid-2024).
+- **The market baseline is whatever line nflverse recorded** for each game.
+  It is a strong reference, but its timing relative to the injury report
+  isn't controlled here.
+- **Elo here is the app's model**, 538's classic Elo with no quarterback
+  adjustment, unlike 538's later version. Beating it is a lower bar than
+  beating 538's full model.
+
+## What's next
+
+- **Repeated runs.** Each row above is one pass, and a model with sampling
+  on can give a different number when asked again, so part of any gap could
+  be a lucky or unlucky draw. Five gpt-oss passes per condition
+  (`run --repeats 5`, scored with `stability`) will show how much a run's
+  score moves between passes and whether averaging the five answers per game
+  helps. This measures the model's stability. It doesn't add games, so it
+  can't fix the sample-size limit above.
+- **Probe Terra** for leakage, so its row stands on the same footing.
+- **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
+  won't settle the question on its own but narrows the intervals.
+- **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
+  see whether a small local model can do any of this.
 
 ## Running it
 
@@ -77,14 +184,32 @@ python -m forecaster baselines
 python -m forecaster probe --backend llm --model gpt-oss-120b
 python -m forecaster run --backend llm --model gpt-oss-120b --condition alone
 python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
-python -m forecaster report results/*.jsonl --misses 5
+python -m forecaster report forecaster/results/*.jsonl --misses 5
+
+# repeated runs: five passes per game, then the spread and the averaged pick
+python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --repeats 5
+python -m forecaster stability forecaster/results/llm_gpt-oss-120b-with_elo-r*.jsonl
 ```
+
+`--repeats N` writes one file per pass (`-r1.jsonl` to `-rN.jsonl`), each of
+which resumes on its own. `stability` scores each pass, gives the mean,
+standard deviation and range of their points, then averages the usable
+probabilities per game and compares that averaged pick with Elo using the
+same bootstrap as `report`. A game with no usable answer in any pass still
+scores as 50%. Passes only differ when the backend samples: the `openai`
+backend asks for temperature 0 and `mlx` decodes greedily, so their passes
+would come out the same or nearly so.
 
 Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 `mlx-lm`), `openai` (any OpenAI-compatible server such as `mlx_lm.server`).
-Runs are JSON Lines and resume where they stopped.
+Runs are JSON Lines and resume where they stopped. The LLM runs above went
+through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`).
 
-`data/MANIFEST.json` records the SHA-256 of each downloaded file, and every
-run copies those hashes into its header, so a result names the snapshot it
-used. The nflverse files themselves stay off the repository; see
-[NOTICE.md](../NOTICE.md).
+`report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
+`report --json` includes each comparison's share of resamples ahead of Elo.
+The size of each model's change from Elo's line was counted from the saved
+picks in `results/`.
+
+A fresh `snapshot` will record new hashes once nflverse adds later weeks,
+but the scored weeks reproduce the numbers above exactly. The nflverse files
+themselves stay off the repository; see [NOTICE.md](../NOTICE.md).

@@ -17,6 +17,16 @@ kickoff.
 </p>
 <p align="center"><sub>Screenshots use test data and made-up players.</sub></p>
 
+## Results: can an LLM beat Elo?
+
+A side experiment backtests language models against the app's own Elo model
+and the betting market on 192 games from 2026 weeks 1 to 13, scored with the
+league's 538 points. Given Elo's odds as a starting point, gpt-oss-120b
+scored 795 points to Elo's 676, but at 192 games that gap is not
+statistically significant, and on the facts alone no model reliably beat
+Elo. The write-up covers the setup, leakage controls, results and limits:
+[forecaster/README.md](forecaster/README.md).
+
 ## How it's built
 
 - **Flask on Render's free tier** (its native Python runtime) with a

@@ -137,6 +137,15 @@ def run(
     return out
 
 
+def repeat_paths(out: Path, repeats: int) -> list[Path]:
+    """The file for each pass: `out` itself for one pass, else out-r1.jsonl, out-r2.jsonl, ..."""
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1")
+    if repeats == 1:
+        return [out]
+    return [out.with_name(f"{out.stem}-r{i}{out.suffix}") for i in range(1, repeats + 1)]
+
+
 def baselines(out_dir: Path, games: list[Game] | None = None) -> list[Path]:
     """Write the Elo and market picks in the same format as a model run."""
     if games is None:

@@ -84,6 +84,42 @@ def bootstrap_vs(a: dict[str, dict], b: dict[str, dict], games: list[Game],
     }
 
 
+def average_runs(runs: list[dict[str, dict]]) -> dict[str, dict]:
+    """One pick per game: the mean of the usable probabilities across repeated runs.
+
+    A game with no usable reply in any run stays unusable, so it still scores
+    as 50% like any other blank pick.
+    """
+    ids = {gid for picks in runs for gid in picks}
+    out = {}
+    for gid in ids:
+        probs = [p["prob"] for picks in runs if (p := picks.get(gid)) and p.get("prob") is not None]
+        out[gid] = {"prob": sum(probs) / len(probs) if probs else None, "n": len(probs)}
+    return out
+
+
+def stability(runs: list[dict[str, dict]], against: dict[str, dict], games: list[Game]) -> dict:
+    """How much repeated runs of one model and condition move its score.
+
+    Each run is scored on its own; then the runs' probabilities are averaged
+    per game and that average is scored and compared with `against` (Elo)
+    using the same paired bootstrap as the single-run report.
+    """
+    per_run = [metrics(picks, games) for picks in runs]
+    points = [m["points_538"] for m in per_run]
+    mean = sum(points) / len(points)
+    sd = math.sqrt(sum((x - mean) ** 2 for x in points) / (len(points) - 1)) if len(points) > 1 else 0.0
+    averaged = average_runs(runs)
+    return {
+        "runs": per_run,
+        "points_mean": round(mean, 1),
+        "points_sd": round(sd, 1),
+        "points_range": (min(points), max(points)),
+        "averaged": metrics(averaged, games),
+        "averaged_vs": bootstrap_vs(averaged, against, games),
+    }
+
+
 def misses(picks: dict[str, dict], games: list[Game], k: int = 5) -> list[dict]:
     """The k picks that cost the most points."""
     rows = []

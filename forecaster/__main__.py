@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             p.add_argument("--condition", choices=list(predict.CONDITIONS), default="alone")
             p.add_argument("--limit", type=int)
+            p.add_argument("--repeats", type=int, default=1,
+                           help="ask every game this many times, one file per pass (-r1, -r2, ...)")
         else:
             p.add_argument("-n", type=int, default=20)
 
@@ -54,7 +56,15 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--misses", type=int, default=0)
     r.add_argument("--json", action="store_true")
 
+    st = sub.add_parser("stability", help="score repeated runs of one model and condition")
+    st.add_argument("paths", nargs="+")
+    st.add_argument("--weeks", default="1-13")
+    st.add_argument("--against", default=str(RESULTS / "baseline-elo.jsonl"))
+    st.add_argument("--json", action="store_true")
+
     a = ap.parse_args(argv)
+    if a.cmd == "run" and a.repeats < 1:
+        ap.error("--repeats must be at least 1")
 
     if a.cmd == "snapshot":
         from forecaster.snapshot import freeze
@@ -70,14 +80,19 @@ def main(argv: list[str] | None = None) -> int:
         be = backends.make(a.backend, a.model, base_url=a.base_url, reasoning_effort=a.reasoning_effort)
         if a.cmd == "run":
             out = Path(a.out) if a.out else RESULTS / f"{_slug(be.name)}-{a.condition}.jsonl"
-            predict.run(be, a.condition, out, games=_games(a.weeks), limit=a.limit)
-            print(out)
+            games = _games(a.weeks)
+            for path in predict.repeat_paths(out, a.repeats):
+                predict.run(be, a.condition, path, games=games, limit=a.limit)
+                print(path)
         else:
             out = Path(a.out) if a.out else RESULTS / f"probe-{_slug(be.name)}.json"
             result = probe.run(be, _games(a.weeks), n=a.n)
             probe.save(result, out)
             print({k: v for k, v in result.items() if k != "rows"})
         return 0
+
+    if a.cmd == "stability":
+        return _stability(a)
 
     games = _games(a.weeks)
     against = score.load_run(Path(a.against))[1] if Path(a.against).exists() else None
@@ -110,6 +125,31 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {c['range']:<9} n={c['n']:<4} said {c['said']:.0%}  won {c['won']:.0%}")
         for m in e.get("misses", []):
             print(f"  miss {m['points']:+.1f}: {m['score']} (said {m['prob']:.0%} home) {m['reason']}")
+    return 0
+
+
+def _stability(a: argparse.Namespace) -> int:
+    games = _games(a.weeks)
+    runs = [score.load_run(Path(p)) for p in a.paths]
+    labels = {(meta["model"], meta["condition"]) for meta, _ in runs}
+    if len(labels) != 1:
+        print(f"stability compares repeats of one model and condition, got {sorted(labels)}", file=sys.stderr)
+        return 2
+    model, condition = labels.pop()
+    result = score.stability([picks for _, picks in runs], score.load_run(Path(a.against))[1], games)
+    if a.json:
+        print(json.dumps({"model": model, "condition": condition, **result}, indent=2))
+        return 0
+    print(f"{model} {condition}: {len(runs)} runs")
+    for path, m in zip(a.paths, result["runs"]):
+        extra = f"  [{m['unusable']} unusable]" if m["unusable"] else ""
+        print(f"  {Path(path).name:<44}{m['points_538']:>8.1f} pts  brier {m['brier']:.4f}{extra}")
+    lo, hi = result["points_range"]
+    print(f"  per run: mean {result['points_mean']:.1f}, sd {result['points_sd']:.1f}, range {lo:.1f} to {hi:.1f}")
+    av, vs = result["averaged"], result["averaged_vs"]
+    print(f"  averaged probability: {av['points_538']:.1f} pts  brier {av['brier']:.4f}  log loss {av['log_loss']:.4f}"
+          f"  vs Elo {vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f}),"
+          f" ahead in {vs['share_better']:.0%} of resamples")
     return 0
 
 

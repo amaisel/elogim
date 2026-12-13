@@ -162,6 +162,49 @@ def test_calibration_folds_underdogs_onto_favourites(games):
     assert rows["50%-60%"]["n"] == 1
 
 
+def test_repeat_paths_name_each_pass(tmp_path):
+    out = tmp_path / "llm_gpt-oss-120b-alone.jsonl"
+    assert predict.repeat_paths(out, 1) == [out]
+    assert [p.name for p in predict.repeat_paths(out, 3)] == [
+        "llm_gpt-oss-120b-alone-r1.jsonl", "llm_gpt-oss-120b-alone-r2.jsonl", "llm_gpt-oss-120b-alone-r3.jsonl",
+    ]
+    with pytest.raises(ValueError):
+        predict.repeat_paths(out, 0)
+
+
+def test_run_rejects_zero_repeats_before_building_a_backend():
+    from forecaster.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["run", "--backend", "fake", "--model", "x", "--repeats", "0"])
+    assert exc.value.code == 2
+
+
+def test_average_runs_skips_blanks_but_keeps_all_blank_games_blank():
+    runs = [
+        {"w1a": {"prob": 0.6}, "w1b": {"prob": None}, "w2a": {"prob": None}},
+        {"w1a": {"prob": 0.8}, "w1b": {"prob": 0.4}, "w2a": {"prob": None}},
+    ]
+    avg = score.average_runs(runs)
+    assert avg["w1a"]["prob"] == pytest.approx(0.7)
+    assert avg["w1b"]["prob"] == pytest.approx(0.4)  # one blank reply doesn't drag it to 50%
+    assert avg["w2a"]["prob"] is None  # no usable reply in any run: still scored as a blank
+
+
+def test_stability_reports_spread_and_the_averaged_pick(games):
+    elo = {"w1a": {"prob": 0.5}, "w1b": {"prob": 0.5}, "w2a": {"prob": 0.5}}
+    runs = [
+        {"w1a": {"prob": 0.9}, "w1b": {"prob": 0.1}, "w2a": {"prob": 0.9}},
+        {"w1a": {"prob": 0.7}, "w1b": {"prob": 0.3}, "w2a": {"prob": 0.7}},
+    ]
+    result = score.stability(runs, elo, games)
+    points = [m["points_538"] for m in result["runs"]]
+    assert result["points_mean"] == pytest.approx(sum(points) / 2, abs=0.1)
+    assert result["points_sd"] > 0
+    assert result["averaged"]["points_538"] == pytest.approx(3 * (25 - 100 * 0.2 ** 2))
+    assert result["averaged_vs"]["diff"] == pytest.approx(result["averaged"]["points_538"])
+
+
 # ---------------------------------------------------------------- probe
 
 def test_probe_flags_a_model_that_knows_scores(games):

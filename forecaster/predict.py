@@ -1,0 +1,154 @@
+"""Ask a model for each game's home win probability and save the picks.
+
+Runs are JSON Lines: a header line with the run's settings, then one line
+per game. A run that stops partway can be resumed with the same output
+path; games already in the file are skipped.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from forecaster.backends import Backend
+from forecaster.context import fact_sheet, load_injuries
+from forecaster.games import Game, market_prob, replay, load_games
+from forecaster.snapshot import snapshot_hashes
+
+PROMPT_VERSION = 1
+LOW, HIGH = 0.01, 0.99
+
+SYSTEM = (
+    "You forecast NFL games. Give the probability that the HOME team wins, as a "
+    "number between 0 and 1, using only the facts given and what you knew before "
+    "this season. Reply with JSON only, no other text: "
+    '{"home_win_prob": <number>, "reason": "<one short sentence>"}'
+)
+
+CONDITIONS = {
+    "alone": "Facts:\n{facts}\n\nHome team: {home}. Probability that {home} wins?",
+    "with_elo": (
+        "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win. "
+        "Adjust it only where the facts above justify it.\n\n"
+        "Home team: {home}. Probability that {home} wins?"
+    ),
+}
+
+
+def build_prompt(condition: str, g: Game, facts: str) -> str:
+    return CONDITIONS[condition].format(facts=facts, home=g.home, elo=g.elo_prob)
+
+
+_NUM = re.compile(r'"?home_win_prob"?\s*[:=]\s*"?([0-9]*\.?[0-9]+)\s*(%?)')
+
+
+def parse(text: str) -> tuple[float | None, str]:
+    """Pull (probability, reason) out of a reply. Accepts 0.62, 62 or 62%."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    reason = ""
+    match = re.search(r"\{.*\}", text, flags=re.S)
+    if match:
+        try:
+            obj = json.loads(match.group(0))
+            reason = str(obj.get("reason", ""))[:300]
+            value = obj.get("home_win_prob")
+            if isinstance(value, str):
+                value = value.strip().rstrip("%")
+            prob = float(value)
+            return _clamp(prob / 100 if prob > 1 else prob), reason
+        except (ValueError, TypeError, AttributeError):
+            pass
+    m = _NUM.search(text)
+    if m:
+        prob = float(m.group(1))
+        return _clamp(prob / 100 if (m.group(2) or prob > 1) else prob), reason
+    return None, reason
+
+
+def _clamp(p: float) -> float | None:
+    if p != p or p < 0 or p > 1:  # NaN or out of range
+        return None
+    return min(max(p, LOW), HIGH)
+
+
+def _done(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    return {json.loads(line)["game_id"] for line in path.read_text().splitlines()[1:] if line.strip()}
+
+
+def run(
+    backend: Backend,
+    condition: str,
+    out: Path,
+    games: list[Game] | None = None,
+    limit: int | None = None,
+    retries: int = 1,
+    log=print,
+    all_games: list[Game] | None = None,
+    injuries: dict | None = None,
+) -> Path:
+    all_games = all_games if all_games is not None else replay(load_games())
+    injuries = injuries if injuries is not None else load_injuries()
+    if games is None:
+        games = [g for g in all_games if g.season == 2026 and g.game_type == "REG" and 1 <= g.week <= 13 and g.played]
+    if limit:
+        games = games[:limit]
+
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        header = {
+            "kind": "run", "model": backend.name, "condition": condition,
+            "prompt_version": PROMPT_VERSION, "system": SYSTEM,
+            "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "snapshot": snapshot_hashes(),
+        }
+        out.write_text(json.dumps(header) + "\n")
+    done = _done(out)
+
+    with open(out, "a") as f:
+        for i, g in enumerate(games, 1):
+            if g.game_id in done:
+                continue
+            prompt = build_prompt(condition, g, fact_sheet(g, all_games, injuries))
+            prob, reason, raw, error = None, "", "", ""
+            start = time.monotonic()
+            for _ in range(retries + 1):
+                try:
+                    raw = backend.complete(SYSTEM, prompt)
+                    prob, reason = parse(raw)
+                    error = ""
+                    if prob is not None:
+                        break
+                except Exception as exc:  # keep going; the failure is recorded
+                    error = str(exc)[:300]
+            row = {
+                "game_id": g.game_id, "prob": prob, "reason": reason,
+                "parse_ok": prob is not None, "error": error,
+                "latency_s": round(time.monotonic() - start, 2), "raw": raw[:1000],
+            }
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            log(f"[{i}/{len(games)}] {g.game_id} -> {prob}")
+    return out
+
+
+def baselines(out_dir: Path, games: list[Game] | None = None) -> list[Path]:
+    """Write the Elo and market picks in the same format as a model run."""
+    if games is None:
+        games = [g for g in replay(load_games())
+                 if g.season == 2026 and g.game_type == "REG" and 1 <= g.week <= 13 and g.played]
+    paths = []
+    for name, fn in (("elo", lambda g: g.elo_prob), ("market", market_prob)):
+        path = out_dir / f"baseline-{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps({"kind": "baseline", "model": name, "condition": "baseline"})]
+        for g in games:
+            p = fn(g)
+            lines.append(json.dumps({"game_id": g.game_id, "prob": p, "parse_ok": p is not None}))
+        path.write_text("\n".join(lines) + "\n")
+        paths.append(path)
+    return paths

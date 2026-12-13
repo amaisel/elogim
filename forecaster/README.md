@@ -1,0 +1,70 @@
+# N4L forecaster: can an LLM beat Elo at N4L?
+
+An offline backtest. Each 2026 regular-season game from weeks 1 to 13 gets a
+fact sheet built only from what was public before kickoff, a language model
+gives the home team's win probability, and the pick is scored with the same
+538 Brier points the league uses. The baselines are the app's own Elo model
+and the betting market.
+
+Nothing here is imported by the web app or writes to its database.
+
+## What a model sees
+
+Teams, home or neutral site, rest days, division game, roof, each team's
+record from **earlier weeks only**, and the final injury report for the week
+(Out, Doubtful, Questionable). It never sees the score, the betting line,
+weather readings or the actual starting quarterbacks: those are recorded
+after the game, so the snapshot drops them. `tests/test_forecaster.py` checks
+these guards.
+
+Two conditions:
+
+- `alone`: the fact sheet only.
+- `with_elo`: the fact sheet plus Elo's probability, to adjust where the
+  facts justify it.
+
+A reply with no usable number scores as 50%, what a blank slider is worth,
+so skipping hard games can't help a model.
+
+## Leakage
+
+A model trained on text from after these games would just remember the
+results. `python -m forecaster probe` asks for the final scores of 20
+sampled games with no context; a model that names winners far above chance
+or hits exact scores is flagged and its backtest should be set aside.
+
+## Results so far
+
+192 scored games (one tie is not scored). Picks are in `results/`.
+
+| Model | 538 points | Brier | Log loss | Picked winner |
+|---|---:|---:|---:|---:|
+| Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% |
+| N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% |
+
+The market leads Elo by 56 points, but the 95% interval runs from about -180
+to +300: one 13-week season is not enough games to separate two good
+forecasters by points alone. Calibration says more. Elo's 60-70% favourites
+won only 49% of the time, while the market's buckets sit within a few points
+of what it said. LLM runs will be added here.
+
+## Running it
+
+```bash
+pip install -e '.[test]'
+python -m forecaster snapshot            # download nflverse files into data/ (not committed)
+python -m forecaster baselines
+python -m forecaster probe --backend llm --model oss
+python -m forecaster run --backend llm --model oss --condition alone
+python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
+python -m forecaster report results/*.jsonl --misses 5
+```
+
+Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
+`mlx-lm`), `openai` (any OpenAI-compatible server such as `mlx_lm.server`).
+Runs are JSON Lines and resume where they stopped.
+
+`data/MANIFEST.json` records the SHA-256 of each downloaded file, and every
+run copies those hashes into its header, so a result names the snapshot it
+used. The nflverse files themselves stay off the repository; see
+[NOTICE.md](../NOTICE.md).

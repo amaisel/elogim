@@ -101,10 +101,12 @@ def test_an_old_save_cannot_overwrite_a_newer_pick(phone, slate, scenario):
     ):
         _slider(phone, other).fill("25")
 
-    with phone.expect_response("**/api/pick"):
-        if scenario == "dropped":
-            held.abort()
-        else:
+    if scenario == "dropped":
+        # Nothing answers a dropped request. The 80% edit went out on its
+        # own, so there is no resend to wait for either.
+        held.abort()
+    else:
+        with phone.expect_response("**/api/pick"):
             held.continue_()
     phone.wait_for_function("document.querySelector('#pick-progress-count').textContent === '2/3'")
     phone.reload()

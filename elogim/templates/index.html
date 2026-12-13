@@ -660,7 +660,22 @@
         // and driven through tunnels mid-slate, so a pick is not "saved"
         // because the slider moved -- it is saved when the server says so.
         const pendingPicks = new Map();  // game id -> latest unconfirmed edit
-        const savesInFlight = new Set(); // at most one write per game
+        // What the server holds for each game, so a rejected edit can be put
+        // back. null is "no pick yet". Seeded from the page as rendered.
+        const savedPicks = new Map();
+        document.querySelectorAll('.prob-slider-row[id^="slider-row-"] input[type=range]').forEach(function (slider) {
+            const gameId = Number(slider.id.slice('slider-'.length));
+            const card = slider.closest('.game-card');
+            savedPicks.set(gameId, {
+                homeProb: card && card.hasAttribute('data-unpicked') ? null : Number(slider.defaultValue) / 100,
+                seq: 0
+            });
+        });
+        // Every edit carries this page's id and a counter. The server keeps
+        // the highest counter it has stored per game, so a delayed save or a
+        // retry can never land after a newer edit and put the old value back.
+        const pageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        let editSeq = 0;
 
         function pickCard(gameId) {
             const row = document.getElementById('slider-row-' + gameId);
@@ -715,44 +730,81 @@
             clearTimeout(pendingPicks.get(gameId)?.timer);
             pendingPicks.set(gameId, {
                 homeProb: Number(slider.value) / 100,
+                seq: ++editSeq,
+                sending: false,
                 timer: setTimeout(() => sendPick(gameId), 300)
             });
         }
 
+        // Put a card back to what the server holds, after it refused an edit.
+        function restoreSavedPick(gameId) {
+            const saved = savedPicks.get(gameId);
+            const slider = document.getElementById('slider-' + gameId);
+            if (!saved || !slider) return;
+            const unset = saved.homeProb === null;
+            slider.value = unset ? 50 : Math.round(saved.homeProb * 100);
+            updateSliderDisplay(gameId);
+            const card = pickCard(gameId);
+            if (unset) {
+                ['away-pct-', 'home-pct-'].forEach(function (prefix) {
+                    const el = document.getElementById(prefix + gameId);
+                    if (el) el.classList.add('is-unset');
+                });
+                const label = document.getElementById('your-pick-' + gameId);
+                if (label) label.textContent = 'No pick yet';
+                if (card) card.setAttribute('data-unpicked', '1');
+            }
+            if (card) card.classList.remove('pick-unsaved');
+            refreshProgress();
+        }
+
         async function sendPick(gameId, attempt = 1) {
             const pick = pendingPicks.get(gameId);
+            if (!pick) return;
             clearTimeout(pick.timer);
             pick.timer = null;
-            // The last write to reach the database wins. Keep later edits
-            // queued behind this game's write while other games save freely.
-            if (savesInFlight.has(gameId)) return;
-            savesInFlight.add(gameId);
-            let ok = false, offline = false, message = 'Failed to save pick';
+            // This edit is already on the wire, and keepalive lets it outlive
+            // the page, so a second copy would add nothing.
+            if (pick.sending) return;
+            pick.sending = true;
+            let ok = false, offline = false, rejected = false, stale = false;
+            let message = 'Failed to save pick';
             try {
                 const res = await fetch('/api/pick', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({game_id: gameId, home_prob: pick.homeProb}),
+                    body: JSON.stringify({
+                        game_id: gameId, home_prob: pick.homeProb,
+                        client: pageId, seq: pick.seq
+                    }),
                     keepalive: true
                 });
                 ok = res.ok;
-                if (!ok) {
-                    const data = await res.json().catch(() => ({}));
+                const data = await res.json().catch(() => ({}));
+                if (ok) {
+                    stale = !!data.stale;
+                } else {
                     message = data.error || message;
+                    // A 4xx is the server saying no to this pick (kickoff
+                    // passed, signed out), and sending it again will not
+                    // change that. A 5xx, a timeout or a rate limit might.
+                    rejected = res.status >= 400 && res.status < 500 &&
+                        res.status !== 408 && res.status !== 429;
                 }
             } catch (e) {
                 offline = true;
                 message = 'Pick not saved \u2014 no connection';
             }
-            savesInFlight.delete(gameId);
+            pick.sending = false;
 
-            // Only the latest edit can be confirmed or retried. If its
-            // debounce already fired (or the phone hid), send it now.
-            const latest = pendingPicks.get(gameId);
-            if (latest !== pick) {
-                if (latest.timer === null) return sendPick(gameId);
-                return;
+            const saved = savedPicks.get(gameId);
+            if (ok && !stale && (!saved || saved.seq < pick.seq)) {
+                savedPicks.set(gameId, {homeProb: pick.homeProb, seq: pick.seq});
             }
+
+            // Only the latest edit can be confirmed, retried or reported. A
+            // newer one has its own request, or will once its debounce fires.
+            if (pendingPicks.get(gameId) !== pick) return;
 
             const card = pickCard(gameId);
             if (ok) {
@@ -765,6 +817,14 @@
                 showToast('Pick saved');
                 return;
             }
+            if (rejected) {
+                // Said once, then dropped: keeping it pending would hold off
+                // auto-refresh and repeat the same refusal on every hide.
+                pendingPicks.delete(gameId);
+                restoreSavedPick(gameId);
+                showToast(message, true);
+                return;
+            }
             // One quiet retry: a dropped request on a phone is usually the
             // network blinking, not a rejected pick.
             if (offline && attempt < 2) {
@@ -774,8 +834,10 @@
             showToast(message, true);
         }
 
-        // A backgrounded tab may never run its debounce. Flush through the
-        // same queue so hiding a page can't start a competing write.
+        // A backgrounded tab may never run its debounce, and a closing page
+        // gets no second chance: send the newest edit for every game now,
+        // even while an older save for it is still on the wire. The edit
+        // counter stops that older save from landing on top.
         function flushPendingPicks() {
             for (const gameId of pendingPicks.keys()) sendPick(gameId);
         }

@@ -111,3 +111,40 @@ def test_first_release_database_gains_every_column(tmp_path, monkeypatch):
         assert game["pregame_spread"] is None
     finally:
         db.close()
+
+
+@pytest.mark.skipif(bool(TEST_DATABASE_URL), reason="SQLite-specific migration path")
+def test_an_existing_picks_table_gains_the_save_order_columns(tmp_path, monkeypatch):
+    """Picks saved before the page sent an edit counter keep their values and
+    simply carry no counter, so the next save always replaces them."""
+    path = tmp_path / "picks-before-ordering.db"
+    monkeypatch.setattr(data, "DATABASE_URL", "")
+    monkeypatch.setattr(data, "DB_PATH", path)
+    init_db()
+    db = get_db()
+    db.execute("DROP TABLE picks")
+    db.execute(
+        """CREATE TABLE picks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            game_id INTEGER NOT NULL REFERENCES games(id),
+            picked_team TEXT NOT NULL REFERENCES teams(abbr),
+            home_prob REAL NOT NULL DEFAULT 0.5,
+            UNIQUE(user_id, game_id)
+        )"""
+    )
+    db.execute("INSERT INTO picks (user_id, game_id, picked_team, home_prob) VALUES (1, 1, 'KC', 0.7)")
+    db.commit()
+    db.close()
+
+    init_db()
+
+    db = get_db()
+    try:
+        present = {row[1] for row in db.execute("PRAGMA table_info(picks)")}
+        assert {"save_client", "save_seq"} <= present
+        row = db.execute("SELECT * FROM picks").fetchone()
+        assert row["home_prob"] == pytest.approx(0.7)
+        assert row["save_client"] is None and row["save_seq"] is None
+    finally:
+        db.close()

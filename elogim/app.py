@@ -605,9 +605,25 @@ def api_pick():
         home_prob = float(data["home_prob"])
     except (KeyError, TypeError, ValueError):
         return jsonify({"error": "game_id and home_prob are required"}), 400
+    # The page tags every edit with its own id and a counter, so the server
+    # can tell a delayed save or a retry from the newer edit it already has.
+    # Optional: a request without them simply overwrites, as it always did.
+    save_client = data.get("client")
+    save_seq = data.get("seq")
+    if save_client is not None or save_seq is not None:
+        if not (
+            isinstance(save_client, str)
+            and 0 < len(save_client) <= 64
+            and type(save_seq) is int
+            and 0 <= save_seq < 2**31
+        ):
+            return jsonify({"error": "client and seq must be sent together"}), 400
     try:
-        make_pick(g.db, g.user["id"], game_id, home_prob)
-        return jsonify({"ok": True})
+        if make_pick(g.db, g.user["id"], game_id, home_prob, save_client, save_seq):
+            return jsonify({"ok": True})
+        # A newer edit from the same page is already stored, so this one was
+        # dropped. Still a success for the player: nothing more is owed.
+        return jsonify({"ok": True, "stale": True})
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 

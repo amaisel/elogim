@@ -809,11 +809,18 @@ def get_week_games(
         pick = None
         if user_id is not None:
             pick = db.execute(
-                "SELECT picked_team, home_prob FROM picks WHERE game_id = ? AND user_id = ?",
+                "SELECT picked_team, home_prob, save_client, save_seq FROM picks "
+                "WHERE game_id = ? AND user_id = ?",
                 (g["id"], user_id),
             ).fetchone()
         g["user_pick"] = pick["picked_team"] if pick else None
         g["user_home_prob"] = pick["home_prob"] if pick else None
+        # Which edit wrote it. The page sends this back with its own edits,
+        # so the server can tell an edit made against this pick from one made
+        # before another device replaced it (see make_pick's `base`).
+        g["user_pick_base"] = (
+            {"client": pick["save_client"], "seq": pick["save_seq"]} if pick else None
+        )
 
         # Once a game is locked, everyone's picks are public
         if is_game_locked(row):
@@ -880,6 +887,22 @@ def is_game_locked(game) -> bool:
     return False
 
 
+# make_pick's default for `base`: no check, as for pages and callers that
+# predate it. Distinct from None, which is "the page saw no pick".
+UNCHECKED = object()
+
+
+def stored_pick(db, user_id: int, game_id: int) -> dict | None:
+    """The user's stored pick for a game and the page edit that wrote it."""
+    row = db.execute(
+        "SELECT home_prob, save_client, save_seq FROM picks WHERE user_id = ? AND game_id = ?",
+        (user_id, game_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return {"home_prob": row["home_prob"], "client": row["save_client"], "seq": row["save_seq"]}
+
+
 def make_pick(
     db,
     user_id: int,
@@ -887,6 +910,7 @@ def make_pick(
     home_prob: float,
     save_client: str | None = None,
     save_seq: int | None = None,
+    base=UNCHECKED,
 ) -> bool:
     """Record a probabilistic pick for a game by a specific user.
 
@@ -895,15 +919,31 @@ def make_pick(
         save_client, save_seq: The page that sent this edit and its edit
             counter. A save is skipped when the stored pick came from the same
             page with the same or a later counter: that is a delayed request
-            or a retry arriving after a newer edit. Saves from another page,
-            or without these, always win, as before.
+            or a retry arriving after a newer edit.
+        base: The stored pick the page made this edit against, as
+            (save_client, save_seq) -- either may be None for a pick saved
+            without tags -- or None when the page saw no pick. A save over a
+            pick from another page is skipped unless that pick is the base:
+            otherwise the edit was chosen before the stored one and would put
+            an older choice back. Left out, saves from another page always
+            win, as before.
 
     Returns:
-        False when the save was skipped as older than the stored pick.
+        False when the save was skipped. stored_pick() says what won.
     """
     game = db.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
     if not game:
         raise ValueError("Game not found")
+    if (save_client is None) != (save_seq is None):
+        raise ValueError("save_client and save_seq go together")
+    if save_client is not None:
+        # A retry of an edit that is already stored, or an older one from the
+        # same page, changes nothing, so it is answered before the lock: the
+        # save its first copy made before kickoff stands, and "locked" would
+        # tell the player it had not.
+        stored = stored_pick(db, user_id, game_id)
+        if stored and stored["client"] == save_client and stored["seq"] >= save_seq:
+            return stored["seq"] == save_seq
     if is_game_locked(game):
         raise ValueError("Game is locked (past kickoff or completed)")
     if not 0.0 <= home_prob <= 1.0:
@@ -911,8 +951,13 @@ def make_pick(
     if get_user(db, user_id) is None:
         raise ValueError("User not found")
 
-    if (save_client is None) != (save_seq is None):
-        raise ValueError("save_client and save_seq go together")
+    check_base = 0 if base is UNCHECKED else 1
+    if base is None or base is UNCHECKED:
+        # seq -1 matches no stored pick, tagged or not: a page that saw none
+        # cannot replace one that another page has saved since.
+        base_client, base_seq = None, -1
+    else:
+        base_client, base_seq = base
 
     picked_team = game["home_team"] if home_prob >= 0.5 else game["away_team"]
     db.execute(
@@ -923,11 +968,15 @@ def make_pick(
                          home_prob = excluded.home_prob,
                          save_client = excluded.save_client,
                          save_seq = excluded.save_seq
-           WHERE picks.save_client IS NULL
-              OR excluded.save_client IS NULL
-              OR picks.save_client <> excluded.save_client
-              OR picks.save_seq < excluded.save_seq""",
-        (user_id, game_id, picked_team, home_prob, save_client, save_seq),
+           WHERE excluded.save_client IS NULL
+              OR (picks.save_client = excluded.save_client
+                  AND picks.save_seq < excluded.save_seq)
+              OR ((picks.save_client IS NULL OR picks.save_client <> excluded.save_client)
+                  AND (? = 0
+                       OR (COALESCE(picks.save_client, '') = COALESCE(?, '')
+                           AND COALESCE(picks.save_seq, -2) = COALESCE(?, -2))))""",
+        (user_id, game_id, picked_team, home_prob, save_client, save_seq,
+         check_base, base_client, base_seq),
     )
     stored = db.execute(
         "SELECT save_client, save_seq FROM picks WHERE user_id = ? AND game_id = ?",

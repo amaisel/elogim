@@ -47,7 +47,9 @@ from elogim.data import (
     init_db,
     set_current_season_week,
     list_players,
+    UNCHECKED,
     make_pick,
+    stored_pick,
     set_setting,
     set_user_code,
     snapshot_elo,
@@ -618,14 +620,43 @@ def api_pick():
             and 0 <= save_seq < 2**31
         ):
             return jsonify({"error": "client and seq must be sent together"}), 400
+    # And the stored pick the edit was made against, so a save chosen before
+    # another page's newer one cannot replace it. Optional as well.
+    base = UNCHECKED
+    if "base" in data:
+        base = data["base"]
+        if save_client is None:
+            return jsonify({"error": "base needs client and seq"}), 400
+        if base is not None:
+            tag_client, tag_seq = (base.get("client"), base.get("seq")) if isinstance(base, dict) else (0, 0)
+            well_formed = (tag_client is None and tag_seq is None) or (
+                isinstance(tag_client, str)
+                and 0 < len(tag_client) <= 64
+                and type(tag_seq) is int
+                and 0 <= tag_seq < 2**31
+            )
+            if not (isinstance(base, dict) and well_formed):
+                return jsonify({"error": "base must be null or a client and seq"}), 400
+            base = (tag_client, tag_seq)
+    user_id = g.user["id"]
     try:
-        if make_pick(g.db, g.user["id"], game_id, home_prob, save_client, save_seq):
+        if make_pick(g.db, user_id, game_id, home_prob, save_client, save_seq, base):
             return jsonify({"ok": True})
+    except ValueError as e:
+        # With what is stored, so the page puts that back rather than what it
+        # held when it loaded: another device may have changed it since.
+        return jsonify({"error": str(e), "pick": stored_pick(g.db, user_id, game_id)}), 400
+    stored = stored_pick(g.db, user_id, game_id)
+    if stored and stored["client"] == save_client:
         # A newer edit from the same page is already stored, so this one was
         # dropped. Still a success for the player: nothing more is owed.
         return jsonify({"ok": True, "stale": True})
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
+    # Another page saved a pick this edit was not made against: it was chosen
+    # before that one, and putting it back would undo the newer choice.
+    return jsonify({
+        "error": "This pick was changed on another device or tab. Showing that one now.",
+        "pick": stored,
+    }), 409
 
 
 @app.route("/score", methods=["POST"])

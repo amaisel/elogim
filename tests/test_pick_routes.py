@@ -241,3 +241,147 @@ def test_a_half_or_malformed_tag_is_a_400(client, db, game, extra):
 
     assert resp.status_code == 400
     assert _stored(db, game) is None
+
+
+# -- Between pages. Counters only order one page's own edits, so each edit
+# also says which stored pick it was made against (`base`). A save made
+# against a pick that another page has since replaced is refused rather than
+# putting an older choice back, and the page is told what is stored now.
+
+def _based(client, game, home_prob, seq, base, page="page-a"):
+    return client.post(
+        "/api/pick",
+        json={"game_id": game, "home_prob": home_prob, "client": page, "seq": seq, "base": base},
+    )
+
+
+def _lock(db, game):
+    db.execute(
+        "UPDATE games SET kickoff = ? WHERE id = ?",
+        ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), game),
+    )
+    db.commit()
+
+
+def test_a_late_save_from_another_page_cannot_overwrite_a_newer_pick(client, db, game):
+    """The phone's save failed in a tunnel and stayed owed. The player set
+    30% on the laptop since. When the phone is put away it sends its owed
+    60%, which was chosen before the laptop's 30% and must not replace it."""
+    assert _based(client, game, 0.3, 1, None, page="laptop").get_json() == {"ok": True}
+
+    late = _based(client, game, 0.6, 4, None, page="phone")
+
+    assert late.status_code == 409
+    body = late.get_json()
+    assert body["pick"] == {"home_prob": pytest.approx(0.3), "client": "laptop", "seq": 1}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.3)
+
+
+def test_a_save_made_against_the_stored_pick_replaces_it(client, db, game):
+    """The ordinary case across devices: the phone saw the laptop's pick
+    (it was on the page when it loaded) and changed it."""
+    _based(client, game, 0.3, 1, None, page="laptop")
+
+    resp = _based(client, game, 0.6, 1, {"client": "laptop", "seq": 1}, page="phone")
+
+    assert resp.get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.6)
+
+
+def test_a_save_made_against_an_untagged_pick_replaces_it(client, db, game):
+    client.post("/api/pick", json={"game_id": game, "home_prob": 0.3})
+
+    resp = _based(client, game, 0.6, 1, {"client": None, "seq": None})
+
+    assert resp.get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.6)
+
+
+def test_a_page_that_saw_no_pick_cannot_replace_one_saved_elsewhere(client, db, game):
+    client.post("/api/pick", json={"game_id": game, "home_prob": 0.3})
+
+    resp = _based(client, game, 0.6, 1, None)
+
+    assert resp.status_code == 409
+    assert resp.get_json()["pick"]["home_prob"] == pytest.approx(0.3)
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.3)
+
+
+def test_the_base_does_not_hold_back_the_pages_own_later_edits(client, db, game):
+    """Once the page has saved, its own counter orders its edits, whatever
+    the page first saw."""
+    assert _based(client, game, 0.6, 1, None).get_json() == {"ok": True}
+    assert _based(client, game, 0.7, 2, None).get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        {"client": "page-a"},                   # half a tag
+        {"client": "page-a", "seq": "1"},
+        {"client": 7, "seq": 1},
+        "page-a",
+    ],
+)
+def test_a_malformed_base_is_a_400(client, db, game, base):
+    resp = _based(client, game, 0.7, 1, base)
+
+    assert resp.status_code == 400
+    assert _stored(db, game) is None
+
+
+def test_a_retry_of_a_saved_edit_after_kickoff_is_still_a_success(client, db, game):
+    """The 70% save reached the server before kickoff but its answer was
+    lost, so the page still owes it. Sent again after kickoff, it must not
+    come back as "locked": the pick it carries is the one that is stored."""
+    assert _tagged(client, game, 0.7, 5).get_json() == {"ok": True}
+    _lock(db, game)
+
+    again = _tagged(client, game, 0.7, 5)
+
+    assert again.status_code == 200
+    assert again.get_json() == {"ok": True}
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.7)
+
+
+def test_a_new_edit_after_kickoff_is_refused(client, db, game):
+    _tagged(client, game, 0.7, 5)
+    _lock(db, game)
+
+    resp = _tagged(client, game, 0.9, 6)
+
+    assert resp.status_code == 400
+    assert "locked" in resp.get_json()["error"].lower()
+    assert _stored(db, game)["home_prob"] == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize("saved_elsewhere", [True, False])
+def test_a_refusal_says_what_is_stored(client, db, game, saved_elsewhere):
+    """So the page puts back what the server holds, not what it held when
+    the page loaded, which another device may have changed since."""
+    if saved_elsewhere:
+        _tagged(client, game, 0.3, 1, page="laptop")
+    _lock(db, game)
+
+    resp = _tagged(client, game, 0.9, 2, page="phone")
+
+    assert resp.status_code == 400
+    expected = {"home_prob": pytest.approx(0.3), "client": "laptop", "seq": 1}
+    assert resp.get_json()["pick"] == (expected if saved_elsewhere else None)
+
+
+def test_the_page_carries_the_stored_picks_base(client, db, game):
+    """What the slider's edits are made against, as rendered."""
+    import json
+    import re
+
+    def rendered_base():
+        html = client.get("/").get_data(as_text=True)
+        m = re.search(r'id="slider-%d"[^>]*?data-base=\'([^\']*)\'' % game, html, re.S)
+        assert m, "no data-base on the slider"
+        return json.loads(m.group(1))
+
+    assert rendered_base() is None
+    _tagged(client, game, 0.7, 3)
+    assert rendered_base() == {"client": "page-a", "seq": 3}

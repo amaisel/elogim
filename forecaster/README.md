@@ -162,6 +162,13 @@ The two `with_elo` runs behaved differently.
 
 ## What's next
 
+- **Repeated runs.** Each row above is one pass, and a model with sampling
+  on can give a different number when asked again, so part of any gap could
+  be a lucky or unlucky draw. Five gpt-oss passes per condition
+  (`run --repeats 5`, scored with `stability`) will show how much a run's
+  score moves between passes and whether averaging the five answers per game
+  helps. This measures the model's stability. It doesn't add games, so it
+  can't fix the sample-size limit above.
 - **Probe Terra** for leakage, so its row stands on the same footing.
 - **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
   won't settle the question on its own but narrows the intervals.
@@ -177,8 +184,19 @@ python -m forecaster baselines
 python -m forecaster probe --backend llm --model gpt-oss-120b
 python -m forecaster run --backend llm --model gpt-oss-120b --condition alone
 python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
-python -m forecaster report results/*.jsonl --misses 5
+python -m forecaster report forecaster/results/*.jsonl --misses 5
+
+# repeated runs: five passes per game, then the spread and the averaged pick
+python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --repeats 5
+python -m forecaster stability forecaster/results/llm_gpt-oss-120b-with_elo-r*.jsonl
 ```
+
+`--repeats N` writes one file per pass (`-r1.jsonl` to `-rN.jsonl`), each of
+which resumes on its own. `stability` scores each pass, gives the mean,
+standard deviation and range of their points, then averages the usable
+probabilities per game and compares that averaged pick with Elo using the
+same bootstrap as `report`. A game with no usable answer in any pass still
+scores as 50%.
 
 Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 `mlx-lm`), `openai` (any OpenAI-compatible server such as `mlx_lm.server`).

@@ -1,0 +1,53 @@
+model                             cond       games  538 pts   brier  logloss    acc  vs Elo (95% CI)
+market                            baseline     192    731.4  0.2119   0.6124  67.2%  +56.0 (-179.9, +299.1)
+llm:gpt-6-luna                    with_elo     192    677.0  0.2147   0.6178  66.1%  +1.6 (-150.8, +159.5)
+elo                               baseline     192    675.5  0.2148   0.6148  65.1%  
+llm:gpt-6-luna                    alone        192    554.7  0.2211   0.6349  67.2%  -120.8 (-428.0, +196.0)
+
+Calibration, elo baseline (favourite's chance said vs won):
+  50%-60%   n=62   said 55%  won 61%
+  60%-70%   n=69   said 65%  won 49%
+  70%-80%   n=42   said 74%  won 83%
+  80%-90%   n=18   said 83%  won 94%
+  90%-100%  n=1    said 90%  won 100%
+  miss -39.8: ARI 18 at LAR 16 (said 81% home) 
+  miss -37.2: SEA 31 at WAS 33 (said 21% home) 
+  miss -33.6: TEN 26 at IND 20 (said 77% home) 
+  miss -28.4: ARI 26 at LAC 14 (said 73% home) 
+  miss -28.3: NO 24 at BAL 17 (said 73% home) 
+
+Calibration, market baseline (favourite's chance said vs won):
+  50%-60%   n=61   said 56%  won 57%
+  60%-70%   n=62   said 65%  won 66%
+  70%-80%   n=51   said 75%  won 74%
+  80%-90%   n=16   said 84%  won 81%
+  90%-100%  n=2    said 91%  won 100%
+  miss -45.6: ARI 18 at LAR 16 (said 84% home) 
+  miss -40.3: TB 24 at DAL 16 (said 81% home) 
+  miss -39.7: NYG 27 at HOU 21 (said 80% home) 
+  miss -37.4: BUF 24 at NE 26 (said 21% home) 
+  miss -36.9: ARI 26 at LAC 14 (said 79% home) 
+
+Calibration, llm:gpt-6-luna alone (favourite's chance said vs won):
+  50%-60%   n=84   said 56%  won 62%
+  60%-70%   n=63   said 65%  won 67%
+  70%-80%   n=30   said 75%  won 80%
+  80%-90%   n=13   said 83%  won 69%
+  90%-100%  n=2    said 90%  won 100%
+  miss -52.4: BUF 24 at NE 26 (said 12% home) New England’s home-field advantage is outweighed by Buffalo’s much stronger record and Drake Maye’s absence.
+  miss -45.6: PHI 7 at CHI 27 (said 16% home) Chicago’s home-field advantage is outweighed by Caleb Williams being out and Tyson Bagent being questionable, while Philadelphia remains the stronger team despite offensive injuries.
+  miss -42.2: SEA 31 at WAS 33 (said 18% home) Washington is winless and missing Jayden Daniels plus several starters, while Seattle is 2-0 despite playing on the road.
+  miss -42.2: WAS 20 at TEN 27 (said 18% home) Tennessee has home-field advantage, but its 1-10 record and multiple offensive-line absences make Washington the clear favorite.
+  miss -37.4: LAC 23 at BAL 20 (said 79% home) Baltimore has the better record, home-field advantage, and a healthier roster, while Los Angeles is winless.
+
+Calibration, llm:gpt-6-luna with_elo (favourite's chance said vs won):
+  50%-60%   n=58   said 55%  won 60%
+  60%-70%   n=82   said 66%  won 62%
+  70%-80%   n=33   said 75%  won 82%
+  80%-90%   n=18   said 84%  won 83%
+  90%-100%  n=1    said 90%  won 100%
+  miss -52.4: SEA 31 at WAS 33 (said 12% home) Washington’s starting quarterback and several other players are out, outweighing Seattle’s notable safety absences.
+  miss -43.9: ARI 18 at LAR 16 (said 83% home) Arizona’s absences and multiple questionable safeties slightly strengthen the Rams’ already-favored outlook, despite Los Angeles having two questionable defensive backs.
+  miss -39.0: BUF 24 at NE 26 (said 20% home) Drake Maye’s absence and New England’s additional defensive injuries lower its chances, while Buffalo also has three extra rest days.
+  miss -34.3: TB 24 at DAL 16 (said 77% home) Dallas starts favored by Elo, and Tampa Bay losing Baker Mayfield plus key defensive players outweighs Dallas’s listed absences.
+  miss -34.3: TEN 26 at IND 20 (said 77% home) The injury reports are mixed and do not justify a meaningful adjustment to the Elo estimate.

@@ -177,12 +177,17 @@ The two `with_elo` runs behaved differently.
 
 ## Running it
 
+Run these from the repository root. To score the saved picks, you only
+need the install, `snapshot` and `report` steps. For new forecasts, choose
+a backend below. Configure the `llm` CLI for the named model before using
+the `llm` examples.
+
 ```bash
 pip install -e '.[test]'
-python -m forecaster snapshot            # download nflverse files into data/ (not committed)
+python -m forecaster snapshot            # download CSVs into forecaster/data/ and update MANIFEST.json
 python -m forecaster baselines
-python -m forecaster probe --backend llm --model gpt-oss-120b
-python -m forecaster run --backend llm --model gpt-oss-120b --condition alone
+python -m forecaster probe --backend llm --model gpt-oss-120b --out forecaster/results/fresh-probe.json
+python -m forecaster run --backend llm --model gpt-oss-120b --condition alone --out forecaster/results/fresh-alone.jsonl
 python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
 python -m forecaster report forecaster/results/*.jsonl --misses 5
 
@@ -202,7 +207,9 @@ would come out the same or nearly so.
 
 Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 `mlx-lm`), `openai` (any OpenAI-compatible server such as `mlx_lm.server`).
-Runs are JSON Lines and resume where they stopped. The LLM runs above went
+Runs are JSON Lines and resume where they stopped. The `--out` examples
+give the probe and the `alone` run fresh files so the probe won't overwrite
+the saved result and the run won't skip every game. The LLM runs above went
 through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`).
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and

@@ -134,8 +134,8 @@ same 30-second request budget as the backfill, so raising it means lowering
 The free tier sleeps after ~15 idle minutes, which takes the in-process poller
 down with it. So **with no cron the practical result is: scores refresh
 whenever someone opens the site, and a missing upcoming slate is pulled on the
-first page load that notices it — but everything else waits for an admin to
-press Sync ESPN.**
+first page load that notices it, but everything else waits for a signed-in
+player to press Sync ESPN.**
 
 That is a legitimate way to run this — a button press about once a week, and
 nothing about picking or scoring breaks if you forget. Skip the rest of this
@@ -651,7 +651,7 @@ docker build -t elogim .
 docker run -d --name elogim \
   -p 8080:8080 \
   -v elogim_data:/data \
-  -e SECRET_KEY=<random hex> \
+  -e SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
   -e ELOGIM_ADMIN_USERS=yourname \
   --restart unless-stopped \
   elogim
@@ -675,8 +675,11 @@ deploy, use the roster CLI to create yourself:
 python -m elogim.roster "Alex" 1234
 ```
 
-1. Seed the team ratings: from a checkout installed with `pip install -e .`,
-   with `DATABASE_URL` pointed at your Neon database, run
+1. Seed the team ratings from a checkout. For Neon, install with
+   `pip install -e ".[postgres]"` and export `DATABASE_URL` in your shell
+   (backfill doesn't read `.env`). For SQLite, install with `pip install -e .`
+   and export `ELOGIM_DB` pointing at the mounted database file with
+   `DATABASE_URL` unset. Then run
    `python -m elogim.backfill`. It replays 538's history and the seasons
    since from nflverse. Without it every team starts at 1500 and the model
    picks the home team every time. (It reads `og/data/`, which the Docker

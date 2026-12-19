@@ -227,3 +227,140 @@ def test_probe_flags_a_model_that_knows_scores(games):
     assert probe.run(Fake(knows), played, n=3)["looks_contaminated"]
     unknown = probe.run(Fake(lambda s, p: '{"winner": "UNKNOWN"}'), played, n=3)
     assert not unknown["looks_contaminated"] and unknown["claimed"] == 0
+
+
+# ---------------------------------------------------------------- live picks
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from forecaster import live  # noqa: E402
+
+
+@pytest.fixture
+def slate():
+    # Week 3 kicks off 2026-09-13 13:00 Eastern = 17:00 UTC; one game is already over.
+    return replay([
+        game("w2a", 2, "SEA", "BUF", 20, 24),
+        game("w3a", 3, "NE", "BUF", gameday="2026-09-13", gametime="13:00"),
+        game("w3b", 3, "NYJ", "SEA", gameday="2026-09-13", gametime="16:25"),
+        game("w3c", 3, "BUF", "NE", 10, 3, gameday="2026-09-11", gametime="20:15"),
+    ])
+
+
+def _inj(*teams, week=3):
+    return {(t, week): [{"report_status": "Out", "full_name": f"{t} Player", "position": "QB",
+                         "report_primary_injury": "Knee"}] for t in teams}
+
+
+def _clock(when):
+    return lambda: when
+
+
+def test_kickoff_is_converted_from_eastern_time(slate):
+    assert live.kickoff_utc(slate[1]) == datetime(2026, 9, 13, 17, 0, tzinfo=timezone.utc)
+
+
+def test_live_asks_only_games_that_have_not_kicked_off(tmp_path, slate):
+    asked = []
+
+    def reply(system, prompt):
+        asked.append(prompt)
+        return '{"home_win_prob": 0.6, "reason": "r"}'
+
+    # 12:50 Eastern: the 13:00 game is inside the 15-minute margin, the 16:25 game is open.
+    now = datetime(2026, 9, 13, 16, 50, tzinfo=timezone.utc)
+    out = live.run(Fake(reply), "with_elo", week=3, out_dir=tmp_path, clock=_clock(now),
+                   all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"), log=lambda *_: None)
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert rows[0]["kind"] == "live"
+    assert [r["game_id"] for r in rows[1:]] == ["w3b"]
+    assert rows[1]["made_at"] == "2026-09-13T16:50:00+00:00"
+    assert rows[1]["kickoff_utc"] == "2026-09-13T20:25:00+00:00"
+    assert rows[1]["prompt"] == asked[0]  # the exact prompt is kept with the pick
+    assert "Elo rating model" in rows[1]["prompt"]
+
+
+def test_live_never_asks_a_game_twice(tmp_path, slate):
+    calls = []
+
+    def reply(system, prompt):
+        calls.append(prompt)
+        return '{"home_win_prob": 0.6, "reason": "r"}'
+
+    now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
+    kw = dict(week=3, out_dir=tmp_path, all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"),
+              log=lambda *_: None)
+    out = live.run(Fake(reply), "alone", clock=_clock(now), **kw)
+    live.run(Fake(reply), "alone", clock=_clock(now + timedelta(hours=2)), **kw)
+    assert len(calls) == 2
+    assert len(out.read_text().splitlines()) == 3
+
+
+def test_live_waits_for_both_injury_reports(tmp_path, slate):
+    now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
+    out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=_clock(now), all_games=slate,
+                   injuries=_inj("NE", "BUF"), log=lambda *_: None)
+    rows = [json.loads(line) for line in out.read_text().splitlines()[1:]]
+    assert [r["game_id"] for r in rows] == ["w3a"]  # NYJ at SEA has no reports yet
+
+
+def test_live_records_baselines_at_pick_time_once(tmp_path, slate):
+    now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
+    kw = dict(week=3, out_dir=tmp_path, all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"),
+              log=lambda *_: None)
+    live.run(Fake(), "alone", clock=_clock(now), **kw)
+    live.run(Fake(), "with_elo", clock=_clock(now), **kw)
+    meta, picks = score.load_run(tmp_path / "2026" / "baseline-market.jsonl")
+    assert meta["model"] == "market"
+    assert sorted(picks) == ["w3a", "w3b"]  # the second run didn't add duplicates
+    assert picks["w3a"]["prob"] == pytest.approx(market_prob(slate[1]))
+
+
+def test_current_week_is_the_next_one_with_a_game_to_play(slate):
+    assert live.current_week(slate, 2026, datetime(2026, 9, 12, tzinfo=timezone.utc)) == 3
+    assert live.current_week(slate, 2026, datetime(2026, 9, 14, tzinfo=timezone.utc)) is None
+
+
+def test_live_within_limits_picks_to_games_kicking_off_soon(tmp_path, slate):
+    # 09:00 Eastern on game day: only the 13:00 game is within 5 hours.
+    now = datetime(2026, 9, 13, 13, 0, tzinfo=timezone.utc)
+    out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=_clock(now), within=timedelta(hours=5),
+                   all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"), log=lambda *_: None)
+    assert [json.loads(line)["game_id"] for line in out.read_text().splitlines()[1:]] == ["w3a"]
+
+
+# ---------------------------------------------------------------- extra conditions
+
+def test_original_prompts_are_unchanged(games):
+    # The saved 2026 runs used these exact templates; new conditions must not alter them.
+    g = games[0]
+    g.elo_prob = 0.66
+    assert predict.build_prompt("alone", g, "FACTS") == (
+        "Facts:\nFACTS\n\nHome team: SEA. Probability that SEA wins?")
+    assert predict.build_prompt("with_elo", g, "FACTS") == (
+        "Facts:\nFACTS\n\nAn Elo rating model gives SEA a 66% chance to win. "
+        "Adjust it only where the facts above justify it.\n\nHome team: SEA. Probability that SEA wins?")
+
+
+def test_market_condition_shows_the_market_and_not_elo(games):
+    g = game("m", 1, "A", "B", home_moneyline=-300, away_moneyline=250, elo_prob=0.41)
+    prompt = predict.build_prompt("with_market", g, "FACTS")
+    assert f"{market_prob(g):.0%}" in prompt and "41%" not in prompt and "Elo" not in prompt
+    both = predict.build_prompt("with_elo_market", g, "FACTS")
+    assert "41%" in both and f"{market_prob(g):.0%}" in both
+    assert "market" not in predict.build_prompt("with_elo", g, "FACTS")
+
+
+def test_market_condition_refuses_a_game_without_a_line(games):
+    with pytest.raises(ValueError):
+        predict.build_prompt("with_market", game("m", 1, "A", "B", home_moneyline=None), "FACTS")
+
+
+def test_stats_sheet_uses_only_earlier_weeks(games):
+    g = games[2]  # week 2, SEA at BUF
+    plain = predict.facts_for("alone", g, games, {})
+    stats = predict.facts_for("stats", g, games, {})
+    assert "Season so far" not in plain
+    assert "Season so far, SEA: 13.0 points scored and 10.0 allowed per game; last 1: W 13-10 vs NE." in stats
+    assert "Season so far, BUF: 31.0 points scored and 7.0 allowed per game" in stats
+    assert "20-24" not in stats and "24-20" not in stats  # this game's own score

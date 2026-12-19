@@ -160,20 +160,60 @@ The two `with_elo` runs behaved differently.
   adjustment, unlike 538's later version. Beating it is a lower bar than
   beating 538's full model.
 
-## What's next
+## What's next: more games, and picks made before kickoff
 
-- **Repeated runs.** Each row above is one pass, and a model with sampling
-  on can give a different number when asked again, so part of any gap could
-  be a lucky or unlucky draw. Five gpt-oss passes per condition
-  (`run --repeats 5`, scored with `stability`) will show how much a run's
-  score moves between passes and whether averaging the five answers per game
-  helps. This measures the model's stability. It doesn't add games, so it
-  can't fix the sample-size limit above.
+The question can't be settled at 192 games, so the next phase adds games in
+two ways. Both are wired up; neither has model results yet.
+
+**Two more seasons.** The 2024 and 2025 regular seasons (543 scored games)
+both start after gpt-oss-120b's June 2024 knowledge cutoff, so they can be
+backtested with the same fact sheets and guards (`--season 2024 --weeks
+1-18`). With 2026 that is about 750 games, past the roughly 390 the
+`with_elo` gap needs. Any model with a later cutoff, Terra included, has to
+pass the memory probe on those seasons first.
+
+The baselines are already in `results/season-2024/` and `results/season-2025/`.
+The market beat Elo in both seasons, by 265 points in 2024 (95% interval -40
+to +597, 272 games) and by 313 in 2025 (+52 to +559, 271 games). So Elo is a
+beatable line and the market is the harder bar.
+
+**Live picks.** From 2026 week 15 on, `python -m forecaster live` asks a
+model only about games that haven't kicked off and keeps, with each pick, the
+time it was made, the kickoff time, the exact prompt, the snapshot hashes, and
+Elo's and the market's numbers at that moment. A pick made before the game
+can't come from memory, whatever the model's training date, and the market
+line is now timed like the pick. A game already picked is never asked again.
+Picks go to `results/live/2026/`, one file per model and condition, and
+`report` scores them like a backtest run. `scripts/forecaster_live.sh` runs
+this hourly from cron and pushes each batch to the `forecaster-picks` branch,
+so every pick has a public timestamp before kickoff.
+
+**What each piece of information is worth.** Four new conditions give the
+model one more thing on the same fact sheet, so comparing two runs on the
+same games measures that one thing:
+
+| Condition | Adds to the fact sheet | Compare with | Question it answers |
+|---|---|---|---|
+| `with_market` | the no-vig market probability | the market | Can a model improve on the line? |
+| `with_elo_market` | Elo and the market | `with_market` | Does Elo add anything once the market is known? |
+| `stats` | points for and against per game, last three results | `alone` | Does recent scoring help without an anchor? |
+| `stats_with_elo` | the stats, and Elo | `with_elo` | Do the stats add anything Elo lacks? |
+
+`alone` and `with_elo` are unchanged (a test pins their exact text), so the
+saved runs stay comparable. The stats only count earlier weeks. For the
+market conditions, the backtest's line is the one nflverse recorded, which
+may come after the injury report; live picks use the line at the moment of
+the pick.
+
+**Also still to do:**
+
+- **Week 14** for the 2026 models (`--weeks 1-14` resumes and asks only the
+  15 new games).
+- **Repeated runs.** Five gpt-oss passes per condition (`run --repeats 5`,
+  scored with `stability`) show how much a run's score moves between passes.
+  This measures stability; it doesn't add games.
 - **Probe Terra** for leakage, so its row stands on the same footing.
-- **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
-  won't settle the question on its own but narrows the intervals.
-- **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
-  see whether a small local model can do any of this.
+- **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend.
 
 ## Running it
 
@@ -190,6 +230,17 @@ python -m forecaster probe --backend llm --model gpt-oss-120b --out forecaster/r
 python -m forecaster run --backend llm --model gpt-oss-120b --condition alone --out forecaster/results/fresh-alone.jsonl
 python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
 python -m forecaster report forecaster/results/*.jsonl --misses 5
+
+# another season: same commands with --season (files go to results/season-<year>/)
+python -m forecaster baselines --season 2025 --weeks 1-18
+python -m forecaster probe --backend llm --model gpt-oss-120b --season 2025 --weeks 1-18
+python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --season 2025 --weeks 1-18
+python -m forecaster report --season 2025 --weeks 1-18 forecaster/results/season-2025/*.jsonl
+
+# live: games kicking off in the next 4 hours, then score what has finished
+python -m forecaster live --backend llm --model gpt-oss-120b --condition with_elo --refresh --within 4
+python -m forecaster report --weeks 15-18 --against forecaster/results/live/2026/baseline-elo.jsonl \
+  forecaster/results/live/2026/*.jsonl
 
 # repeated runs: five passes per game, then the spread and the averaged pick
 python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --repeats 5

@@ -13,7 +13,11 @@ under forecaster/data/:
   starting quarterbacks, the referee) are dropped here so no later step can
   leak them into a prompt by accident.
 - injuries_<season>.csv: the final weekly injury report (Out, Doubtful,
-  Questionable), which teams publish before the game.
+  Questionable), which teams publish before the game. One file per season
+  backtested (2024 to 2026 by default).
+
+Live picks (forecaster/live.py) re-freeze before each run, so the hashes a
+live row records name the data it was made from.
 """
 
 from __future__ import annotations
@@ -58,26 +62,32 @@ def _write(path: Path, rows: list[dict], columns: list[str]) -> None:
         writer.writerows(rows)
 
 
-def freeze(season: int = 2026, first_season: int = 2021) -> dict[str, int]:
+DEFAULT_SEASONS = (2024, 2025, 2026)
+
+
+def freeze(seasons: tuple[int, ...] = DEFAULT_SEASONS, first_season: int = 2021) -> dict[str, int]:
     """Download and write the snapshot. Returns row counts per file."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    last = max(seasons)
 
     games = [
         row for row in csv.DictReader(io.StringIO(_get(GAMES_URL)))
-        if first_season <= int(row["season"]) <= season
+        if first_season <= int(row["season"]) <= last
     ]
     _write(DATA_DIR / "games.csv", games, GAME_COLUMNS)
+    sources, rows = {"games.csv": GAMES_URL}, {"games.csv": len(games)}
 
-    injuries = [
-        row for row in csv.DictReader(io.StringIO(_get(INJURIES_URL.format(season=season))))
-        if row.get("report_status")
-    ]
-    _write(DATA_DIR / f"injuries_{season}.csv", injuries, INJURY_COLUMNS)
+    for season in sorted(seasons):
+        url = INJURIES_URL.format(season=season)
+        injuries = [row for row in csv.DictReader(io.StringIO(_get(url))) if row.get("report_status")]
+        name = f"injuries_{season}.csv"
+        _write(DATA_DIR / name, injuries, INJURY_COLUMNS)
+        sources[name], rows[name] = url, len(injuries)
 
     manifest = {
         "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "sources": {"games.csv": GAMES_URL, f"injuries_{season}.csv": INJURIES_URL.format(season=season)},
-        "rows": {"games.csv": len(games), f"injuries_{season}.csv": len(injuries)},
+        "sources": sources,
+        "rows": rows,
         "sha256": snapshot_hashes(),
     }
     (DATA_DIR / "MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")

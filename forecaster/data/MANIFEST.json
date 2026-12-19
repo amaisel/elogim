@@ -1,15 +1,21 @@
 {
-  "retrieved_at": "2026-12-13T07:25:35+00:00",
+  "retrieved_at": "2026-12-19T06:51:56+00:00",
   "sources": {
     "games.csv": "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv",
+    "injuries_2024.csv": "https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_2024.csv",
+    "injuries_2025.csv": "https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_2025.csv",
     "injuries_2026.csv": "https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_2026.csv"
   },
   "rows": {
     "games.csv": 1696,
-    "injuries_2026.csv": 1972
+    "injuries_2024.csv": 2829,
+    "injuries_2025.csv": 2785,
+    "injuries_2026.csv": 2003
   },
   "sha256": {
-    "games.csv": "3c8a39b24b1fefe8f581e6e80de6d76a04ba20c8255f2b9c6127223b6aac3250",
-    "injuries_2026.csv": "2eed0e3da92bb9aed990785f4a6fdf795539e0dce73dcbc8194d5f1f462b5e92"
+    "games.csv": "5f54a4a7d7ef6bda84542af0ffc7e9e51b72ae14eb9c0a77d201bc482d020178",
+    "injuries_2024.csv": "ed56066ae6786282229963b0d799a9875950cd5f94b9256c346245ddd97b0240",
+    "injuries_2025.csv": "728280a6930c6ae4b021b8de7a3ce06fd8f5eb30019a524fe0108fa237e31628",
+    "injuries_2026.csv": "76ceab124717ac512a8e95282c9e892797fde3f9514afbe8489d21409af145d3"
   }
 }

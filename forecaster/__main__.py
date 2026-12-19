@@ -1,4 +1,4 @@
-"""Command line: python -m forecaster <snapshot|baselines|run|probe|report>."""
+"""Command line: python -m forecaster <snapshot|baselines|run|probe|report|stability|live>."""
 
 from __future__ import annotations
 
@@ -8,16 +8,23 @@ import sys
 from pathlib import Path
 
 from forecaster import backends, predict, probe, score
+from forecaster.context import load_injuries
 from forecaster.games import replay, load_games
 
 RESULTS = Path(__file__).parent / "results"
+SEASON = 2026  # the original backtest; its files stay at the top of results/
 
 
-def _games(weeks: str) -> list:
+def _games(weeks: str, season: int = SEASON) -> list:
     lo, _, hi = weeks.partition("-")
     lo, hi = int(lo), int(hi or lo)
     return [g for g in replay(load_games())
-            if g.season == 2026 and g.game_type == "REG" and lo <= g.week <= hi and g.played]
+            if g.season == season and g.game_type == "REG" and lo <= g.week <= hi and g.played]
+
+
+def _results(season: int) -> Path:
+    """Where a season's backtest files go: results/ for 2026, results/season-<year>/ otherwise."""
+    return RESULTS if season == SEASON else RESULTS / f"season-{season}"
 
 
 def _slug(s: str) -> str:
@@ -28,10 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m forecaster")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("snapshot", help="re-download and freeze the nflverse inputs")
+    sn = sub.add_parser("snapshot", help="re-download and freeze the nflverse inputs")
+    sn.add_argument("--seasons", default="2024,2025,2026", help="injury reports to fetch, comma-separated")
 
     b = sub.add_parser("baselines", help="write Elo and market picks")
     b.add_argument("--weeks", default="1-13")
+    b.add_argument("--season", type=int, default=SEASON)
 
     for name in ("run", "probe"):
         p = sub.add_parser(name)
@@ -40,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--base-url")
         p.add_argument("--reasoning-effort")
         p.add_argument("--weeks", default="1-13")
+        p.add_argument("--season", type=int, default=SEASON)
         p.add_argument("--out")
         if name == "run":
             p.add_argument("--condition", choices=list(predict.CONDITIONS), default="alone")
@@ -52,41 +62,73 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("report", help="score saved runs")
     r.add_argument("paths", nargs="+")
     r.add_argument("--weeks", default="1-13")
-    r.add_argument("--against", default=str(RESULTS / "baseline-elo.jsonl"))
+    r.add_argument("--season", type=int, default=SEASON)
+    r.add_argument("--against", help="baseline to compare with (default: that season's Elo baseline)")
     r.add_argument("--misses", type=int, default=0)
     r.add_argument("--json", action="store_true")
 
     st = sub.add_parser("stability", help="score repeated runs of one model and condition")
     st.add_argument("paths", nargs="+")
     st.add_argument("--weeks", default="1-13")
-    st.add_argument("--against", default=str(RESULTS / "baseline-elo.jsonl"))
+    st.add_argument("--season", type=int, default=SEASON)
+    st.add_argument("--against", help="baseline to compare with (default: that season's Elo baseline)")
     st.add_argument("--json", action="store_true")
+
+    lv = sub.add_parser("live", help="pick upcoming games before kickoff (see forecaster/live.py)")
+    lv.add_argument("--backend", required=True, choices=["llm", "mlx", "openai", "fake"])
+    lv.add_argument("--model", required=True)
+    lv.add_argument("--base-url")
+    lv.add_argument("--reasoning-effort")
+    lv.add_argument("--condition", choices=list(predict.CONDITIONS), default="with_elo")
+    lv.add_argument("--season", type=int, default=SEASON)
+    lv.add_argument("--week", type=int, help="default: the next week with a game still to kick off")
+    lv.add_argument("--margin", type=int, default=15, help="minutes before kickoff to stop asking")
+    lv.add_argument("--within", type=float, help="only games kicking off in the next N hours")
+    lv.add_argument("--refresh", action="store_true", help="re-freeze the snapshot first")
+    lv.add_argument("--allow-missing-injuries", action="store_true")
 
     a = ap.parse_args(argv)
     if a.cmd == "run" and a.repeats < 1:
         ap.error("--repeats must be at least 1")
+    if getattr(a, "against", "unset") is None:
+        a.against = str(_results(a.season) / "baseline-elo.jsonl")
 
     if a.cmd == "snapshot":
         from forecaster.snapshot import freeze
-        print(freeze())
+        print(freeze(tuple(int(s) for s in a.seasons.split(","))))
         return 0
 
     if a.cmd == "baselines":
-        for path in predict.baselines(RESULTS, _games(a.weeks)):
+        for path in predict.baselines(_results(a.season), _games(a.weeks, a.season)):
             print(path)
+        return 0
+
+    if a.cmd == "live":
+        from datetime import timedelta
+
+        from forecaster import live
+        if a.refresh:
+            from forecaster.snapshot import freeze
+            print(freeze())
+        be = backends.make(a.backend, a.model, base_url=a.base_url, reasoning_effort=a.reasoning_effort)
+        print(live.run(be, a.condition, season=a.season, week=a.week,
+                       margin=timedelta(minutes=a.margin),
+                       within=None if a.within is None else timedelta(hours=a.within),
+                       require_injuries=not a.allow_missing_injuries))
         return 0
 
     if a.cmd in ("run", "probe"):
         be = backends.make(a.backend, a.model, base_url=a.base_url, reasoning_effort=a.reasoning_effort)
         if a.cmd == "run":
-            out = Path(a.out) if a.out else RESULTS / f"{_slug(be.name)}-{a.condition}.jsonl"
-            games = _games(a.weeks)
+            out = Path(a.out) if a.out else _results(a.season) / f"{_slug(be.name)}-{a.condition}.jsonl"
+            games = _games(a.weeks, a.season)
+            injuries = load_injuries(a.season)
             for path in predict.repeat_paths(out, a.repeats):
-                predict.run(be, a.condition, path, games=games, limit=a.limit)
+                predict.run(be, a.condition, path, games=games, limit=a.limit, injuries=injuries)
                 print(path)
         else:
-            out = Path(a.out) if a.out else RESULTS / f"probe-{_slug(be.name)}.json"
-            result = probe.run(be, _games(a.weeks), n=a.n)
+            out = Path(a.out) if a.out else _results(a.season) / f"probe-{_slug(be.name)}.json"
+            result = probe.run(be, _games(a.weeks, a.season), n=a.n)
             probe.save(result, out)
             print({k: v for k, v in result.items() if k != "rows"})
         return 0
@@ -94,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "stability":
         return _stability(a)
 
-    games = _games(a.weeks)
+    games = _games(a.weeks, a.season)
     against = score.load_run(Path(a.against))[1] if Path(a.against).exists() else None
     report = []
     for path in a.paths:
@@ -133,7 +175,7 @@ def _stability(a: argparse.Namespace) -> int:
     if missing:
         print(f"stability: no such file: {', '.join(missing)}", file=sys.stderr)
         return 2
-    games = _games(a.weeks)
+    games = _games(a.weeks, a.season)
     runs = [score.load_run(Path(p)) for p in a.paths]
     labels = {(meta["model"], meta["condition"]) for meta, _ in runs}
     if len(labels) != 1:

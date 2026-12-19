@@ -188,6 +188,23 @@ Picks go to `results/live/2026/`, one file per model and condition, and
 this hourly from cron and pushes each batch to the `forecaster-picks` branch,
 so every pick has a public timestamp before kickoff.
 
+**What each piece of information is worth.** Four new conditions give the
+model one more thing on the same fact sheet, so comparing two runs on the
+same games measures that one thing:
+
+| Condition | Adds to the fact sheet | Compare with | Question it answers |
+|---|---|---|---|
+| `with_market` | the no-vig market probability | the market | Can a model improve on the line? |
+| `with_elo_market` | Elo and the market | `with_market` | Does Elo add anything once the market is known? |
+| `stats` | points for and against per game, last three results | `alone` | Does recent scoring help without an anchor? |
+| `stats_with_elo` | the stats, and Elo | `with_elo` | Do the stats add anything Elo lacks? |
+
+`alone` and `with_elo` are unchanged (a test pins their exact text), so the
+saved runs stay comparable. The stats only count earlier weeks. For the
+market conditions, the backtest's line is the one nflverse recorded, which
+may come after the injury report; live picks use the line at the moment of
+the pick.
+
 **Also still to do:**
 
 - **Week 14** for the 2026 models (`--weeks 1-14` resumes and asks only the

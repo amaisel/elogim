@@ -14,7 +14,7 @@ set -euo pipefail
 
 git checkout -q -- forecaster/data/MANIFEST.json  # each run re-freezes it; only picks are committed
 
-MODELS="${MODELS:-llm:gpt-oss-120b:with_elo llm:gpt-oss-120b:alone llm:gpt-6.1-terra:with_elo}"
+MODELS="${MODELS:-llm:gpt-oss-120b:with_elo llm:gpt-oss-120b:with_market llm:gpt-oss-120b:alone llm:gpt-6.1-terra:with_elo}"
 BRANCH="${BRANCH:-forecaster-picks}"
 PY="${PY:-python}"
 

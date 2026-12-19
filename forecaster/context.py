@@ -4,6 +4,9 @@ What goes in: both teams, home or neutral site, rest days, division game,
 roof, each team's record from earlier weeks only, and the final injury
 report for that week (players listed Out, Doubtful or Questionable).
 
+The `stats` conditions add each team's scoring so far (points for and
+against per game, from earlier weeks only) and its last three results.
+
 What stays out: the score, the betting line, weather readings and the
 actual starting quarterbacks (those are recorded after the game; the
 snapshot drops them). Records count only weeks before this game's week, so
@@ -60,6 +63,30 @@ def records_before(games: list[Game], season: int, week: int) -> dict[str, tuple
     return {t: tuple(v) for t, v in rec.items()}
 
 
+def form_before(games: list[Game], season: int, week: int) -> dict[str, dict]:
+    """Points for/against and results, oldest first, from regular-season games in earlier weeks."""
+    form: dict[str, dict] = defaultdict(lambda: {"pf": 0, "pa": 0, "results": []})
+    for g in sorted(games, key=lambda g: (g.week, g.gameday, g.gametime)):
+        if g.season != season or g.game_type != "REG" or g.week >= week or not g.played:
+            continue
+        for side, other, scored, allowed in ((g.home, g.away, g.home_score, g.away_score),
+                                             (g.away, g.home, g.away_score, g.home_score)):
+            f = form[side]
+            f["pf"] += scored
+            f["pa"] += allowed
+            res = "W" if scored > allowed else "L" if scored < allowed else "T"
+            f["results"].append(f"{res} {scored}-{allowed} vs {other}")
+    return dict(form)
+
+
+def _form_line(abbr: str, f: dict | None) -> str:
+    if not f or not f["results"]:
+        return f"Season so far, {abbr}: no games yet."
+    n = len(f["results"])
+    return (f"Season so far, {abbr}: {f['pf'] / n:.1f} points scored and {f['pa'] / n:.1f} allowed per game; "
+            f"last {min(3, n)}: {', '.join(f['results'][-3:])}.")
+
+
 def _name(abbr: str) -> str:
     return NFL_TEAMS.get(abbr, {}).get("name", abbr)
 
@@ -79,7 +106,8 @@ def _injury_lines(rows: list[dict]) -> list[str]:
     return lines
 
 
-def fact_sheet(g: Game, all_games: list[Game], injuries: dict[tuple[str, int], list[dict]]) -> str:
+def fact_sheet(g: Game, all_games: list[Game], injuries: dict[tuple[str, int], list[dict]],
+               stats: bool = False) -> str:
     recs = records_before(all_games, g.season, g.week)
     site = "neutral site" if g.neutral else f"at {_name(g.home)}"
     lines = [
@@ -94,4 +122,7 @@ def fact_sheet(g: Game, all_games: list[Game], injuries: dict[tuple[str, int], l
         f"Final injury report, {g.home}:",
         *_injury_lines(injuries.get((g.home, g.week), [])),
     ]
+    if stats:
+        form = form_before(all_games, g.season, g.week)
+        lines += [_form_line(g.away, form.get(g.away)), _form_line(g.home, form.get(g.home))]
     return "\n".join(lines)

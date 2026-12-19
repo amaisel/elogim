@@ -28,18 +28,45 @@ SYSTEM = (
     '{"home_win_prob": <number>, "reason": "<one short sentence>"}'
 )
 
+_ASK = "Home team: {home}. Probability that {home} wins?"
+
+# Each condition adds one thing to the same fact sheet, so comparing two of
+# them measures what that thing is worth. `alone` and `with_elo` are the
+# original backtest's prompts and must not change.
 CONDITIONS = {
-    "alone": "Facts:\n{facts}\n\nHome team: {home}. Probability that {home} wins?",
+    "alone": "Facts:\n{facts}\n\n" + _ASK,
     "with_elo": (
         "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win. "
-        "Adjust it only where the facts above justify it.\n\n"
-        "Home team: {home}. Probability that {home} wins?"
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
+    ),
+    "with_market": (
+        "Facts:\n{facts}\n\nThe betting market gives {home} a {market:.0%} chance to win. "
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
+    ),
+    "with_elo_market": (
+        "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win, and the "
+        "betting market gives {home} a {market:.0%} chance. "
+        "Start from these and adjust only where the facts above justify it.\n\n" + _ASK
+    ),
+    "stats": "Facts:\n{facts}\n\n" + _ASK,  # fact sheet plus scoring and recent results
+    "stats_with_elo": (
+        "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win. "
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
     ),
 }
+STATS_CONDITIONS = {"stats", "stats_with_elo"}
+
+
+def facts_for(condition: str, g: Game, all_games: list[Game], injuries: dict) -> str:
+    return fact_sheet(g, all_games, injuries, stats=condition in STATS_CONDITIONS)
 
 
 def build_prompt(condition: str, g: Game, facts: str) -> str:
-    return CONDITIONS[condition].format(facts=facts, home=g.home, elo=g.elo_prob)
+    template = CONDITIONS[condition]
+    market = market_prob(g)
+    if "{market" in template and market is None:
+        raise ValueError(f"{g.game_id} has no market line for condition {condition}")
+    return template.format(facts=facts, home=g.home, elo=g.elo_prob, market=market or 0.0)
 
 
 # The negative lookahead stops a garbled number like "0. nine" being read as 0.
@@ -114,7 +141,7 @@ def run(
         for i, g in enumerate(games, 1):
             if g.game_id in done:
                 continue
-            prompt = build_prompt(condition, g, fact_sheet(g, all_games, injuries))
+            prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
             row = ask(backend, g, prompt, retries)
             f.write(json.dumps(row) + "\n")
             f.flush()

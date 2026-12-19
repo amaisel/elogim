@@ -327,3 +327,40 @@ def test_live_within_limits_picks_to_games_kicking_off_soon(tmp_path, slate):
     out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=_clock(now), within=timedelta(hours=5),
                    all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"), log=lambda *_: None)
     assert [json.loads(line)["game_id"] for line in out.read_text().splitlines()[1:]] == ["w3a"]
+
+
+# ---------------------------------------------------------------- extra conditions
+
+def test_original_prompts_are_unchanged(games):
+    # The saved 2026 runs used these exact templates; new conditions must not alter them.
+    g = games[0]
+    g.elo_prob = 0.66
+    assert predict.build_prompt("alone", g, "FACTS") == (
+        "Facts:\nFACTS\n\nHome team: SEA. Probability that SEA wins?")
+    assert predict.build_prompt("with_elo", g, "FACTS") == (
+        "Facts:\nFACTS\n\nAn Elo rating model gives SEA a 66% chance to win. "
+        "Adjust it only where the facts above justify it.\n\nHome team: SEA. Probability that SEA wins?")
+
+
+def test_market_condition_shows_the_market_and_not_elo(games):
+    g = game("m", 1, "A", "B", home_moneyline=-300, away_moneyline=250, elo_prob=0.41)
+    prompt = predict.build_prompt("with_market", g, "FACTS")
+    assert f"{market_prob(g):.0%}" in prompt and "41%" not in prompt and "Elo" not in prompt
+    both = predict.build_prompt("with_elo_market", g, "FACTS")
+    assert "41%" in both and f"{market_prob(g):.0%}" in both
+    assert "market" not in predict.build_prompt("with_elo", g, "FACTS")
+
+
+def test_market_condition_refuses_a_game_without_a_line(games):
+    with pytest.raises(ValueError):
+        predict.build_prompt("with_market", game("m", 1, "A", "B", home_moneyline=None), "FACTS")
+
+
+def test_stats_sheet_uses_only_earlier_weeks(games):
+    g = games[2]  # week 2, SEA at BUF
+    plain = predict.facts_for("alone", g, games, {})
+    stats = predict.facts_for("stats", g, games, {})
+    assert "Season so far" not in plain
+    assert "Season so far, SEA: 13.0 points scored and 10.0 allowed per game; last 1: W 13-10 vs NE." in stats
+    assert "Season so far, BUF: 31.0 points scored and 7.0 allowed per game" in stats
+    assert "20-24" not in stats and "24-20" not in stats  # this game's own score

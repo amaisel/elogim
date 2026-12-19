@@ -31,9 +31,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from forecaster.backends import Backend
-from forecaster.context import fact_sheet, load_injuries
+from forecaster.context import load_injuries
 from forecaster.games import Game, load_games, market_prob, replay
-from forecaster.predict import PROMPT_VERSION, SYSTEM, ask, build_prompt, done_ids
+from forecaster.predict import (
+    PROMPT_VERSION,
+    SYSTEM,
+    ask,
+    build_prompt,
+    done_ids,
+    facts_for,
+)
 from forecaster.snapshot import snapshot_hashes
 
 EASTERN = ZoneInfo("America/New_York")  # nflverse gametime is Eastern
@@ -138,7 +145,7 @@ def run(
         if kickoff_utc(g) - margin <= asked_at:  # a long run can reach kickoff
             log(f"skip {g.game_id}: too close to kickoff")
             continue
-        prompt = build_prompt(condition, g, fact_sheet(g, all_games, injuries))
+        prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
         row = ask(backend, g, prompt, retries)
         row.update({
             "week": g.week,

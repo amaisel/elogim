@@ -1,3 +1,11 @@
 {"kind": "live-baseline", "model": "elo", "condition": "baseline", "season": 2026}
 {"game_id": "2026_15_SEA_PHI", "prob": 0.1912790174212847, "parse_ok": true, "made_at": "2026-12-19T18:07:02+00:00", "kickoff_utc": "2026-12-19T22:00:00+00:00"}
 {"game_id": "2026_15_CHI_BUF", "prob": 0.5952640864102322, "parse_ok": true, "made_at": "2026-12-19T22:07:02+00:00", "kickoff_utc": "2026-12-20T01:20:00+00:00"}
+{"game_id": "2026_15_ATL_WAS", "prob": 0.6722789206752104, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_BAL_PIT", "prob": 0.7258535517591964, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_CIN_CAR", "prob": 0.4151152814039366, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_CLE_NYG", "prob": 0.5283761574430054, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_IND_TEN", "prob": 0.411989171581278, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_JAX_HOU", "prob": 0.40069069073903746, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_MIA_GB", "prob": 0.8224873739677865, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}
+{"game_id": "2026_15_NO_TB", "prob": 0.7048422037083855, "parse_ok": true, "made_at": "2026-12-20T14:07:01+00:00", "kickoff_utc": "2026-12-20T18:00:00+00:00"}

@@ -50,11 +50,13 @@ ever adopts a license, follow its attribution terms. Do not start committing
 a cached copy of `games.csv` without revisiting this section first.
 
 The offline backtest in `forecaster/` follows the same rule. `python -m
-forecaster snapshot` downloads `nfldata`'s `games.csv` and nflverse's 2026
-injury reports onto the operator's machine; `forecaster/data/*.csv` is
+forecaster snapshot` downloads `nfldata`'s `games.csv` and nflverse's 2024
+to 2026 injury reports onto the operator's machine; `forecaster/data/*.csv` is
 gitignored, and only a manifest of row counts and SHA-256 hashes is
 committed. The committed `forecaster/results/` files hold win probabilities
-and model replies keyed by game ID, not copies of either file.
+and model replies keyed by game ID, not copies of either file. The live picks
+in `forecaster/results/live/` also keep the exact prompt, which quotes the
+game's facts (records, rest days and each team's listed injuries).
 
 ## ESPN
 

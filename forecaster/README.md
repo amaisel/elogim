@@ -86,6 +86,9 @@ remember, how the games went.
   knowledge cutoff is June 2024, well before this season.
 - **Every result names its data.** `data/MANIFEST.json` holds the SHA-256 of
   each downloaded file, and every model run copies those hashes into its header.
+  One exception: week 14 of 2026 was added to the gpt-oss `alone` and
+  `with_elo` runs and the Terra run from a later snapshot, so those files'
+  headers cover weeks 1 to 13 only.
 
 ## Results
 
@@ -190,14 +193,15 @@ The `with_elo` runs behaved differently.
 
 ## Limits
 
-- **192 games**, one season, weeks 1 to 13. See above.
-- **Three LLMs, one prompt.** Results could move with the prompt wording or
+- **192 games** in the main table, from one season, weeks 1 to 13. The added
+  seasons below cover gpt-oss only, with one pass each.
+- **Three LLMs, and one prompt per condition.** Results could move with the prompt wording or
   the sampling settings. Only gpt-oss was repeated, so Terra's and Luna's
   rows are single draws.
 - **Terra and Luna haven't been through the leakage probe yet**, so their
   rows should be read with that caveat.
-- **The fact sheet is thin on purpose.** It has records and injuries but no
-  stats, depth charts or news. A model's own background knowledge of rosters
+- **The fact sheet is thin on purpose.** In the main table it has records and
+  injuries but no stats, depth charts or news. A model's own background knowledge of rosters
   and coaches is older than the season (gpt-oss's stops in mid-2024).
 - **The market baseline is whatever line nflverse recorded** for each game.
   It is a strong reference, but its timing relative to the injury report
@@ -252,7 +256,7 @@ earlier weeks. For the market conditions, the backtest's line is the one
 nflverse recorded, which may come after the injury report; live picks use
 the line at the moment of the pick.
 
-**Live picks.** From 2026 week 15 on, `python -m forecaster live` asks a
+**Live picks.** Starting with the Saturday games of 2026 week 15, `python -m forecaster live` asks a
 model only about games that haven't kicked off and keeps, with each pick, the
 time it was made, the kickoff time, the exact prompt, the snapshot hashes, and
 Elo's and the market's numbers at that moment. A pick made before the game

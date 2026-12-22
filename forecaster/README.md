@@ -11,21 +11,28 @@ to its database.
 
 ## Short answer
 
-- **Given Elo's odds as a starting point, gpt-oss-120b came out slightly
-  ahead of Elo, but not by enough to call it better.** Its first pass scored
-  795 points to Elo's 676, but it was the best of six. Five fresh passes
-  averaged 706 (range 622 to 770). Averaging their five answers per game
-  scored 722, 47 points ahead of Elo, with a 95% interval of -104 to +200,
-  so the true gap could be zero or below.
-- **On the facts alone, no model reliably beat Elo.** gpt-oss's five fresh
-  passes averaged 648 points, below Elo's 676 (averaging their answers per
-  game gave 685, 9 ahead), and GPT-6 Luna scored 555.
-- **Nothing here is statistically significant at 192 games.** If the
-  averaged gpt-oss gap is real and stays this size, about 2,200 games would
-  bring it level with the 95% bar, with only an even chance of clearing it,
-  and about 4,500 would give an 80% chance. A fair test can only use games
-  played after a model's training cutoff (mid-2024 for gpt-oss), and there
-  are about 820 such regular-season games once this season ends.
+Over 750 regular-season games, 2024 through week 14 of 2026
+([season by season](#whats-next-more-games-and-picks-made-before-kickoff)):
+
+- **Given Elo's odds as a starting point, gpt-oss-120b came out ahead of
+  Elo, but not by enough to call it better.** It scored 2,810 points to
+  Elo's 2,588, a lead of 222 with a 95% interval of -112 to +556, so the
+  true gap could be zero or below.
+- **That lead leans on one high draw.** The 2026 pass it includes was the
+  best of six. Using the average of the five fresh passes for weeks 1 to 13
+  instead cuts the lead to 150 (-173 to +483).
+- **On the facts alone, gpt-oss didn't beat Elo.** It finished 101 points
+  behind (-745 to +544).
+- **The betting market did beat Elo**, by 641 points (+160 to +1,135).
+
+The more detailed tests below, with three models and repeated passes, use the
+first 192 scored games of 2026. None of the LLM runs there is significantly
+better than Elo either. If the averaged gpt-oss gap on those games (+47,
+-104 to +200) is real and stays that size, about 2,200 games would bring it
+level with the 95% bar, with only an even chance of clearing it, and about
+4,500 would give an 80% chance. A fair test can only use games played after a
+model's training cutoff (mid-2024 for gpt-oss), and there are about 820 such
+regular-season games once this season ends.
 
 ## How the backtest works
 

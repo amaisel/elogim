@@ -11,33 +11,39 @@ to its database.
 
 ## Short answer
 
-Over 750 regular-season games, 2024 through week 14 of 2026
-([season by season](#whats-next-more-games-and-picks-made-before-kickoff)):
+Over 750 regular-season games, 2024 through week 14 of 2026, one pass
+per game ([season by season](#more-games-and-picks-made-before-kickoff)):
 
 - **Given Elo's odds as a starting point, gpt-oss-120b came out ahead of
   Elo, but not by enough to call it better.** It scored 2,810 points to
-  Elo's 2,588, a lead of 222 with a 95% interval of -112 to +556, so the
+  Elo's 2,588, a lead of 222 with a 95% interval of -112 to +555, so the
   true gap could be zero or below.
-- **That lead leans on one high draw.** The 2026 pass it includes was the
-  best of six. Using the average of the five fresh passes for weeks 1 to 13
-  instead cuts the lead to 150 (-173 to +483).
+- **That lead leans on one high draw.** For 2026 weeks 1 to 13 it uses
+  the first pass, the best of six. Averaging the five fresh passes' answers
+  for each of those games instead cuts the lead to 150 (-173 to +483). The
+  other games have one pass each, so luck there is unmeasured.
 - **On the facts alone, gpt-oss didn't beat Elo.** It finished 101 points
   behind (-745 to +544).
 - **The betting market did beat Elo**, by 641 points (+160 to +1,135).
 
-The more detailed tests below, with three models and repeated passes, use the
+Most of the detailed tests below, with three models and repeated passes, use the
 first 192 scored games of 2026. None of the LLM runs there is significantly
-better than Elo either. If the averaged gpt-oss gap on those games (+47,
--104 to +200) is real and stays that size, about 2,200 games would bring it
-level with the 95% bar, with only an even chance of clearing it, and about
-4,500 would give an 80% chance. A fair test can only use games played after a
+better than Elo either.
+
+Settling it would take thousands of games. If the 750-game lead is real and
+stays the same size per game, about 1,800 games would bring it level with
+the 95% bar, with only an even chance of clearing it, and about 3,700 would
+give an 80% chance. With the averaged 2026 answers those become about 3,800
+and 7,800. A fair test can only use games played after a
 model's training cutoff (mid-2024 for gpt-oss), and there are about 820 such
 regular-season games once this season ends.
 
 ## How the backtest works
 
-**Games.** Every 2026 regular-season game from weeks 1 to 13: 193 games, of
-which 192 are scored (ties aren't scored, as in the app).
+**Games.** The main results table uses every 2026 regular-season game from
+weeks 1 to 13: 193 games, of which 192 are scored (ties aren't scored, as in
+the app). The 750-game totals add the 2024 and 2025 seasons and week 14 of
+2026 ([below](#more-games-and-picks-made-before-kickoff)).
 
 **Inputs.** Each game gets a short fact sheet: the two teams, home or
 neutral site, rest days, division game, roof, each team's record from
@@ -71,7 +77,7 @@ loss, how often the favourite won, and a calibration table.
   into a probability with the bookmaker's margin removed.
 
 **Uncertainty.** Each comparison with Elo is paired by game: take the
-per-game point difference, resample the 192 games with replacement 2,000
+per-game point difference, resample the games with replacement 2,000
 times, and read off the middle 95% of the totals.
 
 ## Keeping it honest
@@ -141,8 +147,10 @@ fix the sample-size limit.
 
 ### How sure we are
 
-Not very. Every interval in the table includes zero, so none of these
-forecasters is shown to be better than Elo, and the market isn't either.
+Not very, on these 192 games. Every interval in the tables above includes
+zero, so none of these forecasters is shown to be better than Elo here, and
+the market isn't either. Over all 750 games the market is, and gpt-oss still
+isn't ([below](#more-games-and-picks-made-before-kickoff)).
 The ordering is a result to retest, not a ranking.
 
 A few things point the same way, which is why the `with_elo` result is worth
@@ -217,7 +225,7 @@ The `with_elo` runs behaved differently.
   adjustment, unlike 538's later version. Beating it is a lower bar than
   beating 538's full model.
 
-## What's next: more games, and picks made before kickoff
+## More games, and picks made before kickoff
 
 The main table can't settle the question at 192 games, so this phase adds
 games in two ways.
@@ -279,7 +287,7 @@ branch, so picks have a public timestamp before kickoff.
 
 - **Score the live picks** at season's end. Weeks 15 to 18 add about 60
   games, which narrows the intervals but won't settle the question: all three
-  seasons come to about 820 games, short of the 2,200 to 4,500 above.
+  seasons come to about 820 games, short of the thousands estimated above.
 - **Probe Terra and Luna** for leakage, so their rows stand on the same
   footing. They can use the 2024 and 2025 seasons only if their published
   cutoffs are also before September 2024.
@@ -337,6 +345,8 @@ through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.
+`report` takes one season at a time; the three-season totals pool the same
+saved picks, in kickoff order, through `bootstrap_vs` in `score.py`.
 The size of each model's change from Elo's line was counted from the saved
 picks in `results/`.
 

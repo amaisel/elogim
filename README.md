@@ -21,19 +21,21 @@ kickoff.
 
 Not measurably, so far. A side experiment backtests language models against
 the app's own Elo model and the betting market, scored with the league's 538
-points. Over 750 regular-season games from 2024 through week 14 of 2026:
+points. Over 750 regular-season games from 2024 through week 14 of 2026, one
+model pass per game:
 
 | Forecaster | 538 points | vs Elo, 95% interval |
 |---|---:|---|
 | Betting market | 3,229 | +641 (+160 to +1,135) |
-| gpt-oss-120b, given Elo's odds | 2,810 | +222 (-112 to +556) |
+| gpt-oss-120b, given Elo's odds | 2,810 | +222 (-112 to +555) |
 | Elo | 2,588 | |
 | gpt-oss-120b, facts only | 2,487 | -101 (-745 to +544) |
 
 The betting market beat Elo. gpt-oss-120b, given Elo's odds as a starting
 point, came out ahead, but by a gap that chance could explain. Its lead also
-leans on one lucky-looking 2026 run: using the average of five fresh passes
-for weeks 1 to 13 cuts it to +150 (-173 to +483). The write-up covers the
+leans on one unusually high 2026 run, the best of six: averaging the five
+other runs' answers for each game in weeks 1 to 13 instead cuts it to +150
+(-173 to +483). The write-up covers the
 setup, leakage controls, repeated runs, two other models on a smaller set,
 and limits: [forecaster/README.md](forecaster/README.md).
 

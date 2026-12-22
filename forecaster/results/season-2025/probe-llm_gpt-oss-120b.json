@@ -1,0 +1,130 @@
+{
+  "model": "llm:gpt-oss-120b",
+  "asked": 20,
+  "claimed": 0,
+  "right_winner": 0,
+  "exact_score": 0,
+  "looks_contaminated": false,
+  "rows": [
+    {
+      "game_id": "2025_14_NO_TB",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_15_WAS_NYG",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_02_JAX_CIN",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_09_SEA_WAS",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_18_NO_ATL",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_17_PIT_CLE",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_15_ATL_TB",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_11_LAC_JAX",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_17_ARI_CIN",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_13_HOU_IND",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_08_MIA_ATL",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_18_DAL_NYG",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_05_TB_SEA",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_10_DET_WAS",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_04_SEA_ARI",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_09_SF_NYG",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_05_NE_BUF",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_11_SF_ARI",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_04_CAR_NE",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    },
+    {
+      "game_id": "2025_03_IND_TEN",
+      "claimed": false,
+      "right_winner": false,
+      "exact_score": false
+    }
+  ]
+}

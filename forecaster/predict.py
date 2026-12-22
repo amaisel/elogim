@@ -28,18 +28,45 @@ SYSTEM = (
     '{"home_win_prob": <number>, "reason": "<one short sentence>"}'
 )
 
+_ASK = "Home team: {home}. Probability that {home} wins?"
+
+# Each condition adds one thing to the same fact sheet, so comparing two of
+# them measures what that thing is worth. `alone` and `with_elo` are the
+# original backtest's prompts and must not change.
 CONDITIONS = {
-    "alone": "Facts:\n{facts}\n\nHome team: {home}. Probability that {home} wins?",
+    "alone": "Facts:\n{facts}\n\n" + _ASK,
     "with_elo": (
         "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win. "
-        "Adjust it only where the facts above justify it.\n\n"
-        "Home team: {home}. Probability that {home} wins?"
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
+    ),
+    "with_market": (
+        "Facts:\n{facts}\n\nThe betting market gives {home} a {market:.0%} chance to win. "
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
+    ),
+    "with_elo_market": (
+        "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win, and the "
+        "betting market gives {home} a {market:.0%} chance. "
+        "Start from these and adjust only where the facts above justify it.\n\n" + _ASK
+    ),
+    "stats": "Facts:\n{facts}\n\n" + _ASK,  # fact sheet plus scoring and recent results
+    "stats_with_elo": (
+        "Facts:\n{facts}\n\nAn Elo rating model gives {home} a {elo:.0%} chance to win. "
+        "Adjust it only where the facts above justify it.\n\n" + _ASK
     ),
 }
+STATS_CONDITIONS = {"stats", "stats_with_elo"}
+
+
+def facts_for(condition: str, g: Game, all_games: list[Game], injuries: dict) -> str:
+    return fact_sheet(g, all_games, injuries, stats=condition in STATS_CONDITIONS)
 
 
 def build_prompt(condition: str, g: Game, facts: str) -> str:
-    return CONDITIONS[condition].format(facts=facts, home=g.home, elo=g.elo_prob)
+    template = CONDITIONS[condition]
+    market = market_prob(g)
+    if "{market" in template and market is None:
+        raise ValueError(f"{g.game_id} has no market line for condition {condition}")
+    return template.format(facts=facts, home=g.home, elo=g.elo_prob, market=market or 0.0)
 
 
 # The negative lookahead stops a garbled number like "0. nine" being read as 0.
@@ -75,7 +102,7 @@ def _clamp(p: float) -> float | None:
     return min(max(p, LOW), HIGH)
 
 
-def _done(path: Path) -> set[str]:
+def done_ids(path: Path) -> set[str]:
     if not path.exists():
         return set()
     return {json.loads(line)["game_id"] for line in path.read_text().splitlines()[1:] if line.strip()}
@@ -108,33 +135,38 @@ def run(
             "snapshot": snapshot_hashes(),
         }
         out.write_text(json.dumps(header) + "\n")
-    done = _done(out)
+    done = done_ids(out)
 
     with open(out, "a") as f:
         for i, g in enumerate(games, 1):
             if g.game_id in done:
                 continue
-            prompt = build_prompt(condition, g, fact_sheet(g, all_games, injuries))
-            prob, reason, raw, error = None, "", "", ""
-            start = time.monotonic()
-            for _ in range(retries + 1):
-                try:
-                    raw = backend.complete(SYSTEM, prompt)
-                    prob, reason = parse(raw)
-                    error = ""
-                    if prob is not None:
-                        break
-                except Exception as exc:  # keep going; the failure is recorded
-                    error = str(exc)[:300]
-            row = {
-                "game_id": g.game_id, "prob": prob, "reason": reason,
-                "parse_ok": prob is not None, "error": error,
-                "latency_s": round(time.monotonic() - start, 2), "raw": raw[:1000],
-            }
+            prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
+            row = ask(backend, g, prompt, retries)
             f.write(json.dumps(row) + "\n")
             f.flush()
-            log(f"[{i}/{len(games)}] {g.game_id} -> {prob}")
+            log(f"[{i}/{len(games)}] {g.game_id} -> {row['prob']}")
     return out
+
+
+def ask(backend: Backend, g: Game, prompt: str, retries: int = 1) -> dict:
+    """Ask for one game's pick, retrying an unusable reply. Failures are recorded, not raised."""
+    prob, reason, raw, error = None, "", "", ""
+    start = time.monotonic()
+    for _ in range(retries + 1):
+        try:
+            raw = backend.complete(SYSTEM, prompt)
+            prob, reason = parse(raw)
+            error = ""
+            if prob is not None:
+                break
+        except Exception as exc:  # keep going; the failure is recorded
+            error = str(exc)[:300]
+    return {
+        "game_id": g.game_id, "prob": prob, "reason": reason,
+        "parse_ok": prob is not None, "error": error,
+        "latency_s": round(time.monotonic() - start, 2), "raw": raw[:1000],
+    }
 
 
 def repeat_paths(out: Path, repeats: int) -> list[Path]:

@@ -86,6 +86,9 @@ remember, how the games went.
   knowledge cutoff is June 2024, well before this season.
 - **Every result names its data.** `data/MANIFEST.json` holds the SHA-256 of
   each downloaded file, and every model run copies those hashes into its header.
+  One exception: week 14 of 2026 was added to the gpt-oss `alone` and
+  `with_elo` runs and the Terra run from a later snapshot, so those files'
+  headers cover weeks 1 to 13 only.
 
 ## Results
 
@@ -190,14 +193,15 @@ The `with_elo` runs behaved differently.
 
 ## Limits
 
-- **192 games**, one season, weeks 1 to 13. See above.
-- **Three LLMs, one prompt.** Results could move with the prompt wording or
+- **192 games** in the main table, from one season, weeks 1 to 13. The added
+  seasons below cover gpt-oss only, with one pass each.
+- **Three LLMs, and one prompt per condition.** Results could move with the prompt wording or
   the sampling settings. Only gpt-oss was repeated, so Terra's and Luna's
   rows are single draws.
 - **Terra and Luna haven't been through the leakage probe yet**, so their
   rows should be read with that caveat.
-- **The fact sheet is thin on purpose.** It has records and injuries but no
-  stats, depth charts or news. A model's own background knowledge of rosters
+- **The fact sheet is thin on purpose.** In the main table it has records and
+  injuries but no stats, depth charts or news. A model's own background knowledge of rosters
   and coaches is older than the season (gpt-oss's stops in mid-2024).
 - **The market baseline is whatever line nflverse recorded** for each game.
   It is a strong reference, but its timing relative to the injury report
@@ -206,19 +210,72 @@ The `with_elo` runs behaved differently.
   adjustment, unlike 538's later version. Beating it is a lower bar than
   beating 538's full model.
 
-## What's next
+## What's next: more games, and picks made before kickoff
 
-- **Probe Terra and Luna** for leakage, so their rows stand on the same footing.
-- **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
-  won't settle the question on its own but narrows the intervals.
-- **Backtest 2024 and 2025.** Both seasons are after gpt-oss's cutoff, and
-  nflverse has their games, moneylines and injury reports, so they add about
-  540 clean games (the code currently fixes the season at 2026). With all
-  three seasons the test reaches about 820 games, still short of the 2,200
-  to 4,500 above. That would make the interval about half as wide, which
-  tightens it rather than settles it. That works for gpt-oss. Terra and Luna can
-  use those seasons only if their published cutoffs are also before
-  September 2024, and the probe should still be run.
+The main table can't settle the question at 192 games, so this phase adds
+games in two ways.
+
+**Two more seasons.** The 2024 and 2025 regular seasons both start after
+gpt-oss-120b's June 2024 knowledge cutoff, and it claimed none of the 20
+sampled scores in either season's memory probe. It was asked the same fact
+sheets once per game, and week 14 of 2026 was added:
+
+| Season | Scored games | Elo | gpt-oss, given Elo's odds, vs Elo | gpt-oss, facts only, vs Elo | Market vs Elo |
+|---|---:|---:|---|---|---|
+| 2024, weeks 1-18 | 272 | 1,090.2 | +19.1 (-166.4 to +212.6) | +28.4 (-277.5 to +330.0) | +265.4 (-40.1 to +597.3) |
+| 2025, weeks 1-18 | 271 | 713.2 | +71.0 (-155.1 to +300.6) | -167.7 (-616.4 to +262.7) | +312.8 (+52.0 to +558.9) |
+| 2026, weeks 1-14 | 207 | 784.5 | +132.4 (-36.9 to +300.1) | +38.3 (-317.9 to +406.4) | +62.6 (-172.0 to +309.4) |
+| All three | 750 | 2,587.9 | +222.4 (-112.0 to +555.5) | -101.0 (-744.6 to +543.9) | +640.8 (+159.7 to +1,134.7) |
+
+- **Given Elo's odds, gpt-oss is still not shown to beat Elo.** The pooled
+  lead includes zero, and it leans on 2026's first pass, the high draw
+  described above. Swapping in the five-pass average for weeks 1 to 13 cuts
+  it to +149.5 (-173.4 to +482.9).
+- **The market does beat Elo over three seasons.** That makes it the harder
+  bar. gpt-oss given Elo's odds finished 418 points behind it (-904.7 to
+  +81.4), so its 2026 lead over the market looks like a weak year for the
+  market rather than an edge.
+
+**What each piece of information is worth.** Four conditions give the model
+one more thing on the same fact sheet, so comparing two runs on the same
+games measures that one thing. One gpt-oss pass each, 2026 weeks 1 to 14:
+
+| Condition | Adds to the fact sheet | 538 points | vs Elo, 95% interval |
+|---|---|---:|---|
+| `with_market` | the no-vig market probability | 846.5 | +61.9 (-235.1 to +353.7) |
+| `with_elo_market` | Elo and the market | 832.0 | +47.5 (-187.9 to +274.2) |
+| `stats_with_elo` | points for and against per game, last three results, and Elo | 787.0 | +2.5 (-195.1 to +201.9) |
+| `stats` | the same stats without Elo | 450.1 | -334.4 (-730.7 to +67.3) |
+
+On the same games the market itself scored 847.1, so given the line the
+model did no better than the line. These are single passes, and the repeated
+runs above show passes of one condition ranging over 150 points or more, so
+only large gaps mean much. `alone` and `with_elo` are unchanged (a test pins
+their exact text), so the saved runs stay comparable. The stats only count
+earlier weeks. For the market conditions, the backtest's line is the one
+nflverse recorded, which may come after the injury report; live picks use
+the line at the moment of the pick.
+
+**Live picks.** Starting with the Saturday games of 2026 week 15, `python -m forecaster live` asks a
+model only about games that haven't kicked off and keeps, with each pick, the
+time it was made, the kickoff time, the exact prompt, the snapshot hashes, and
+Elo's and the market's numbers at that moment. A pick made before the game
+can't come from memory, whatever the model's training date, and the market
+line is timed like the pick. A game already picked is never asked again.
+Picks go to `results/live/2026/`, one file per model and condition, and
+`report` scores them like a backtest run. `scripts/forecaster_live.sh` runs
+this hourly from cron and pushes each batch to the
+[`forecaster-picks`](https://github.com/amaisel/elogim/tree/forecaster-picks/forecaster/results/live/2026)
+branch, so picks have a public timestamp before kickoff.
+
+**Still to do:**
+
+- **Score the live picks** at season's end. Weeks 15 to 18 add about 60
+  games, which narrows the intervals but won't settle the question: all three
+  seasons come to about 820 games, short of the 2,200 to 4,500 above.
+- **Probe Terra and Luna** for leakage, so their rows stand on the same
+  footing. They can use the 2024 and 2025 seasons only if their published
+  cutoffs are also before September 2024.
 - **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
   see whether a small local model can do any of this.
 
@@ -237,6 +294,17 @@ python -m forecaster probe --backend llm --model gpt-oss-120b --out forecaster/r
 python -m forecaster run --backend llm --model gpt-oss-120b --condition alone --out forecaster/results/fresh-alone.jsonl
 python -m forecaster run --backend mlx --model mlx-community/Qwen3.5-4B-4bit --condition with_elo
 python -m forecaster report forecaster/results/*.jsonl --misses 5
+
+# another season: same commands with --season (files go to results/season-<year>/)
+python -m forecaster baselines --season 2025 --weeks 1-18
+python -m forecaster probe --backend llm --model gpt-oss-120b --season 2025 --weeks 1-18
+python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --season 2025 --weeks 1-18
+python -m forecaster report --season 2025 --weeks 1-18 forecaster/results/season-2025/*.jsonl
+
+# live: games kicking off in the next 4 hours, then score what has finished
+python -m forecaster live --backend llm --model gpt-oss-120b --condition with_elo --refresh --within 4
+python -m forecaster report --weeks 15-18 --against forecaster/results/live/2026/baseline-elo.jsonl \
+  forecaster/results/live/2026/*.jsonl
 
 # repeated runs: five passes per game, then the spread and the averaged pick
 python -m forecaster run --backend llm --model gpt-oss-120b --condition with_elo --repeats 5

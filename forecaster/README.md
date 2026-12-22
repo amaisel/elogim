@@ -11,15 +11,21 @@ to its database.
 
 ## Short answer
 
-- **Given Elo's odds as a starting point, gpt-oss-120b scored 795 points
-  against Elo's 676**, about 0.6 points a game, and came out ahead in 93% of
-  bootstrap resamples. That is a promising sign, not a proven edge: the 95%
-  interval still includes zero.
-- **On the facts alone, no model reliably beat Elo.** gpt-oss-120b finished
-  28 points ahead, with an interval of about plus or minus 350 points.
-- **Nothing here is statistically significant at 192 games.** At the gap
-  gpt-oss showed, telling it apart from noise would take roughly 390 games,
-  about a season and a half.
+- **Given Elo's odds as a starting point, gpt-oss-120b came out slightly
+  ahead of Elo, but not by enough to call it better.** Its first pass scored
+  795 points to Elo's 676, but it was the best of six. Five fresh passes
+  averaged 706 (range 622 to 770). Averaging their five answers per game
+  scored 722, 47 points ahead of Elo, with a 95% interval of -104 to +200,
+  so the true gap could be zero or below.
+- **On the facts alone, no model reliably beat Elo.** gpt-oss's five fresh
+  passes averaged 648 points, below Elo's 676 (averaging their answers per
+  game gave 685, 9 ahead), and GPT-6 Luna scored 555.
+- **Nothing here is statistically significant at 192 games.** If the
+  averaged gpt-oss gap is real and stays this size, about 2,200 games would
+  bring it level with the 95% bar, with only an even chance of clearing it,
+  and about 4,500 would give an 80% chance. A fair test can only use games
+  played after a model's training cutoff (mid-2024 for gpt-oss), and there
+  are about 820 such regular-season games once this season ends.
 
 ## How the backtest works
 
@@ -89,12 +95,39 @@ remember, how the games went.
 | Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) | 68% |
 | gpt-oss-120b, facts only (`alone`) | 702.9 | 0.2134 | 0.6159 | 65.6% | +27.5 (-319.4 to +380.6) | 57% |
 | GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) | 64% |
+| GPT-6 Luna, given Elo's odds (`with_elo`) | 677.0 | 0.2147 | 0.6178 | 66.1% | +1.6 (-150.8 to +159.5) | 51% |
 | N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | | |
+| GPT-6 Luna, facts only (`alone`) | 554.7 | 0.2211 | 0.6349 | 67.2% | -120.8 (-428.0 to +196.0) | 23% |
 
-192 scored games. One of gpt-oss's `alone` replies had no usable number and
-scored as 50%. Every run's picks are in `results/`, and `results/report.txt`
-has the full report, with calibration tables and each forecaster's worst
-misses.
+192 scored games, one pass per row (the gpt-oss rows are its first pass).
+One of gpt-oss's `alone` replies had no usable number and scored as 50%.
+Every run's picks are in `results/`. `results/report.txt` and
+`results/report-gpt-6-luna.txt` have the full reports, with calibration
+tables and each forecaster's worst misses.
+
+### Repeated runs
+
+Each pick above is one sample from the model, so a lucky or unlucky draw
+moves a run's score. gpt-oss was asked every game five more times per
+condition (`run --repeats 5`). `results/stability-gpt-oss-120b-repeats.txt`
+has the output.
+
+| gpt-oss-120b, five fresh passes | Each pass | Mean (sd) | Five answers averaged per game | vs Elo, 95% interval | Ahead of Elo in resamples |
+|---|---|---:|---:|---|---:|
+| Given Elo's odds (`with_elo`) | 622, 720, 770, 701, 716 | 706 (54) | 722.0 | +46.5 (-103.9 to +200.0) | 72% |
+| Facts only (`alone`) | 578, 731, 708, 685, 538 | 648 (85) | 684.9 | +9.4 (-323.4 to +347.1) | 53% |
+
+- **The first `with_elo` pass was a high draw.** At 795 it scored above all
+  five fresh passes. Four of the five still beat Elo, by 25 to 94 points, and
+  one trailed it by 54.
+- **The facts-only passes swing more.** They ranged over 193 points, and
+  two of the five finished below Elo.
+- **Averaging helps a little.** The averaged answer beat the mean single
+  pass in both conditions, which a squared-error score like this one
+  guarantees, but it didn't change the picture.
+
+Repeats measure the model's stability. They don't add games, so they can't
+fix the sample-size limit.
 
 ### How sure we are
 
@@ -105,51 +138,64 @@ The ordering is a result to retest, not a ranking.
 A few things point the same way, which is why the `with_elo` result is worth
 following up:
 
-- **gpt-oss with Elo is the steadiest gain.** It led Elo in both halves of
-  the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), and its interval is
-  much narrower than the `alone` run's, because it mostly makes small changes
-  to a decent line rather than starting from scratch.
-- **The `alone` result is not stable.** gpt-oss on facts only led Elo by 114
-  points in weeks 1 to 6 and trailed it by 86 in weeks 7 to 13. One guess,
-  not tested: Elo's early lines lean on last season's ratings, and the
-  injury report helps most while those are stale.
-- **Sample size is the binding limit.** From the spread of the per-game
-  differences, gpt-oss's `with_elo` gap would need about 390 games to clear
-  the usual 95% bar if it held at the same size. Terra's smaller gap would
-  need several thousand.
+- **gpt-oss with Elo is the most consistent lead.** Its first pass led Elo in both
+  halves of the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), four of
+  five fresh passes beat Elo, and its interval is much narrower than the
+  `alone` runs', because it mostly makes small changes to a decent line
+  rather than starting from scratch.
+- **The `alone` result is not stable.** gpt-oss's first facts-only pass led
+  Elo by 114 points in weeks 1 to 6 and trailed it by 86 in weeks 7 to 13,
+  and its fresh passes ranged from 138 points behind Elo to 56 ahead. One
+  guess, not tested: Elo's early lines lean on last season's ratings, and
+  the injury report helps most while those are stale.
+- **Sample size is the binding limit.** The per-game point differences
+  between the averaged gpt-oss `with_elo` picks and Elo have a mean of 0.24
+  and a standard deviation of 5.8. At that size, about 2,200 games would put
+  the gap at the usual 95% bar, with only an even chance of clearing it,
+  and about 4,500 would give an 80% chance of clearing it. Older
+  seasons can't simply be added: games before mid-2024 could be in
+  gpt-oss's training data, so the clean pool is the 2024 to 2026 seasons,
+  about 820 regular-season games once this season ends.
 
 ### What the models did with Elo's number
 
-The two `with_elo` runs behaved differently.
+The `with_elo` runs behaved differently.
 
 - **Terra mostly kept Elo's line.** Its median change was about 2
   percentage points, and it moved 5 percentage points or more on 33 of 192
   games.
 - **gpt-oss adjusted more.** Its median change was about 5 percentage
-  points, and it moved 5 or more on 89 games. Head to head, gpt-oss beat Terra by 96 points
-  (95% interval -15 to +207), so this is not a settled difference either.
+  points, and it moved 5 or more on 89 games. Head to head, gpt-oss's first
+  pass beat Terra by 96 points (95% interval -15 to +207), but its five-pass
+  average led Terra by only 23 (-62 to +109), so this is not a settled
+  difference either.
+- **Luna sat in between.** Its median change was about 3 percentage points,
+  and it moved 5 or more on 50 games. It finished level with Elo (+1.6).
 
 ### Calibration and misses
 
-- **Elo's mid-range picks were off.** Teams Elo gave a 60 to 70% chance won
-  only 49% of the time (69 games). The market's buckets, and gpt-oss's
-  `with_elo` buckets, sit within a few points of what they said for most
-  ranges.
-- **The worst LLM misses share a pattern.** All three LLM runs have the
-  same two games among their five worst picks: Seattle at Washington and
-  Buffalo at New England, where the model marked down a team missing its
-  starting quarterback and that team won. Five misses per run are an
-  anecdote, not a finding, but they suggest where the injury reasoning
-  overreaches.
+- **Elo's 60 to 70% picks came in low.** Teams Elo gave a 60 to 70% chance won
+  only 49% of the time (69 games, 95% interval about 38 to 61%). That is one
+  of five buckets, and the buckets on either side ran the other way, so it
+  is worth watching rather than a settled flaw. The market's buckets, and
+  gpt-oss's `with_elo` buckets, sit within a few points of what they said
+  for most ranges.
+- **The worst LLM misses share a pattern.** All five single-pass LLM runs
+  in the table have the same two games among their five worst picks:
+  Seattle at Washington and Buffalo at New England, where the model marked
+  down a team missing its starting quarterback and that team won. Elo also
+  missed Seattle at Washington, so not all of that is the injury reasoning.
+  Five misses per run are an anecdote, not a finding, but they suggest
+  where the injury reasoning overreaches.
 
 ## Limits
 
 - **192 games**, one season, weeks 1 to 13. See above.
-- **Two LLMs, one prompt.** Results could move with the prompt wording, the
-  sampling settings, or another run of the same model; each run here is a
-  single pass.
-- **Terra hasn't been through the leakage probe yet**, so its row should be
-  read with that caveat.
+- **Three LLMs, one prompt.** Results could move with the prompt wording or
+  the sampling settings. Only gpt-oss was repeated, so Terra's and Luna's
+  rows are single draws.
+- **Terra and Luna haven't been through the leakage probe yet**, so their
+  rows should be read with that caveat.
 - **The fact sheet is thin on purpose.** It has records and injuries but no
   stats, depth charts or news. A model's own background knowledge of rosters
   and coaches is older than the season (gpt-oss's stops in mid-2024).
@@ -162,58 +208,72 @@ The two `with_elo` runs behaved differently.
 
 ## What's next: more games, and picks made before kickoff
 
-The question can't be settled at 192 games, so the next phase adds games in
-two ways. Both are wired up; neither has model results yet.
+The main table can't settle the question at 192 games, so this phase adds
+games in two ways.
 
-**Two more seasons.** The 2024 and 2025 regular seasons (543 scored games)
-both start after gpt-oss-120b's June 2024 knowledge cutoff, so they can be
-backtested with the same fact sheets and guards (`--season 2024 --weeks
-1-18`). With 2026 that is about 750 games, past the roughly 390 the
-`with_elo` gap needs. Any model with a later cutoff, Terra included, has to
-pass the memory probe on those seasons first.
+**Two more seasons.** The 2024 and 2025 regular seasons both start after
+gpt-oss-120b's June 2024 knowledge cutoff, and it claimed none of the 20
+sampled scores in either season's memory probe. It was asked the same fact
+sheets once per game, and week 14 of 2026 was added:
 
-The baselines are already in `results/season-2024/` and `results/season-2025/`.
-The market beat Elo in both seasons, by 265 points in 2024 (95% interval -40
-to +597, 272 games) and by 313 in 2025 (+52 to +559, 271 games). So Elo is a
-beatable line and the market is the harder bar.
+| Season | Scored games | Elo | gpt-oss, given Elo's odds, vs Elo | gpt-oss, facts only, vs Elo | Market vs Elo |
+|---|---:|---:|---|---|---|
+| 2024, weeks 1-18 | 272 | 1,090.2 | +19.1 (-166.4 to +212.6) | +28.4 (-277.5 to +330.0) | +265.4 (-40.1 to +597.3) |
+| 2025, weeks 1-18 | 271 | 713.2 | +71.0 (-155.1 to +300.6) | -167.7 (-616.4 to +262.7) | +312.8 (+52.0 to +558.9) |
+| 2026, weeks 1-14 | 207 | 784.5 | +132.4 (-36.9 to +300.1) | +38.3 (-317.9 to +406.4) | +62.6 (-172.0 to +309.4) |
+| All three | 750 | 2,587.9 | +222.4 (-112.0 to +555.5) | -101.0 (-744.6 to +543.9) | +640.8 (+159.7 to +1,134.7) |
+
+- **Given Elo's odds, gpt-oss is still not shown to beat Elo.** The pooled
+  lead includes zero, and it leans on 2026's first pass, the high draw
+  described above. Swapping in the five-pass average for weeks 1 to 13 cuts
+  it to +149.5 (-173.4 to +482.9).
+- **The market does beat Elo over three seasons.** That makes it the harder
+  bar. gpt-oss given Elo's odds finished 418 points behind it (-904.7 to
+  +81.4), so its 2026 lead over the market looks like a weak year for the
+  market rather than an edge.
+
+**What each piece of information is worth.** Four conditions give the model
+one more thing on the same fact sheet, so comparing two runs on the same
+games measures that one thing. One gpt-oss pass each, 2026 weeks 1 to 14:
+
+| Condition | Adds to the fact sheet | 538 points | vs Elo, 95% interval |
+|---|---|---:|---|
+| `with_market` | the no-vig market probability | 846.5 | +61.9 (-235.1 to +353.7) |
+| `with_elo_market` | Elo and the market | 832.0 | +47.5 (-187.9 to +274.2) |
+| `stats_with_elo` | points for and against per game, last three results, and Elo | 787.0 | +2.5 (-195.1 to +201.9) |
+| `stats` | the same stats without Elo | 450.1 | -334.4 (-730.7 to +67.3) |
+
+On the same games the market itself scored 847.1, so given the line the
+model did no better than the line. These are single passes, and the repeated
+runs above show passes of one condition ranging over 150 points or more, so
+only large gaps mean much. `alone` and `with_elo` are unchanged (a test pins
+their exact text), so the saved runs stay comparable. The stats only count
+earlier weeks. For the market conditions, the backtest's line is the one
+nflverse recorded, which may come after the injury report; live picks use
+the line at the moment of the pick.
 
 **Live picks.** From 2026 week 15 on, `python -m forecaster live` asks a
 model only about games that haven't kicked off and keeps, with each pick, the
 time it was made, the kickoff time, the exact prompt, the snapshot hashes, and
 Elo's and the market's numbers at that moment. A pick made before the game
 can't come from memory, whatever the model's training date, and the market
-line is now timed like the pick. A game already picked is never asked again.
+line is timed like the pick. A game already picked is never asked again.
 Picks go to `results/live/2026/`, one file per model and condition, and
 `report` scores them like a backtest run. `scripts/forecaster_live.sh` runs
-this hourly from cron and pushes each batch to the `forecaster-picks` branch,
-so every pick has a public timestamp before kickoff.
+this hourly from cron and pushes each batch to the
+[`forecaster-picks`](https://github.com/amaisel/elogim/tree/forecaster-picks/forecaster/results/live/2026)
+branch, so picks have a public timestamp before kickoff.
 
-**What each piece of information is worth.** Four new conditions give the
-model one more thing on the same fact sheet, so comparing two runs on the
-same games measures that one thing:
+**Still to do:**
 
-| Condition | Adds to the fact sheet | Compare with | Question it answers |
-|---|---|---|---|
-| `with_market` | the no-vig market probability | the market | Can a model improve on the line? |
-| `with_elo_market` | Elo and the market | `with_market` | Does Elo add anything once the market is known? |
-| `stats` | points for and against per game, last three results | `alone` | Does recent scoring help without an anchor? |
-| `stats_with_elo` | the stats, and Elo | `with_elo` | Do the stats add anything Elo lacks? |
-
-`alone` and `with_elo` are unchanged (a test pins their exact text), so the
-saved runs stay comparable. The stats only count earlier weeks. For the
-market conditions, the backtest's line is the one nflverse recorded, which
-may come after the injury report; live picks use the line at the moment of
-the pick.
-
-**Also still to do:**
-
-- **Week 14** for the 2026 models (`--weeks 1-14` resumes and asks only the
-  15 new games).
-- **Repeated runs.** Five gpt-oss passes per condition (`run --repeats 5`,
-  scored with `stability`) show how much a run's score moves between passes.
-  This measures stability; it doesn't add games.
-- **Probe Terra** for leakage, so its row stands on the same footing.
-- **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend.
+- **Score the live picks** at season's end. Weeks 15 to 18 add about 60
+  games, which narrows the intervals but won't settle the question: all three
+  seasons come to about 820 games, short of the 2,200 to 4,500 above.
+- **Probe Terra and Luna** for leakage, so their rows stand on the same
+  footing. They can use the 2024 and 2025 seasons only if their published
+  cutoffs are also before September 2024.
+- **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
+  see whether a small local model can do any of this.
 
 ## Running it
 
@@ -261,7 +321,8 @@ Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 Runs are JSON Lines and resume where they stopped. The `--out` examples
 give the probe and the `alone` run fresh files so the probe won't overwrite
 the saved result and the run won't skip every game. The LLM runs above went
-through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`).
+through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
+`--model gpt-6-luna`).
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.

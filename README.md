@@ -21,11 +21,12 @@ kickoff.
 
 A side experiment backtests language models against the app's own Elo model
 and the betting market on 192 games from 2026 weeks 1 to 13, scored with the
-league's 538 points. Given Elo's odds as a starting point, gpt-oss-120b
-scored 795 points to Elo's 676, but at 192 games that gap is not
+league's 538 points. Given Elo's odds as a starting point, gpt-oss-120b came
+out slightly ahead: averaging five fresh passes' answers per game scored 722
+points to Elo's 676. But at 192 games that gap is not
 statistically significant, and on the facts alone no model reliably beat
-Elo. The write-up covers the setup, leakage controls, results and limits:
-[forecaster/README.md](forecaster/README.md).
+Elo. The write-up covers the setup, leakage controls, repeated runs,
+results and limits: [forecaster/README.md](forecaster/README.md).
 
 ## How it's built
 

@@ -1,0 +1,18 @@
+## stability alone
+llm:gpt-oss-120b alone: 5 runs
+  llm_gpt-oss-120b-alone-r1.jsonl                577.5 pts  brier 0.2199
+  llm_gpt-oss-120b-alone-r2.jsonl                731.0 pts  brier 0.2119
+  llm_gpt-oss-120b-alone-r3.jsonl                708.3 pts  brier 0.2131
+  llm_gpt-oss-120b-alone-r4.jsonl                685.4 pts  brier 0.2143
+  llm_gpt-oss-120b-alone-r5.jsonl                537.9 pts  brier 0.2220
+  per run: mean 648.0, sd 85.2, range 537.9 to 731.0
+  averaged probability: 684.9 pts  brier 0.2143  log loss 0.6176  vs Elo +9.4 (-323.4, +347.1), ahead in 53% of resamples
+## stability with_elo
+llm:gpt-oss-120b with_elo: 5 runs
+  llm_gpt-oss-120b-with_elo-r1.jsonl             621.8 pts  brier 0.2176
+  llm_gpt-oss-120b-with_elo-r2.jsonl             720.1 pts  brier 0.2125
+  llm_gpt-oss-120b-with_elo-r3.jsonl             769.8 pts  brier 0.2099
+  llm_gpt-oss-120b-with_elo-r4.jsonl             700.6 pts  brier 0.2135
+  llm_gpt-oss-120b-with_elo-r5.jsonl             715.5 pts  brier 0.2127
+  per run: mean 705.6, sd 53.6, range 621.8 to 769.8
+  averaged probability: 722.0 pts  brier 0.2124  log loss 0.6129  vs Elo +46.5 (-103.9, +200.0), ahead in 72% of resamples

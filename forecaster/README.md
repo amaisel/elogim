@@ -155,7 +155,7 @@ following up:
   and about 4,500 would give an 80% chance of clearing it. Older
   seasons can't simply be added: games before mid-2024 could be in
   gpt-oss's training data, so the clean pool is the 2024 to 2026 seasons,
-  about 820 regular-season games.
+  about 820 regular-season games once this season ends.
 
 ### What the models did with Elo's number
 
@@ -216,7 +216,7 @@ The `with_elo` runs behaved differently.
   540 clean games (the code currently fixes the season at 2026). With all
   three seasons the test reaches about 820 games, still short of the 2,200
   to 4,500 above. That would make the interval about half as wide, which
-  tightens it rather than settles it. This helps gpt-oss. Terra and Luna can
+  tightens it rather than settles it. That works for gpt-oss. Terra and Luna can
   use those seasons only if their published cutoffs are also before
   September 2024, and the probe should still be run.
 - **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to

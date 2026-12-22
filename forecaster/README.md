@@ -11,17 +11,21 @@ to its database.
 
 ## Short answer
 
-- **Given Elo's odds as a starting point, gpt-oss-120b looks slightly better
-  than Elo, by less than its first run suggested.** That first pass scored
+- **Given Elo's odds as a starting point, gpt-oss-120b came out slightly
+  ahead of Elo, but not by enough to call it better.** Its first pass scored
   795 points to Elo's 676, but it was the best of six. Five fresh passes
   averaged 706 (range 622 to 770). Averaging their five answers per game
-  scored 722, 47 points ahead of Elo, with a 95% interval of -104 to +200.
+  scored 722, 47 points ahead of Elo, with a 95% interval of -104 to +200,
+  so the true gap could be zero or below.
 - **On the facts alone, no model reliably beat Elo.** gpt-oss's five fresh
   passes averaged 648 points, below Elo's 676 (averaging their answers per
   game gave 685, 9 ahead), and GPT-6 Luna scored 555.
-- **Nothing here is statistically significant at 192 games.** At the
-  averaged gpt-oss gap, telling it apart from noise would take about 2,200
-  games, roughly eight seasons.
+- **Nothing here is statistically significant at 192 games.** If the
+  averaged gpt-oss gap is real and stays this size, about 2,200 games would
+  bring it level with the 95% bar, with only an even chance of clearing it,
+  and about 4,500 would give an 80% chance. A fair test can only use games
+  played after a model's training cutoff (mid-2024 for gpt-oss), and there
+  are about 820 such regular-season games once this season ends.
 
 ## How the backtest works
 
@@ -134,7 +138,7 @@ The ordering is a result to retest, not a ranking.
 A few things point the same way, which is why the `with_elo` result is worth
 following up:
 
-- **gpt-oss with Elo is the steadiest gain.** Its first pass led Elo in both
+- **gpt-oss with Elo is the most consistent lead.** Its first pass led Elo in both
   halves of the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), four of
   five fresh passes beat Elo, and its interval is much narrower than the
   `alone` runs', because it mostly makes small changes to a decent line
@@ -144,9 +148,14 @@ following up:
   and its fresh passes ranged from 138 points behind Elo to 56 ahead. One
   guess, not tested: Elo's early lines lean on last season's ratings, and
   the injury report helps most while those are stale.
-- **Sample size is the binding limit.** From the spread of the per-game
-  differences, the averaged gpt-oss `with_elo` gap would need about 2,200
-  games to clear the usual 95% bar if it held at the same size.
+- **Sample size is the binding limit.** The per-game point differences
+  between the averaged gpt-oss `with_elo` picks and Elo have a mean of 0.24
+  and a standard deviation of 5.8. At that size, about 2,200 games would put
+  the gap at the usual 95% bar, with an even chance of landing on either
+  side, and about 4,500 would give an 80% chance of clearing it. Older
+  seasons can't simply be added: games before mid-2024 fall inside
+  gpt-oss's training data, so the clean pool is the 2024 to 2026 seasons,
+  about 820 regular-season games.
 
 ### What the models did with Elo's number
 
@@ -166,9 +175,11 @@ The `with_elo` runs behaved differently.
 ### Calibration and misses
 
 - **Elo's mid-range picks were off.** Teams Elo gave a 60 to 70% chance won
-  only 49% of the time (69 games). The market's buckets, and gpt-oss's
-  `with_elo` buckets, sit within a few points of what they said for most
-  ranges.
+  only 49% of the time (69 games, 95% interval about 38 to 61%). That is one
+  of five buckets, and the buckets on either side ran the other way, so it
+  is worth watching rather than a settled flaw. The market's buckets, and
+  gpt-oss's `with_elo` buckets, sit within a few points of what they said
+  for most ranges.
 - **The worst LLM misses share a pattern.** All five single-pass LLM runs
   in the table have the same two games among their five worst picks:
   Seattle at Washington and Buffalo at New England, where the model marked
@@ -200,6 +211,12 @@ The `with_elo` runs behaved differently.
 - **Probe Terra and Luna** for leakage, so their rows stand on the same footing.
 - **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
   won't settle the question on its own but narrows the intervals.
+- **Backtest 2024 and 2025.** Both seasons are after gpt-oss's cutoff, and
+  nflverse has their games, moneylines and injury reports, so they add about
+  540 clean games (the code currently fixes the season at 2026). With all
+  three seasons the test reaches about 820 games, still short of the 2,200
+  to 4,500 above, so it would tighten the interval rather than settle it.
+  Each model would need the leakage probe on those seasons first.
 - **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
   see whether a small local model can do any of this.
 

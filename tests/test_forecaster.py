@@ -296,6 +296,34 @@ def test_live_never_asks_a_game_twice(tmp_path, slate):
     assert len(out.read_text().splitlines()) == 3
 
 
+def test_live_retries_a_failed_call_next_run_but_keeps_an_unusable_answer(tmp_path, slate):
+    now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
+    kw = dict(week=3, out_dir=tmp_path, all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"),
+              clock=_clock(now), log=lambda *_: None)
+
+    def down(system, prompt):
+        raise RuntimeError("timed out")
+
+    out = live.run(Fake(down), "alone", **kw)
+    assert not out.exists()
+    assert not (tmp_path / "2026" / "baseline-elo.jsonl").exists() or len(
+        (tmp_path / "2026" / "baseline-elo.jsonl").read_text().splitlines()) == 1
+
+    live.run(Fake(lambda s, p: "no idea"), "alone", **kw)
+    live.run(Fake(lambda s, p: '{"home_win_prob": 0.6}'), "alone", **kw)
+    rows = [json.loads(line) for line in out.read_text().splitlines()][1:]
+    assert [r["prob"] for r in rows] == [None, None]
+
+
+def test_live_skips_a_game_with_no_market_line(tmp_path, slate):
+    now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
+    slate[1].home_moneyline = None
+    out = live.run(Fake(lambda s, p: '{"home_win_prob": 0.6}'), "with_market", week=3, out_dir=tmp_path,
+                   clock=_clock(now), all_games=slate, injuries=_inj("NE", "BUF", "NYJ", "SEA"),
+                   log=lambda *_: None)
+    assert [json.loads(line)["game_id"] for line in out.read_text().splitlines()[1:]] == ["w3b"]
+
+
 def test_live_waits_for_both_injury_reports(tmp_path, slate):
     now = datetime(2026, 9, 12, 12, 0, tzinfo=timezone.utc)
     out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=_clock(now), all_games=slate,

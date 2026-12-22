@@ -19,8 +19,10 @@ than main, because main deploys the app.
 Games that kick off within --margin minutes, or have already started, are
 never asked. With --within, only games kicking off in the next few hours are
 asked, so a pick sees the final injury report, as the backtest's did; run it
-hourly from cron (scripts/forecaster_live.sh). A game already in the file is never asked again, so a pick
-can't be revised after the fact.
+hourly from cron (scripts/forecaster_live.sh). A game already in the file is
+never asked again, so a pick can't be revised after the fact. A failed call
+(a timeout, say) is not a pick and is retried on the next run; an answer with
+no usable number is a pick, and scores as 50%.
 """
 
 from __future__ import annotations
@@ -132,6 +134,11 @@ def run(
         for g in missing:
             log(f"skip {g.game_id}: no week {week} injury report yet for both teams (re-run after a fresh snapshot)")
         todo = [g for g in todo if g not in missing]
+    if "market" in condition:
+        for g in todo:
+            if market_prob(g) is None:
+                log(f"skip {g.game_id}: no market line yet (re-run after a fresh snapshot)")
+        todo = [g for g in todo if market_prob(g) is not None]
 
     header = {
         "kind": "live", "model": backend.name, "condition": condition, "season": season,
@@ -147,6 +154,9 @@ def run(
             continue
         prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
         row = ask(backend, g, prompt, retries)
+        if row["error"]:  # the model never answered, so this isn't a pick; the next run asks again
+            log(f"[{i}/{len(todo)}] {g.game_id}: call failed, not recorded ({row['error']})")
+            continue
         row.update({
             "week": g.week,
             "made_at": asked_at.isoformat(timespec="seconds"),

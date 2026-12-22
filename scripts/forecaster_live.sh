@@ -12,6 +12,9 @@
 # MODELS lists backend:model:condition triples; override it in the cron line.
 set -euo pipefail
 
+exec 9>"$(git rev-parse --git-dir)/forecaster-live.lock"
+flock -n 9 || { echo "another live run is still going"; exit 0; }
+
 git checkout -q -- forecaster/data/MANIFEST.json  # each run re-freezes it; only picks are committed
 
 MODELS="${MODELS:-llm:gpt-oss-120b:with_elo llm:gpt-oss-120b:with_market llm:gpt-oss-120b:alone llm:gpt-6.1-terra:with_elo}"
@@ -32,5 +35,8 @@ done
 if [ -n "$(git status --porcelain forecaster/results/live)" ]; then
   git add forecaster/results/live
   git commit -q -m "forecaster: live picks $(date -u +%Y-%m-%dT%H:%MZ)"
+fi
+# Checked separately, so a push that failed last hour is retried even with no new picks.
+if [ -n "$(git rev-list "origin/$BRANCH..HEAD")" ]; then
   git push -q origin "$BRANCH"
 fi

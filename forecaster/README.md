@@ -11,15 +11,17 @@ to its database.
 
 ## Short answer
 
-- **Given Elo's odds as a starting point, gpt-oss-120b scored 795 points
-  against Elo's 676**, about 0.6 points a game, and came out ahead in 93% of
-  bootstrap resamples. That is a promising sign, not a proven edge: the 95%
-  interval still includes zero.
-- **On the facts alone, no model reliably beat Elo.** gpt-oss-120b finished
-  28 points ahead, with an interval of about plus or minus 350 points.
-- **Nothing here is statistically significant at 192 games.** At the gap
-  gpt-oss showed, telling it apart from noise would take roughly 390 games,
-  about a season and a half.
+- **Given Elo's odds as a starting point, gpt-oss-120b looks slightly better
+  than Elo, by less than its first run suggested.** That first pass scored
+  795 points to Elo's 676, but it was the best of six. Five fresh passes
+  averaged 706 (range 622 to 770). Averaging their five answers per game
+  scored 722, 47 points ahead of Elo, with a 95% interval of -104 to +200.
+- **On the facts alone, no model reliably beat Elo.** gpt-oss's five fresh
+  passes averaged 648 points, below Elo's 676 (averaging their answers per
+  game gave 685, 9 ahead), and GPT-6 Luna scored 555.
+- **Nothing here is statistically significant at 192 games.** At the
+  averaged gpt-oss gap, telling it apart from noise would take about 2,200
+  games, roughly eight seasons.
 
 ## How the backtest works
 
@@ -89,12 +91,39 @@ remember, how the games went.
 | Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) | 68% |
 | gpt-oss-120b, facts only (`alone`) | 702.9 | 0.2134 | 0.6159 | 65.6% | +27.5 (-319.4 to +380.6) | 57% |
 | GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) | 64% |
+| GPT-6 Luna, given Elo's odds (`with_elo`) | 677.0 | 0.2147 | 0.6178 | 66.1% | +1.6 (-150.8 to +159.5) | 51% |
 | N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | | |
+| GPT-6 Luna, facts only (`alone`) | 554.7 | 0.2211 | 0.6349 | 67.2% | -120.8 (-428.0 to +196.0) | 23% |
 
-192 scored games. One of gpt-oss's `alone` replies had no usable number and
-scored as 50%. Every run's picks are in `results/`, and `results/report.txt`
-has the full report, with calibration tables and each forecaster's worst
-misses.
+192 scored games, one pass per row (the gpt-oss rows are its first pass).
+One of gpt-oss's `alone` replies had no usable number and scored as 50%.
+Every run's picks are in `results/`. `results/report.txt` and
+`results/report-gpt-6-luna.txt` have the full reports, with calibration
+tables and each forecaster's worst misses.
+
+### Repeated runs
+
+Each pick above is one sample from the model, so a lucky or unlucky draw
+moves a run's score. gpt-oss was asked every game five more times per
+condition (`run --repeats 5`). `results/stability-gpt-oss-120b-repeats.txt`
+has the output.
+
+| gpt-oss-120b, five fresh passes | Each pass | Mean (sd) | Five answers averaged per game | vs Elo, 95% interval | Ahead of Elo in resamples |
+|---|---|---:|---:|---|---:|
+| Given Elo's odds (`with_elo`) | 622, 720, 770, 701, 716 | 706 (54) | 722.0 | +46.5 (-103.9 to +200.0) | 72% |
+| Facts only (`alone`) | 578, 731, 708, 685, 538 | 648 (85) | 684.9 | +9.4 (-323.4 to +347.1) | 53% |
+
+- **The first `with_elo` pass was a high draw.** At 795 it scored above all
+  five fresh passes. Four of the five still beat Elo, by 25 to 94 points, and
+  one trailed it by 54.
+- **The facts-only passes swing more.** They ranged over 193 points, and
+  two of the five finished below Elo.
+- **Averaging helps a little.** The averaged answer beat the mean single
+  pass in both conditions, as averaging usually does, but it didn't change
+  the picture.
+
+Repeats measure the model's stability. They don't add games, so they can't
+fix the sample-size limit.
 
 ### How sure we are
 
@@ -105,22 +134,23 @@ The ordering is a result to retest, not a ranking.
 A few things point the same way, which is why the `with_elo` result is worth
 following up:
 
-- **gpt-oss with Elo is the steadiest gain.** It led Elo in both halves of
-  the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), and its interval is
-  much narrower than the `alone` run's, because it mostly makes small changes
-  to a decent line rather than starting from scratch.
-- **The `alone` result is not stable.** gpt-oss on facts only led Elo by 114
-  points in weeks 1 to 6 and trailed it by 86 in weeks 7 to 13. One guess,
-  not tested: Elo's early lines lean on last season's ratings, and the
-  injury report helps most while those are stale.
+- **gpt-oss with Elo is the steadiest gain.** Its first pass led Elo in both
+  halves of the sample (+30 in weeks 1 to 6, +89 in weeks 7 to 13), four of
+  five fresh passes beat Elo, and its interval is much narrower than the
+  `alone` runs', because it mostly makes small changes to a decent line
+  rather than starting from scratch.
+- **The `alone` result is not stable.** gpt-oss's first facts-only pass led
+  Elo by 114 points in weeks 1 to 6 and trailed it by 86 in weeks 7 to 13,
+  and its fresh passes ranged from 138 points behind Elo to 56 ahead. One
+  guess, not tested: Elo's early lines lean on last season's ratings, and
+  the injury report helps most while those are stale.
 - **Sample size is the binding limit.** From the spread of the per-game
-  differences, gpt-oss's `with_elo` gap would need about 390 games to clear
-  the usual 95% bar if it held at the same size. Terra's smaller gap would
-  need several thousand.
+  differences, the averaged gpt-oss `with_elo` gap would need about 2,200
+  games to clear the usual 95% bar if it held at the same size.
 
 ### What the models did with Elo's number
 
-The two `with_elo` runs behaved differently.
+The `with_elo` runs behaved differently.
 
 - **Terra mostly kept Elo's line.** Its median change was about 2
   percentage points, and it moved 5 percentage points or more on 33 of 192
@@ -128,6 +158,8 @@ The two `with_elo` runs behaved differently.
 - **gpt-oss adjusted more.** Its median change was about 5 percentage
   points, and it moved 5 or more on 89 games. Head to head, gpt-oss beat Terra by 96 points
   (95% interval -15 to +207), so this is not a settled difference either.
+- **Luna sat in between.** Its median change was about 3 percentage points,
+  and it moved 5 or more on 50 games. It finished level with Elo (+1.6).
 
 ### Calibration and misses
 
@@ -135,7 +167,8 @@ The two `with_elo` runs behaved differently.
   only 49% of the time (69 games). The market's buckets, and gpt-oss's
   `with_elo` buckets, sit within a few points of what they said for most
   ranges.
-- **The worst LLM misses share a pattern.** All three LLM runs have the
+- **The worst LLM misses share a pattern.** All five single-pass LLM runs in
+  the table have the
   same two games among their five worst picks: Seattle at Washington and
   Buffalo at New England, where the model marked down a team missing its
   starting quarterback and that team won. Five misses per run are an
@@ -145,11 +178,11 @@ The two `with_elo` runs behaved differently.
 ## Limits
 
 - **192 games**, one season, weeks 1 to 13. See above.
-- **Two LLMs, one prompt.** Results could move with the prompt wording, the
-  sampling settings, or another run of the same model; each run here is a
-  single pass.
-- **Terra hasn't been through the leakage probe yet**, so its row should be
-  read with that caveat.
+- **Three LLMs, one prompt.** Results could move with the prompt wording or
+  the sampling settings. Only gpt-oss was repeated, so Terra's and Luna's
+  rows are single draws.
+- **Terra and Luna haven't been through the leakage probe yet**, so their
+  rows should be read with that caveat.
 - **The fact sheet is thin on purpose.** It has records and injuries but no
   stats, depth charts or news. A model's own background knowledge of rosters
   and coaches is older than the season (gpt-oss's stops in mid-2024).
@@ -162,14 +195,7 @@ The two `with_elo` runs behaved differently.
 
 ## What's next
 
-- **Repeated runs.** Each row above is one pass, and a model with sampling
-  on can give a different number when asked again, so part of any gap could
-  be a lucky or unlucky draw. Five gpt-oss passes per condition
-  (`run --repeats 5`, scored with `stability`) will show how much a run's
-  score moves between passes and whether averaging the five answers per game
-  helps. This measures the model's stability. It doesn't add games, so it
-  can't fix the sample-size limit above.
-- **Probe Terra** for leakage, so its row stands on the same footing.
+- **Probe Terra and Luna** for leakage, so their rows stand on the same footing.
 - **Rerun at season's end.** Weeks 14 to 18 add about 80 games, which still
   won't settle the question on its own but narrows the intervals.
 - **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to

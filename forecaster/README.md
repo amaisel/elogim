@@ -119,8 +119,8 @@ has the output.
 - **The facts-only passes swing more.** They ranged over 193 points, and
   two of the five finished below Elo.
 - **Averaging helps a little.** The averaged answer beat the mean single
-  pass in both conditions, as averaging usually does, but it didn't change
-  the picture.
+  pass in both conditions, which a squared-error score like this one
+  guarantees, but it didn't change the picture.
 
 Repeats measure the model's stability. They don't add games, so they can't
 fix the sample-size limit.
@@ -156,8 +156,10 @@ The `with_elo` runs behaved differently.
   percentage points, and it moved 5 percentage points or more on 33 of 192
   games.
 - **gpt-oss adjusted more.** Its median change was about 5 percentage
-  points, and it moved 5 or more on 89 games. Head to head, gpt-oss beat Terra by 96 points
-  (95% interval -15 to +207), so this is not a settled difference either.
+  points, and it moved 5 or more on 89 games. Head to head, gpt-oss's first
+  pass beat Terra by 96 points (95% interval -15 to +207), but its five-pass
+  average led Terra by only 23 (-62 to +109), so this is not a settled
+  difference either.
 - **Luna sat in between.** Its median change was about 3 percentage points,
   and it moved 5 or more on 50 games. It finished level with Elo (+1.6).
 
@@ -167,13 +169,13 @@ The `with_elo` runs behaved differently.
   only 49% of the time (69 games). The market's buckets, and gpt-oss's
   `with_elo` buckets, sit within a few points of what they said for most
   ranges.
-- **The worst LLM misses share a pattern.** All five single-pass LLM runs in
-  the table have the
-  same two games among their five worst picks: Seattle at Washington and
-  Buffalo at New England, where the model marked down a team missing its
-  starting quarterback and that team won. Five misses per run are an
-  anecdote, not a finding, but they suggest where the injury reasoning
-  overreaches.
+- **The worst LLM misses share a pattern.** All five single-pass LLM runs
+  in the table have the same two games among their five worst picks:
+  Seattle at Washington and Buffalo at New England, where the model marked
+  down a team missing its starting quarterback and that team won. Elo also
+  missed Seattle at Washington, so not all of that is the injury reasoning.
+  Five misses per run are an anecdote, not a finding, but they suggest
+  where the injury reasoning overreaches.
 
 ## Limits
 
@@ -236,7 +238,8 @@ Backends: `llm` (the `llm` CLI), `mlx` (local on Apple Silicon, needs
 Runs are JSON Lines and resume where they stopped. The `--out` examples
 give the probe and the `alone` run fresh files so the probe won't overwrite
 the saved result and the run won't skip every game. The LLM runs above went
-through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`).
+through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
+`--model gpt-6-luna`).
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.

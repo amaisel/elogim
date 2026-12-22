@@ -151,9 +151,9 @@ following up:
 - **Sample size is the binding limit.** The per-game point differences
   between the averaged gpt-oss `with_elo` picks and Elo have a mean of 0.24
   and a standard deviation of 5.8. At that size, about 2,200 games would put
-  the gap at the usual 95% bar, with an even chance of landing on either
-  side, and about 4,500 would give an 80% chance of clearing it. Older
-  seasons can't simply be added: games before mid-2024 fall inside
+  the gap at the usual 95% bar, with only an even chance of clearing it,
+  and about 4,500 would give an 80% chance of clearing it. Older
+  seasons can't simply be added: games before mid-2024 could be in
   gpt-oss's training data, so the clean pool is the 2024 to 2026 seasons,
   about 820 regular-season games.
 
@@ -174,7 +174,7 @@ The `with_elo` runs behaved differently.
 
 ### Calibration and misses
 
-- **Elo's mid-range picks were off.** Teams Elo gave a 60 to 70% chance won
+- **Elo's 60 to 70% picks came in low.** Teams Elo gave a 60 to 70% chance won
   only 49% of the time (69 games, 95% interval about 38 to 61%). That is one
   of five buckets, and the buckets on either side ran the other way, so it
   is worth watching rather than a settled flaw. The market's buckets, and
@@ -215,8 +215,10 @@ The `with_elo` runs behaved differently.
   nflverse has their games, moneylines and injury reports, so they add about
   540 clean games (the code currently fixes the season at 2026). With all
   three seasons the test reaches about 820 games, still short of the 2,200
-  to 4,500 above, so it would tighten the interval rather than settle it.
-  Each model would need the leakage probe on those seasons first.
+  to 4,500 above. That would make the interval about half as wide, which
+  tightens it rather than settles it. This helps gpt-oss. Terra and Luna can
+  use those seasons only if their published cutoffs are also before
+  September 2024, and the probe should still be run.
 - **A local run:** Qwen3.5-4B on Apple Silicon through the `mlx` backend, to
   see whether a small local model can do any of this.
 

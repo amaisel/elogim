@@ -3,7 +3,7 @@
 #
 # GitHub only runs scheduled workflows on a best-effort basis, and in practice
 # deprioritises them heavily: measured over one August night, a */10 schedule
-# fired at a median of 46 minutes apart and once went 81. Render's free tier
+# fired at a median of about 44 minutes apart and once went 81. Render's free tier
 # sleeps after ~15 minutes idle, so those gaps kept the instance asleep and let
 # scores go stale for over an hour -- exactly the two things the pings existed
 # to prevent.

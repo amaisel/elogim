@@ -372,7 +372,7 @@ API) or it exits without doing anything.
 It deliberately lives on GitHub rather than as an endpoint on the app: a
 watchdog hosted inside the thing it is watching is no use when that thing is
 what is down. The scheduled-workflow drift that got the old keep-alive pings
-retired — a median 46 minutes between firings, see `sync-ping.yml` — does not
+retired — a median of about 44 minutes between firings, see `sync-ping.yml` — does not
 matter here, because it only has to find a job that is already off.
 
 It re-enables a job only when the last run *failed*, so one you switched off by
@@ -609,7 +609,7 @@ the next window or the next time anyone opens the site.
 
 This *was* a scheduled GitHub Actions workflow. GitHub runs scheduled
 workflows best-effort and deprioritises them heavily: measured over one August
-night, a `*/10` schedule fired a median of **46 minutes** apart and once went
+night, a `*/10` schedule fired a median of about **44 minutes** apart and once went
 **81**. Render sleeps at ~15 minutes idle, so the pings neither kept it warm
 nor kept scores fresh — neither thing they existed to do. The workflow file
 survives as the manual smoke test described in step e.

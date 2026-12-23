@@ -1,4 +1,4 @@
-"""Build each game's fact sheet from information published before kickoff.
+"""Build each game's fact sheet from pre-game information.
 
 What goes in: both teams, home or neutral site, rest days, division game,
 roof, each team's record from earlier weeks only, and the final injury
@@ -11,6 +11,10 @@ What stays out: the score, the betting line, weather readings and the
 actual starting quarterbacks (those are recorded after the game; the
 snapshot drops them). Records count only weeks before this game's week, so
 a Thursday result never reaches a Sunday prompt.
+
+Two inputs aren't from before game day (see README.md): one 2024 injury row
+was changed after kickoff, and open/closed at a retractable roof is filled in
+later. Both stay, so the saved runs' prompts can be rebuilt.
 """
 
 from __future__ import annotations

@@ -85,12 +85,18 @@ times, and read off the middle 95% of the totals.
 A backtest on a finished season is only fair if the model can't see, or
 remember, how the games went.
 
-- **Nothing post-game reaches a prompt.** The snapshot drops the scores,
-  weather readings, the actual starting quarterbacks and the referee before
-  any prompt is built. Records count weeks before the game's week, so a
+- **Post-game facts are kept out of the prompts, with one known miss.** A
+  game's score never reaches its own prompt, and the snapshot drops the
+  weather readings, the actual starting quarterbacks and the referee. Records
+  count weeks before the game's week, so a
   Thursday result never reaches a Sunday prompt. The betting line is also
   kept out, so the market stays a separate benchmark.
   `tests/test_forecaster.py` checks these guards.
+- **The miss is one injury line in one of the 750 games.** Baltimore at
+  Kansas City, week 1 of 2024, lists Kyle Van Noy as out, a row nflverse
+  last changed about three hours after kickoff. Without that game, gpt-oss
+  given Elo's odds leads Elo by 220 points (-118 to +577) instead of 222, and
+  on the facts alone trails by 108 (-774 to +548) instead of 101.
 - **Elo can't peek either.** A test checks that the replay sets each game's
   line before that game's result moves the ratings.
 - **Memory is tested directly.** `python -m forecaster probe` asks a model
@@ -110,10 +116,14 @@ remember, how the games went.
 | gpt-oss-120b, given Elo's odds (`with_elo`) | 794.9 | 0.2086 | 0.6042 | 66.7% | +119.4 (-45.8 to +277.1) | 93% |
 | Betting market (no-vig moneyline) | 731.4 | 0.2119 | 0.6124 | 67.2% | +56.0 (-179.9 to +299.1) | 68% |
 | gpt-oss-120b, facts only (`alone`) | 702.9 | 0.2134 | 0.6159 | 65.6% | +27.5 (-319.4 to +380.6) | 57% |
-| GPT-6.1 Terra, given Elo's odds (`with_elo`) | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) | 64% |
-| GPT-6 Luna, given Elo's odds (`with_elo`) | 677.0 | 0.2147 | 0.6178 | 66.1% | +1.6 (-150.8 to +159.5) | 51% |
+| GPT-6.1 Terra, given Elo's odds (`with_elo`) † | 699.3 | 0.2136 | 0.6147 | 66.1% | +23.8 (-93.8 to +149.9) | 64% |
+| GPT-6 Luna, given Elo's odds (`with_elo`) † | 677.0 | 0.2147 | 0.6178 | 66.1% | +1.6 (-150.8 to +159.5) | 51% |
 | N4L Elo | 675.5 | 0.2148 | 0.6148 | 65.1% | | |
-| GPT-6 Luna, facts only (`alone`) | 554.7 | 0.2211 | 0.6349 | 67.2% | -120.8 (-428.0 to +196.0) | 23% |
+| GPT-6 Luna, facts only (`alone`) † | 554.7 | 0.2211 | 0.6349 | 67.2% | -120.8 (-428.0 to +196.0) | 23% |
+
+† Not yet probed for leakage. Terra was released on
+[October 26, 2026](https://vals.ai/models/openai_gpt-6.1-terra), after
+105 of these 192 games had been played.
 
 192 scored games, one pass per row (the gpt-oss rows are its first pass).
 One of gpt-oss's `alone` replies had no usable number and scored as 50%.
@@ -215,6 +225,12 @@ The `with_elo` runs behaved differently.
   rows are single draws.
 - **Terra and Luna haven't been through the leakage probe yet**, so their
   rows should be read with that caveat.
+- **Injury report timing can't be checked for 2025 and 2026.** nflverse's
+  2024 file says when each row last changed, which is how the late line above
+  was found. The later files don't.
+- **Some roof facts are from game day.** At the five stadiums with
+  retractable roofs, nflverse fills in open or closed later; 116 of the 750
+  fact sheets have it. Live prompts leave it out when it isn't known yet.
 - **The fact sheet is thin on purpose.** In the main table it has records and
   injuries but no stats, depth charts or news. A model's own background knowledge of rosters
   and coaches is older than the season (gpt-oss's stops in mid-2024).
@@ -278,8 +294,8 @@ Elo's and the market's numbers at that moment. A pick made before the game
 can't come from memory, whatever the model's training date, and the market
 line is timed like the pick. A game already picked is never asked again.
 Picks go to `results/live/2026/`, one file per model and condition, and
-`report` scores them like a backtest run. `scripts/forecaster_live.sh` runs
-this hourly from cron and pushes each batch to the
+`report` scores them like a backtest run, on only the games that were asked.
+`scripts/forecaster_live.sh` runs this hourly from cron and pushes each batch to the
 [`forecaster-picks`](https://github.com/amaisel/elogim/tree/forecaster-picks/forecaster/results/live/2026)
 branch, so picks have a public timestamp before kickoff.
 

@@ -13,8 +13,10 @@ under forecaster/data/:
   starting quarterbacks, the referee) are dropped here so no later step can
   leak them into a prompt by accident.
 - injuries_<season>.csv: the final weekly injury report (Out, Doubtful,
-  Questionable), which teams publish before the game. One file per season
-  backtested (2024 to 2026 by default).
+  Questionable), which teams publish before the game. One 2024 row was changed
+  after kickoff (README.md > Keeping it honest); it is kept so the file still
+  matches the hash in the saved runs. One file per season backtested (2024 to
+  2026 by default).
 
 Live picks (forecaster/live.py) re-freeze before each run, so the hashes a
 live row records name the data it was made from.

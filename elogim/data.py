@@ -584,7 +584,8 @@ def authenticate(db, username: str, code: str, trusted_device: bool = False) -> 
     themselves onto the roster. Raises ValueError on any failure.
 
     `trusted_device` is True when the request carries this player's own
-    device cookie (a browser they have signed in on before). Such a request
+    device cookie, issued under their current code (a browser they have signed
+    in on since the last reset). Such a request
     ignores the account lockout and does not add to it: the lockout exists to
     stop strangers guessing, and without this exemption a stranger could keep
     any player -- the admin included -- locked out indefinitely just by

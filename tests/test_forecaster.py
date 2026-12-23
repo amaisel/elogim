@@ -280,6 +280,34 @@ def test_live_asks_only_games_that_have_not_kicked_off(tmp_path, slate):
     assert "Elo rating model" in rows[1]["prompt"]
 
 
+@pytest.mark.parametrize("seconds", [0, 900, 901])
+def test_live_discards_answer_at_margin_or_later(tmp_path, slate, seconds):
+    start = datetime(2026, 9, 13, 16, 30, tzinfo=timezone.utc)
+    cutoff = start + timedelta(minutes=15)
+    times = iter([start, start, cutoff + timedelta(seconds=seconds)])
+    out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=lambda: next(times),
+                   all_games=slate, injuries=_inj("NE", "BUF"), log=lambda *_: None)
+    assert not out.exists()
+    assert not list(tmp_path.rglob("baseline*.jsonl"))
+
+
+def test_live_records_answer_time_separately_from_request(tmp_path, slate):
+    start = datetime(2026, 9, 13, 16, 30, tzinfo=timezone.utc)
+    end = start + timedelta(seconds=20)
+    times = iter([start, start, end])
+    out = live.run(Fake(), "alone", week=3, out_dir=tmp_path, clock=lambda: next(times),
+                   all_games=slate, injuries=_inj("NE", "BUF"), log=lambda *_: None)
+    row = json.loads(out.read_text().splitlines()[1])
+    assert row["made_at"] == end.isoformat()
+    assert row["asked_at"] == start.isoformat()
+
+
+def test_live_rejects_negative_margin(tmp_path, slate):
+    with pytest.raises(ValueError, match="margin"):
+        live.run(Fake(), "alone", week=3, out_dir=tmp_path, margin=timedelta(minutes=-1),
+                 all_games=slate, injuries=_inj("NE", "BUF"))
+
+
 def test_live_never_asks_a_game_twice(tmp_path, slate):
     calls = []
 

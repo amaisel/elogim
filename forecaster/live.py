@@ -5,7 +5,8 @@ seen the results. A pick made before kickoff can't have, whatever the
 model's training date. This module asks a model about upcoming games only
 and records, for every pick:
 
-- made_at and kickoff_utc, so anyone can check the pick came first;
+- asked_at, made_at (answer received) and kickoff_utc. Older model rows
+  without asked_at used made_at for request time. Baselines use run start;
 - the exact prompt the model saw and the snapshot hashes behind it;
 - Elo's and the market's probability at that moment, so the baselines are
   timed like the pick (the backtest's market line has no such timing).
@@ -17,7 +18,8 @@ after each run: the commit is a public timestamp. Push to a branch other
 than main, because main deploys the app.
 
 Games that kick off within --margin minutes, or have already started, are
-never asked. With --within, only games kicking off in the next few hours are
+skipped. Replies arriving at or after that cutoff are discarded, including
+retries. With --within, only games kicking off in the next few hours are
 asked, so a pick sees the final injury report, as the backtest's did; run it
 hourly from cron (scripts/forecaster_live.sh). A game already in the file is
 never asked again, so a pick can't be revised after the fact. A failed call
@@ -117,6 +119,8 @@ def run(
     all_games: list[Game] | None = None,
     injuries: dict | None = None,
 ) -> Path:
+    if margin < timedelta(0):
+        raise ValueError("margin must be nonnegative")
     now = clock()
     all_games = all_games if all_games is not None else replay(load_games())
     injuries = injuries if injuries is not None else load_injuries(season)
@@ -157,9 +161,14 @@ def run(
         if row["error"]:  # the model never answered, so this isn't a pick; the next run asks again
             log(f"[{i}/{len(todo)}] {g.game_id}: call failed, not recorded ({row['error']})")
             continue
+        received_at = clock()
+        if received_at >= kickoff_utc(g) - margin:
+            log(f"skip {g.game_id}: answer arrived at or after cutoff")
+            continue
         row.update({
             "week": g.week,
-            "made_at": asked_at.isoformat(timespec="seconds"),
+            "asked_at": asked_at.isoformat(timespec="seconds"),
+            "made_at": received_at.isoformat(timespec="seconds"),
             "kickoff_utc": kickoff_utc(g).isoformat(timespec="seconds"),
             "elo_prob": round(g.elo_prob, 4),
             "market_prob": None if market_prob(g) is None else round(market_prob(g), 4),
@@ -169,7 +178,8 @@ def run(
         _append(out, header, [row])
         asked.append(g)
         log(f"[{i}/{len(todo)}] {g.game_id} -> {row['prob']}")
-    record_baselines(asked, season, now, out_dir)
-    if not asked:
+    if asked:
+        record_baselines(asked, season, now, out_dir)
+    else:
         log(f"nothing to ask for {season} week {week}")
     return out

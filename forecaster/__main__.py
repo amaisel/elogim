@@ -153,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         entry = {"model": meta["model"], "condition": meta["condition"], **score.metrics(picks, games)}
         if against is not None and Path(path).resolve() != Path(a.against).resolve():
             entry["vs_elo"] = score.bootstrap_vs(picks, against, games)
+            entry["vs_elo_week"] = score.bootstrap_vs(picks, against, games, unit="week")
         entry["calibration"] = score.calibration(picks, games)
         if a.misses:
             entry["misses"] = score.misses(picks, games, a.misses)
@@ -162,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0
 
-    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc':>7}  vs Elo (95% CI)")
+    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc/all':>7}  vs Elo (game 95% CI)")
     for e in sorted(report, key=lambda e: -e["points_538"]):
         vs = e.get("vs_elo")
         vs_s = f"{vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f})" if vs else ""
@@ -171,6 +172,14 @@ def main(argv: list[str] | None = None) -> int:
               + (f"  [{e['unusable']} unusable]" if e["unusable"] else ""))
     for e in report:
         print(f"\nCalibration, {e['model']} {e['condition']} (favourite's chance said vs won):")
+        decided = e["accuracy_when_decided"]
+        conditional = f"{decided:.1%}" if decided is not None else "n/a"
+        print(f"  directional picks: {e['decided_games']}/{e['games']} ({e['decided_coverage']:.1%}); "
+              f"accuracy among these {conditional}; {e['neutral_picks']} neutral, {e['unusable']} unusable")
+        week = e.get("vs_elo_week")
+        if week:
+            print(f"  vs Elo, week sensitivity ({week['resampling_units']} season-weeks):"
+                  f" {week['diff']:+.1f} ({week['ci95'][0]:+.1f}, {week['ci95'][1]:+.1f})")
         for c in e["calibration"]:
             if c["n"]:
                 print(f"  {c['range']:<9} n={c['n']:<4} said {c['said']:.0%}  won {c['won']:.0%}")
@@ -205,6 +214,9 @@ def _stability(a: argparse.Namespace) -> int:
     print(f"  averaged probability: {av['points_538']:.1f} pts  brier {av['brier']:.4f}  log loss {av['log_loss']:.4f}"
           f"  vs Elo {vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f}),"
           f" ahead in {vs['share_better']:.0%} of resamples")
+    week = result["averaged_vs_week"]
+    print(f"  week sensitivity ({week['resampling_units']} season-weeks): "
+          f"{week['diff']:+.1f} ({week['ci95'][0]:+.1f}, {week['ci95'][1]:+.1f})")
     return 0
 
 

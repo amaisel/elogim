@@ -68,7 +68,13 @@ are not usable forecasts. The 1% to 99% clipping rule is unchanged.
 **Scoring.** Each pick earns the league's own points, `25 - 100 * (p - outcome)^2`:
 up to +25 for a confident right pick, down to -75 for a confident wrong one,
 and 0 for a coin flip. The report also gives the plain Brier score, log
-loss, how often the favourite won, and a calibration table.
+loss, winner-pick accuracy, and a calibration table. The historical
+"Picked winner" column divides correct directional picks by all scored games,
+including neutral (exactly 50%) and missing picks in the denominator.
+New reports also show directional coverage and accuracy conditional on a
+directional pick; a missing or neutral pick is not a selected winner.
+The legacy favourite calibration uses the home team as its reference at
+exactly 50%; directional coverage is reported separately.
 
 **Baselines.**
 
@@ -80,7 +86,15 @@ loss, how often the favourite won, and a calibration table.
 
 **Uncertainty.** Each comparison with Elo is paired by game: take the
 per-game point difference, resample the games with replacement 2,000
-times, and read off the middle 95% of the totals.
+times, and read off the middle 95% of the totals. New reports retain that
+interval and also resample whole season-weeks as a sensitivity check:
+sum the paired differences within each season-week, then draw the same
+number of week blocks with replacement. This keeps within-week dependence
+intact and allows the number of games in a draw to vary. It does not capture
+cross-week dependence (including repeated teams), and intervals based on few
+weeks are unstable. The historical intervals below still use game resampling;
+no week-block estimates have been computed against the frozen original
+snapshot in this revision.
 
 ## Keeping it honest
 

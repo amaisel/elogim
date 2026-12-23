@@ -39,6 +39,8 @@ def metrics(picks: dict[str, dict], games: list[Game]) -> dict:
     n = len(pairs)
     scored = [g for g in games if g.outcome is not None]
     missing = sum(1 for g in scored if (picks.get(g.game_id) or {}).get("prob") is None)
+    decided = [(p, o) for p, o in pairs if p != 0.5]
+    correct = sum((p > 0.5) == (o == 1.0) for p, o in decided)
     eps = 1e-6
     return {
         "games": n,
@@ -47,7 +49,12 @@ def metrics(picks: dict[str, dict], games: list[Game]) -> dict:
         "brier": round(sum((p - o) ** 2 for p, o in pairs) / n, 4),
         "log_loss": round(-sum(o * math.log(max(p, eps)) + (1 - o) * math.log(max(1 - p, eps))
                                for p, o in pairs) / n, 4),
-        "accuracy": round(sum((p > 0.5) == (o == 1.0) for p, o in pairs if p != 0.5) / n, 3),
+        # Preserve the original denominator, where neutral/missing picks earn no win.
+        "accuracy": round(correct / n, 3),
+        "neutral_picks": n - len(decided) - missing,
+        "decided_games": len(decided),
+        "decided_coverage": round(len(decided) / n, 3),
+        "accuracy_when_decided": round(correct / len(decided), 3) if decided else None,
     }
 
 
@@ -71,14 +78,30 @@ def calibration(picks: dict[str, dict], games: list[Game], bins: int = 5) -> lis
 
 
 def bootstrap_vs(a: dict[str, dict], b: dict[str, dict], games: list[Game],
-                 n: int = 2000, seed: int = 0) -> dict:
-    """538 points of a minus b, with a 95% interval from resampling games."""
+                 n: int = 2000, seed: int = 0, unit: str = "game") -> dict:
+    """Paired 538-point difference, resampling games or whole season-week totals.
+
+    The week sensitivity retains within-week dependence but not cross-week
+    dependence. It draws as many weeks as observed, allowing game counts to vary.
+    """
+    if unit not in ("game", "week"):
+        raise ValueError("unit must be game or week")
     pa, pb = _probs(a, games), _probs(b, games)
     diffs = [brier_points(x[0], x[1]) - brier_points(y[0], y[1]) for x, y in zip(pa, pb)]
+    blocks = diffs
+    if unit == "week":
+        by_week: dict[tuple[int, int], float] = {}
+        scored = (g for g in games if g.outcome is not None)
+        for g, diff in zip(scored, diffs):
+            key = (g.season, g.week)
+            by_week[key] = by_week.get(key, 0.0) + diff
+        blocks = [by_week[key] for key in sorted(by_week)]
     rng = random.Random(seed)
-    totals = sorted(sum(rng.choice(diffs) for _ in diffs) for _ in range(n))
+    totals = sorted(sum(rng.choice(blocks) for _ in blocks) for _ in range(n))
     return {
         "diff": round(sum(diffs), 1),
+        "resampling_unit": unit,
+        "resampling_units": len(blocks),
         "ci95": (round(totals[int(0.025 * n)], 1), round(totals[int(0.975 * n) - 1], 1)),
         "share_better": round(sum(t > 0 for t in totals) / n, 3),
     }
@@ -117,6 +140,7 @@ def stability(runs: list[dict[str, dict]], against: dict[str, dict], games: list
         "points_range": (min(points), max(points)),
         "averaged": metrics(averaged, games),
         "averaged_vs": bootstrap_vs(averaged, against, games),
+        "averaged_vs_week": bootstrap_vs(averaged, against, games, unit="week"),
     }
 
 

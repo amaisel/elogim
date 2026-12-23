@@ -69,31 +69,50 @@ def build_prompt(condition: str, g: Game, facts: str) -> str:
     return template.format(facts=facts, home=g.home, elo=g.elo_prob, market=market or 0.0)
 
 
-# The negative lookahead stops a garbled number like "0. nine" being read as 0.
-_NUM = re.compile(r'"?home_win_prob"?\s*[:=]\s*"?([0-9]*\.?[0-9]+)(?![0-9.])\s*(%?)')
+# Read the whole value, not a numeric prefix of a malformed token.
+_NUM = re.compile(r'(?<!\w)"?home_win_prob"?\s*[:=]\s*(?:"([^"\n]*)"|([^\s,}\]]+(?:[ \t]+%)?))')
+_VALUE = re.compile(r'([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)')
+
+
+def _probability(value: object) -> float | None:
+    """Normalize a number or percentage, without treating booleans as numbers."""
+    if isinstance(value, bool):
+        return None
+    percent = False
+    if isinstance(value, str):
+        match = _VALUE.fullmatch(value.strip())
+        if not match:
+            return None
+        value, unit = match.groups()
+        percent = unit == "%"
+    elif not isinstance(value, (int, float)):
+        return None
+    try:
+        prob = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return _clamp(prob / 100 if percent or prob > 1 else prob)
 
 
 def parse(text: str) -> tuple[float | None, str]:
     """Pull (probability, reason) out of a reply. Accepts 0.62, 62 or 62%."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    reason = ""
     match = re.search(r"\{.*\}", text, flags=re.S)
     if match:
         try:
             obj = json.loads(match.group(0))
-            reason = str(obj.get("reason", ""))[:300]
-            value = obj.get("home_win_prob")
-            if isinstance(value, str):
-                value = value.strip().rstrip("%")
-            prob = float(value)
-            return _clamp(prob / 100 if prob > 1 else prob), reason
-        except (ValueError, TypeError, AttributeError):
+        except ValueError:
             pass
+        else:
+            if isinstance(obj, dict):
+                # A valid JSON object with a bad probability is a failed reply;
+                # do not extract a different number from its reason.
+                reason = str(obj.get("reason", ""))[:300]
+                return _probability(obj.get("home_win_prob")), reason
     m = _NUM.search(text)
     if m:
-        prob = float(m.group(1))
-        return _clamp(prob / 100 if (m.group(2) or prob > 1) else prob), reason
-    return None, reason
+        return _probability(m.group(1) if m.group(1) is not None else m.group(2)), ""
+    return None, ""
 
 
 def _clamp(p: float) -> float | None:

@@ -92,9 +92,17 @@ sum the paired differences within each season-week, then draw the same
 number of week blocks with replacement. This keeps within-week dependence
 intact and allows the number of games in a draw to vary. It does not capture
 cross-week dependence (including repeated teams), and intervals based on few
-weeks are unstable. The historical intervals below still use game resampling;
-no week-block estimates have been computed against the frozen original
-snapshot in this revision.
+weeks are unstable. The historical tables below use game resampling.
+
+For the 750 scored games in 50 season weeks, the week intervals for point
+differences against Elo are −91.7 to +521.2 for the model given Elo,
+−764.5 to +540.1 for facts alone, and +142.0 to +1,181.0 for the market.
+Replacing the first pass with the five pass average for 2026 weeks 1 to 13
+gives −151.3 to +440.2 for the model given Elo. Only the market interval
+excludes zero. These checks use the saved predictions and the games.csv
+hash in data/MANIFEST.json, reconstructed with the snapshot column filter
+from [nflverse history](https://github.com/nflverse/nfldata/commit/cba7ef9fc30e80cfaf9d7cce5539910db63506c5).
+They verify scoring. They cannot establish what the models knew at prediction time.
 
 ## Keeping it honest
 

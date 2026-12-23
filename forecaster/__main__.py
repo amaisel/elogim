@@ -163,12 +163,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0
 
-    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc/all':>7}  vs Elo (game 95% CI)")
+    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc/all':>8}  vs Elo (game 95% CI)")
     for e in sorted(report, key=lambda e: -e["points_538"]):
         vs = e.get("vs_elo")
         vs_s = f"{vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f})" if vs else ""
         print(f"{e['model']:<34}{e['condition']:<10}{e['games']:>6}{e['points_538']:>9.1f}"
-              f"{e['brier']:>8.4f}{e['log_loss']:>9.4f}{e['accuracy']:>7.1%}  {vs_s}"
+              f"{e['brier']:>8.4f}{e['log_loss']:>9.4f}{e['accuracy']:>8.1%}  {vs_s}"
               + (f"  [{e['unusable']} unusable]" if e["unusable"] else ""))
     for e in report:
         print(f"\nCalibration, {e['model']} {e['condition']} (favourite's chance said vs won):")

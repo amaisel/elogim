@@ -344,6 +344,38 @@ def test_live_records_baselines_at_pick_time_once(tmp_path, slate):
     assert picks["w3a"]["prob"] == pytest.approx(market_prob(slate[1]))
 
 
+def _report_files(tmp_path, kind):
+    def write(name, meta, ids):
+        path = tmp_path / name
+        path.write_text("\n".join(json.dumps(r) for r in [meta, *({"game_id": i, "prob": 0.75} for i in ids)]) + "\n")
+        return str(path)
+
+    elo = write("elo.jsonl", {"kind": kind, "model": "elo", "condition": "baseline"}, ["w1b", "w2a"])
+    run = write("run.jsonl", {"kind": "live", "model": "m", "condition": "alone"}, ["w1b"])
+    return ["report", "--weeks", "1-3", "--json", "--against", elo, run]
+
+
+def test_live_report_leaves_out_games_nobody_was_asked_about(tmp_path, games, monkeypatch, capsys):
+    from forecaster import __main__ as cli
+
+    monkeypatch.setattr(cli, "_games", lambda *_: [g for g in games if g.played])
+    assert cli.main(_report_files(tmp_path, "live-baseline")) == 0
+    out, err = capsys.readouterr()
+    entry = json.loads(out)[0]
+    # w1a kicked off before live picks began; w2a was asked, so this model's blank still counts.
+    assert entry["games"] == 2 and entry["unusable"] == 1
+    assert "left out 2 finished game(s)" in err  # w1a, and the w2b tie, which is never scored
+
+
+def test_backtest_report_still_counts_a_missing_game_as_a_blank(tmp_path, games, monkeypatch, capsys):
+    from forecaster import __main__ as cli
+
+    monkeypatch.setattr(cli, "_games", lambda *_: [g for g in games if g.played])
+    assert cli.main(_report_files(tmp_path, "baseline")) == 0
+    entry = json.loads(capsys.readouterr().out)[0]
+    assert entry["games"] == 3 and entry["unusable"] == 2
+
+
 def test_current_week_is_the_next_one_with_a_game_to_play(slate):
     assert live.current_week(slate, 2026, datetime(2026, 9, 12, tzinfo=timezone.utc)) == 3
     assert live.current_week(slate, 2026, datetime(2026, 9, 14, tzinfo=timezone.utc)) is None

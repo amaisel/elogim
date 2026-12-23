@@ -7,7 +7,7 @@
 # early.
 #
 # Scheduled workflows were retired from this repo for good reason -- see
-# sync-ping.yml, where a */10 schedule measured a median 46 minutes between
+# sync-ping.yml, where a */10 schedule measured a median of about 44 minutes between
 # firings. That drift is fatal for a keep-alive ping against a 15-minute
 # hibernation timer. It is harmless here: this runs once a day and only needs
 # to catch a job that is already off, so an hour of slop costs nothing.

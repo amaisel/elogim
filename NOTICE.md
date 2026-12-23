@@ -29,6 +29,10 @@ published Brier-based formula.
 
 ## nflverse
 
+Two nflverse repositories are used, on different terms.
+
+### nfldata (schedules, results, betting lines)
+
 `elogim/backfill.py` fetches 2021-2025 schedules and results from
 [nflverse/nfldata](https://github.com/nflverse/nfldata).
 
@@ -49,7 +53,17 @@ nflverse is credited here and in `backfill.py` as a courtesy. If `nfldata`
 ever adopts a license, follow its attribution terms. Do not start committing
 a cached copy of `games.csv` without revisiting this section first.
 
-The offline backtest in `forecaster/` follows the same rule. `python -m
+### nflverse-data (injury reports)
+
+The offline backtest in `forecaster/` uses the 2024 to 2026 injury reports from
+[nflverse/nflverse-data](https://github.com/nflverse/nflverse-data), licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They are
+filtered to the columns and players the backtest needs and reformatted as text
+in its prompts.
+
+### What the backtest keeps
+
+Neither source's files are committed. `python -m
 forecaster snapshot` downloads `nfldata`'s `games.csv` and nflverse's 2024
 to 2026 injury reports onto the operator's machine; `forecaster/data/*.csv` is
 gitignored, and only a manifest of row counts and SHA-256 hashes is

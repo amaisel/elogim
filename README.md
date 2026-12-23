@@ -54,13 +54,13 @@ and limits: [forecaster/README.md](forecaster/README.md).
   forecast the model actually made, not one that has already absorbed the
   outcome.
 - **Sync is externally scheduled.** GitHub's scheduled workflows were measured
-  firing a `*/10` cron a median of 46 minutes apart, which let the free
-  instance sleep and scores go stale. Syncing moved to an external cron, a
-  daily watchdog re-arms that cron if it disables itself, and a freshness
-  alarm can fail loudly if ESPN data stops moving (it is paused for now,
+  firing a `*/10` cron a median of about 44 minutes apart over one night,
+  which let the free instance sleep and scores go stale. Syncing moved to an
+  external cron, a daily watchdog re-arms that cron if it disables itself, and
+  a freshness alarm can fail loudly if ESPN data stops moving (it is paused for now,
   after it fired more often than it found real problems). The reasoning is in the
   workflow headers and [DEPLOY.md](DEPLOY.md).
-- **~510 test cases** in the SQLite and PostgreSQL suite, plus a Playwright
+- **Over 500 test cases** in the SQLite and PostgreSQL suite, plus a Playwright
   suite for the slider, save-and-retry and phone layout, and an opt-in
   contract test against the live ESPN endpoint.
 
@@ -173,7 +173,7 @@ ESPN. Team names appear nominatively; club logos are deliberately not used.
 
 Historical data and the Elo update rule come from FiveThirtyEight (MIT, notice
 retained at [`og/LICENSE`](og/LICENSE)); recent seasons come from nflverse;
-live scores come from ESPN. Full details, including why the nflverse data
-needs no license grant here, are in [NOTICE.md](NOTICE.md).
+live scores come from ESPN. Full details, including the terms for each nflverse
+source, are in [NOTICE.md](NOTICE.md).
 
 This project itself is MIT licensed — see [LICENSE](LICENSE).

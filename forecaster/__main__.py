@@ -137,7 +137,16 @@ def main(argv: list[str] | None = None) -> int:
         return _stability(a)
 
     games = _games(a.weeks, a.season)
-    against = score.load_run(Path(a.against))[1] if Path(a.against).exists() else None
+    against_meta, against = score.load_run(Path(a.against)) if Path(a.against).exists() else ({}, None)
+    if against_meta.get("kind") == "live-baseline":
+        # A game that kicked off before live picks began was never asked, so it isn't a blank pick.
+        finished = len(games)
+        games = [g for g in games if g.game_id in against]
+        if len(games) < finished:
+            print(f"left out {finished - len(games)} finished game(s) with no live pick", file=sys.stderr)
+        if not any(g.outcome is not None for g in games):
+            print("report: no live pick has a result yet", file=sys.stderr)
+            return 1
     report = []
     for path in a.paths:
         meta, picks = score.load_run(Path(path))

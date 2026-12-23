@@ -297,6 +297,40 @@ def test_wrong_codes_from_the_owners_device_do_not_lock_the_account(client, db):
     assert row["locked_until"] is None
 
 
+def _guess_past_the_lockout(client, name):
+    """Wrong codes from fresh addresses; the reply to the right one after them."""
+    _lock_out_over_http(client, name)
+    return _login(client, name, "5678", ip="192.0.2.50")
+
+
+def test_a_code_reset_ends_a_devices_lockout_exemption(client, db):
+    """A browser cut off by a reset must not go on guessing the new code
+    without a lockout just because it signed in once."""
+    alice = create_player(db, "alice", "1234")
+    _login(client, "alice", "1234")
+    set_user_code(db, alice["id"], "5678")
+
+    assert b"Too many wrong codes. Try again" in _guess_past_the_lockout(client, "alice").data
+    assert b"Hi, alice" in client.get("/login").data, "still greeted, just not exempt"
+
+
+def test_a_device_cookie_from_before_epochs_is_greeted_but_not_exempt(deployed, client, db):
+    alice = create_player(db, "alice", "5678")
+    client.set_cookie(deployed.DEVICE_COOKIE, deployed._device_signer.dumps(alice["id"]))
+    assert b"Hi, alice" in client.get("/login").data
+
+    assert b"Too many wrong codes. Try again" in _guess_past_the_lockout(client, "alice").data
+
+
+def test_changing_your_own_code_keeps_this_device_exempt(client, db):
+    create_player(db, "alice", "1234")
+    _login(client, "alice", "1234")
+    client.post("/account/code", data={"current_code": "1234", "new_code": "5678"})
+    client.post("/logout")
+
+    assert _guess_past_the_lockout(client, "alice").status_code == 302
+
+
 def test_unknown_name_costs_the_same_hash_check_as_a_known_one(db, monkeypatch):
     """A wrong code for a real player runs a slow password hash (~100 ms);
     an unknown name used to return at once (~1 ms), so timing alone said

@@ -279,21 +279,42 @@ def close_db(exception):
 #     that player locked out for as long as they liked.
 #
 # The cookie identifies; it never authenticates. The code is still required.
+#
+# It also carries the session_epoch it was issued under. A code reset bumps
+# that, so an old cookie still gets the greeting but loses the lockout
+# exemption: otherwise a browser cut off by a reset could go on guessing the
+# new code with only the per-IP limit in its way. Cookies from before the
+# epoch was added hold a bare user id and are treated the same way, until the
+# next sign-in replaces them.
 DEVICE_COOKIE = "n4l_device"
 DEVICE_MAX_AGE = 365 * 24 * 60 * 60
 _device_signer = URLSafeTimedSerializer(app.secret_key, salt="n4l-device")
 
 
 def _device_user(db):
-    """The player this browser's device cookie names, or None."""
+    """(player, trusted): who this browser's device cookie names, or None, and
+    whether they signed in on it with their current code."""
     raw = request.cookies.get(DEVICE_COOKIE)
     if not raw:
-        return None
+        return None, False
     try:
-        user_id = _device_signer.loads(raw, max_age=DEVICE_MAX_AGE)
+        value = _device_signer.loads(raw, max_age=DEVICE_MAX_AGE)
     except BadSignature:
-        return None
-    return get_user(db, user_id) if isinstance(user_id, int) else None
+        return None, False
+    user_id, epoch = value if isinstance(value, list) and len(value) == 2 else (value, None)
+    user = get_user(db, user_id) if isinstance(user_id, int) else None
+    return user, user is not None and epoch == _col(user, "session_epoch", 0)
+
+
+def _set_device_cookie(resp, user) -> None:
+    resp.set_cookie(
+        DEVICE_COOKIE,
+        _device_signer.dumps([user["id"], _col(user, "session_epoch", 0)]),
+        max_age=DEVICE_MAX_AGE,
+        httponly=True,
+        secure=app.config["SESSION_COOKIE_SECURE"],
+        samesite="Lax",
+    )
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -302,13 +323,13 @@ def login():
     db = get_db()
     try:
         # ?switch drops the greeting, for a shared phone: "Not Alex?"
-        device_user = None if "switch" in request.args else _device_user(db)
+        device_user, current = (None, False) if "switch" in request.args else _device_user(db)
 
         if request.method == "POST":
             username = request.form.get("username", "").strip()
             code = request.form.get("code", "")
             ip = _client_ip()
-            trusted = device_user is not None and (
+            trusted = current and (
                 device_user["username"].lower() == username.lower()
             )
             try:
@@ -325,14 +346,7 @@ def login():
                 session["epoch"] = _col(user, "session_epoch", 0)
                 session.permanent = True
                 resp = redirect(url_for("index"))
-                resp.set_cookie(
-                    DEVICE_COOKIE,
-                    _device_signer.dumps(user["id"]),
-                    max_age=DEVICE_MAX_AGE,
-                    httponly=True,
-                    secure=app.config["SESSION_COOKIE_SECURE"],
-                    samesite="Lax",
-                )
+                _set_device_cookie(resp, user)
                 return resp
             except PermissionError as e:
                 error = str(e)
@@ -1193,10 +1207,14 @@ def change_my_code():
 
     # set_user_code bumps session_epoch to sign the player out everywhere,
     # which is the point when a code changes -- but it would otherwise sign
-    # out the very session that asked for the change, so re-pin this one.
-    session["epoch"] = _col(get_user(g.db, g.user["id"]), "session_epoch", 0)
+    # out the very session that asked for the change, so re-pin this one, and
+    # its device cookie with it.
+    user = get_user(g.db, g.user["id"])
+    session["epoch"] = _col(user, "session_epoch", 0)
     flash("Code changed. Any other device you were signed in on is now signed out.", "code_ok")
-    return redirect(url_for("index"))
+    resp = redirect(url_for("index"))
+    _set_device_cookie(resp, user)
+    return resp
 
 
 @app.route("/players/unlock", methods=["POST"])

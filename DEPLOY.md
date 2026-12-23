@@ -722,7 +722,10 @@ A 4-digit code is only 10,000 possibilities, so sign-in is throttled two ways:
 - **Per player:** 10 wrong codes lock that name for 15 minutes, and each
   further lockout in a row doubles (30 min, 1 h, 2 h ...) up to 24 hours. A
   correct code, an admin unlock or a code reset clears the streak. A full
-  sweep of one name now takes years rather than about a week.
+  sweep of one name now takes years rather than about a week. A browser that
+  player has signed in on with their current code is exempt, so a stranger
+  can't lock them out of their own phone; there only the per-address limit
+  applies. Resetting the code ends the exemption.
 - **Per address:** 20 wrong codes in an hour from one IP, across any names,
   blocks further sign-in attempts from it for the rest of that hour. It is
   held in memory, so a restart clears it; the per-player lockouts are in the

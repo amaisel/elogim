@@ -61,7 +61,9 @@ The two prompts differ only by that Elo line, which a test checks.
 **The model's answer** is JSON with a home win probability and one sentence
 of reasoning. A reply with no usable number is scored as 50%, which is what
 a blank slider is worth in N4L, so a model can't look better by skipping
-hard games.
+hard games. Explicit percentages are interpreted as percentages, even below
+1%; booleans, malformed numeric tokens and invalid JSON probability fields
+are not usable forecasts. The 1% to 99% clipping rule is unchanged.
 
 **Scoring.** Each pick earns the league's own points, `25 - 100 * (p - outcome)^2`:
 up to +25 for a confident right pick, down to -75 for a confident wrong one,

@@ -424,3 +424,26 @@ def test_stats_sheet_uses_only_earlier_weeks(games):
     assert "Season so far, SEA: 13.0 points scored and 10.0 allowed per game; last 1: W 13-10 vs NE." in stats
     assert "Season so far, BUF: 31.0 points scored and 7.0 allowed per game" in stats
     assert "20-24" not in stats and "24-20" not in stats  # this game's own score
+
+
+@pytest.mark.parametrize("text,expected", [
+    ('{"home_win_prob": "1%", "reason": "x"}', 0.01),
+    ('{"home_win_prob": "0.5%"}', 0.01),
+    ('{"home_win_prob": "0.9%"}', 0.01),
+    ('home_win_prob: 1%', 0.01),
+    ('home_win_prob: 1e-1', 0.1),
+    ('home_win_prob: "1e-1"', 0.1),
+])
+def test_parse_respects_percent_units_and_complete_numeric_tokens(text, expected):
+    assert predict.parse(text)[0] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", [
+    '{"home_win_prob": true}', '{"home_win_prob": false}',
+    '{"home_win_prob": "62%%"}',
+    '{"home_win_prob": "not a number", "reason": "home_win_prob: 0.7"}',
+    'home_win_prob: 62%%', 'home_win_prob: 62e',
+    'other_home_win_prob: 0.6',
+])
+def test_parse_rejects_invalid_probability_values(text):
+    assert predict.parse(text)[0] is None

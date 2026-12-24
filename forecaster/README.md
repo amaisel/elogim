@@ -337,12 +337,19 @@ branch, so picks have a public timestamp before kickoff.
 ## Running it
 
 Run these from the repository root. To score the saved picks, you only
-need the install, `snapshot` and `report` steps. For new forecasts, choose
-a backend below. Configure the `llm` CLI for the named model before using
-the `llm` examples.
+need the install and `frozen-report` steps for the 750-game comparisons.
+The report verifies the filtered games CSV against the published snapshot
+hash and prints the pooled scores and both bootstrap intervals as JSON. It
+uses the saved predictions, including the five-pass replacement for 2026
+weeks 1 to 13. The exact 2026 injury snapshot is still needed to recreate
+those prompts. For new forecasts, choose a backend below. Configure the
+`llm` CLI for the named model before using the `llm` examples.
 
 ```bash
 pip install -e '.[test]'
+python -m forecaster frozen-report       # fetch the pinned games CSV and score the saved runs
+# For a local copy, use frozen-report --games-source /path/to/games.csv
+
 python -m forecaster snapshot            # download CSVs into forecaster/data/ and update MANIFEST.json
 python -m forecaster baselines
 python -m forecaster probe --backend llm --model gpt-oss-120b --out forecaster/results/fresh-probe.json
@@ -385,11 +392,12 @@ through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.
-`report` takes one season at a time; the three-season totals pool the same
-saved picks, in kickoff order, through `bootstrap_vs` in `score.py`.
+`report` takes one season at a time. `frozen-report` pools the three seasons'
+saved picks in kickoff order through `bootstrap_vs` in `score.py`.
 The size of each model's change from Elo's line was counted from the saved
 picks in `results/`.
 
-A fresh `snapshot` will record new hashes once nflverse adds later weeks,
-but the scored weeks reproduce the numbers above exactly. The nflverse files
-themselves stay off the repository; see [NOTICE.md](../NOTICE.md).
+A fresh `snapshot` records new hashes when nflverse updates its data.
+`frozen-report` uses a temporary copy of the pinned games file, leaving the
+active snapshot untouched. The [data attributions](../NOTICE.md) describe
+how the nflverse files are used.

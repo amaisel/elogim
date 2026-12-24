@@ -1,4 +1,4 @@
-"""Command line: python -m forecaster <snapshot|baselines|run|probe|report|stability|live>."""
+"""Command line for the offline forecaster study. See --help for subcommands."""
 
 from __future__ import annotations
 
@@ -67,6 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--misses", type=int, default=0)
     r.add_argument("--json", action="store_true")
 
+    frozen = sub.add_parser("frozen-report", help="reproduce the pooled comparisons from saved forecasts")
+    frozen.add_argument("--games-source", type=Path, help="local copy of the pinned nflverse games CSV")
+
     st = sub.add_parser("stability", help="score repeated runs of one model and condition")
     st.add_argument("paths", nargs="+")
     st.add_argument("--weeks", default="1-13")
@@ -96,6 +99,16 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "snapshot":
         from forecaster.snapshot import freeze
         print(freeze(tuple(int(s) for s in a.seasons.split(","))))
+        return 0
+
+    if a.cmd == "frozen-report":
+        from forecaster import frozen_report
+
+        try:
+            report = frozen_report.run(RESULTS, a.games_source)
+        except (OSError, ValueError) as exc:
+            ap.error(f"frozen-report: {exc}")
+        print(json.dumps(report, indent=2))
         return 0
 
     if a.cmd == "baselines":

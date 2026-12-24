@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -168,11 +169,17 @@ def run(
     return out
 
 
-def ask(backend: Backend, g: Game, prompt: str, retries: int = 1) -> dict:
-    """Ask for one game's pick, retrying an unusable reply. Failures are recorded, not raised."""
+def ask(backend: Backend, g: Game, prompt: str, retries: int = 1, *,
+        before_attempt: Callable[[], None] | None = None) -> dict:
+    """Ask for one game's pick, retrying an unusable reply or recording backend failures.
+
+    The caller can stop the loop by raising from the guard before an attempt.
+    """
     prob, reason, raw, error = None, "", "", ""
     start = time.monotonic()
     for _ in range(retries + 1):
+        if before_attempt is not None:
+            before_attempt()
         try:
             raw = backend.complete(SYSTEM, prompt)
             prob, reason = parse(raw)

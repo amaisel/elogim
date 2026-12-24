@@ -5,8 +5,8 @@ seen the results. A pick made before kickoff can't have, whatever the
 model's training date. This module asks a model about upcoming games only
 and records, for every pick:
 
-- asked_at, made_at (answer received) and kickoff_utc. Older model rows
-  without asked_at used made_at for request time. Baselines use run start;
+- asked_at (first attempt), made_at (answer received) and kickoff_utc. Older
+  model rows without asked_at used made_at for request time. Baselines use run start;
 - the exact prompt the model saw and the snapshot hashes behind it;
 - Elo's and the market's probability at that moment, so the baselines are
   timed like the pick (the backtest's market line has no such timing).
@@ -14,13 +14,14 @@ and records, for every pick:
 Picks append to one file per model and condition for the season,
 results/live/<season>/<model>-<condition>.jsonl, in the same format as a
 backtest run, so `report` scores them unchanged. Commit and push the file
-after each run: the commit is a public timestamp. Push to a branch other
+after each run. A commit date alone cannot establish when the push became public.
+Push to a branch other
 than main, because main deploys the app.
 
-Games that kick off within --margin minutes, or have already started, are
-skipped. Replies arriving at or after that cutoff are discarded, including
-retries. With --within, only games kicking off in the next few hours are
-asked, so a pick sees the final injury report, as the backtest's did; run it
+Calls and retries are skipped at or after the --margin cutoff. Replies
+arriving at or after the cutoff are discarded. With --within, only games
+kicking off in the next few hours are asked, so a pick sees the final injury
+report, as the backtest's did; run it
 hourly from cron (scripts/forecaster_live.sh). A game already in the file is
 never asked again, so a pick can't be revised after the fact. A failed call
 (a timeout, say) is not a pick and is retried on the next run; an answer with
@@ -49,6 +50,10 @@ from forecaster.snapshot import snapshot_hashes
 
 EASTERN = ZoneInfo("America/New_York")  # nflverse gametime is Eastern
 LIVE_DIR = Path(__file__).parent / "results" / "live"
+
+
+class _CutoffReached(Exception):
+    pass
 
 
 def kickoff_utc(g: Game) -> datetime:
@@ -121,6 +126,8 @@ def run(
 ) -> Path:
     if margin < timedelta(0):
         raise ValueError("margin must be nonnegative")
+    if retries < 0:
+        raise ValueError("retries must be nonnegative")
     now = clock()
     all_games = all_games if all_games is not None else replay(load_games())
     injuries = injuries if injuries is not None else load_injuries(season)
@@ -152,24 +159,37 @@ def run(
     hashes = snapshot_hashes()
     asked = []
     for i, g in enumerate(todo, 1):
-        asked_at = clock()
-        if kickoff_utc(g) - margin <= asked_at:  # a long run can reach kickoff
+        kickoff = kickoff_utc(g)
+        cutoff = kickoff - margin
+        asked_at = None
+
+        def check_cutoff():
+            nonlocal asked_at
+            attempt_at = clock()
+            if attempt_at >= cutoff:
+                raise _CutoffReached
+            if asked_at is None:
+                asked_at = attempt_at
+
+        prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
+        try:
+            row = ask(backend, g, prompt, retries, before_attempt=check_cutoff)
+        except _CutoffReached:
             log(f"skip {g.game_id}: too close to kickoff")
             continue
-        prompt = build_prompt(condition, g, facts_for(condition, g, all_games, injuries))
-        row = ask(backend, g, prompt, retries)
         if row["error"]:  # the model never answered, so this isn't a pick; the next run asks again
             log(f"[{i}/{len(todo)}] {g.game_id}: call failed, not recorded ({row['error']})")
             continue
         received_at = clock()
-        if received_at >= kickoff_utc(g) - margin:
+        if received_at >= cutoff:
             log(f"skip {g.game_id}: answer arrived at or after cutoff")
             continue
+        assert asked_at is not None
         row.update({
             "week": g.week,
             "asked_at": asked_at.isoformat(timespec="seconds"),
             "made_at": received_at.isoformat(timespec="seconds"),
-            "kickoff_utc": kickoff_utc(g).isoformat(timespec="seconds"),
+            "kickoff_utc": kickoff.isoformat(timespec="seconds"),
             "elo_prob": round(g.elo_prob, 4),
             "market_prob": None if market_prob(g) is None else round(market_prob(g), 4),
             "prompt": prompt,

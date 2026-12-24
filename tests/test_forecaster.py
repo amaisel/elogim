@@ -302,6 +302,57 @@ def test_live_records_answer_time_separately_from_request(tmp_path, slate):
     assert row["asked_at"] == start.isoformat()
 
 
+def test_live_does_not_start_a_call_if_prompt_building_reaches_cutoff(tmp_path, slate, monkeypatch):
+    start = datetime(2026, 9, 13, 16, 30, tzinfo=timezone.utc)
+    now = start
+    calls = []
+
+    def slow_prompt(*args):
+        nonlocal now
+        now = start + timedelta(minutes=15)
+        return "prompt"
+
+    monkeypatch.setattr(live, "build_prompt", slow_prompt)
+    out = live.run(Fake(lambda system, prompt: calls.append(prompt) or "no idea"), "alone",
+                   week=3, out_dir=tmp_path, clock=lambda: now, all_games=slate,
+                   injuries=_inj("NE", "BUF"), log=lambda *_: None)
+    assert calls == []
+    assert not out.exists()
+    assert not list(tmp_path.rglob("baseline*.jsonl"))
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("seconds_from_cutoff", [-1, 0, 1])
+def test_live_rechecks_cutoff_before_retry(tmp_path, slate, failed, seconds_from_cutoff):
+    start = datetime(2026, 9, 13, 16, 30, tzinfo=timezone.utc)
+    cutoff = start + timedelta(minutes=15)
+    now = start
+    calls = []
+
+    def reply(system, prompt):
+        nonlocal now
+        calls.append(now)
+        if len(calls) == 1:
+            now = cutoff + timedelta(seconds=seconds_from_cutoff)
+            if failed:
+                raise RuntimeError("timed out")
+            return "no idea"
+        return '{"home_win_prob": 0.6}'
+
+    out = live.run(Fake(reply), "alone", week=3, out_dir=tmp_path, clock=lambda: now,
+                   all_games=slate, injuries=_inj("NE", "BUF"), log=lambda *_: None)
+    if seconds_from_cutoff < 0:
+        assert calls == [start, cutoff - timedelta(seconds=1)]
+        row = json.loads(out.read_text().splitlines()[1])
+        assert row["prob"] == 0.6
+        assert row["asked_at"] == start.isoformat()
+        assert row["made_at"] == calls[-1].isoformat()
+    else:
+        assert calls == [start]
+        assert not out.exists()
+        assert not list(tmp_path.rglob("baseline*.jsonl"))
+
+
 def test_live_rejects_negative_margin(tmp_path, slate):
     with pytest.raises(ValueError, match="margin"):
         live.run(Fake(), "alone", week=3, out_dir=tmp_path, margin=timedelta(minutes=-1),

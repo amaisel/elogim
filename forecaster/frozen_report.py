@@ -41,21 +41,22 @@ def run(results_dir: Path, games_source: Path | None = None) -> dict:
         games = [g for g in load_games(path) if g.game_type == "REG" and g.played
                  and 1 <= g.week <= LAST_WEEKS.get(g.season, 0)]
 
-    def pooled(name: str) -> dict[str, dict]:
+    def pooled(name: str, root: Path = results_dir) -> dict[str, dict]:
         picks = {}
         for season in LAST_WEEKS:
-            season_dir = results_dir if season == 2026 else results_dir / f"season-{season}"
+            season_dir = root if season == 2026 else root / f"season-{season}"
             game_ids = {g.game_id for g in games if g.season == season}
             picks.update(_load_complete(season_dir / f"{name}.jsonl", game_ids))
         return picks
 
-    elo = pooled("baseline-elo")
+    frozen_baselines = results_dir / "frozen-baselines"
+    elo = pooled("baseline-elo", frozen_baselines)
     with_elo = pooled(f"{MODEL}-with_elo")
     repeat_ids = {g.game_id for g in games if g.season == 2026 and g.week <= 13}
     repeats = [_load_complete(results_dir / f"{MODEL}-with_elo-r{i}.jsonl", repeat_ids) for i in range(1, 6)]
     five_pass = with_elo | score.average_runs(repeats)
     comparisons = {
-        "market": pooled("baseline-market"),
+        "market": pooled("baseline-market", frozen_baselines),
         "alone": pooled(f"{MODEL}-alone"),
         "with_elo": with_elo,
         "with_elo_five_pass_2026_weeks_1_13": five_pass,

@@ -393,7 +393,9 @@ through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.
 `report` takes one season at a time. `frozen-report` pools the three seasons'
-saved picks in kickoff order through `bootstrap_vs` in `score.py`.
+saved picks in kickoff order through `bootstrap_vs` in `score.py`. It reads the
+published Elo and market picks from `results/frozen-baselines/`, so regenerating
+baselines for a season leaves those inputs intact.
 The size of each model's change from Elo's line was counted from the saved
 picks in `results/`.
 

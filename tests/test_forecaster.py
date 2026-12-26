@@ -212,6 +212,8 @@ def test_stability_reports_spread_and_the_averaged_pick(games):
     assert result["points_sd"] > 0
     assert result["averaged"]["points_538"] == pytest.approx(3 * (25 - 100 * 0.2 ** 2))
     assert result["averaged_vs"]["diff"] == pytest.approx(result["averaged"]["points_538"])
+    assert result["averaged_vs_week"]["diff"] == result["averaged_vs"]["diff"]
+    assert result["averaged_vs_week"]["resampling_units"] == 2
 
 
 # ---------------------------------------------------------------- probe
@@ -453,6 +455,11 @@ def test_backtest_report_still_counts_a_missing_game_as_a_blank(tmp_path, games,
     assert cli.main(_report_files(tmp_path, "baseline")) == 0
     entry = json.loads(capsys.readouterr().out)[0]
     assert entry["games"] == 3 and entry["unusable"] == 2
+    assert entry["decided_games"] == 1
+    assert entry["decided_coverage"] == 0.333
+    assert entry["vs_elo"]["resampling_unit"] == "game"
+    assert entry["vs_elo_week"]["resampling_unit"] == "week"
+    assert entry["vs_elo"]["diff"] == entry["vs_elo_week"]["diff"]
 
 
 def test_current_week_is_the_next_one_with_a_game_to_play(slate):
@@ -526,3 +533,35 @@ def test_parse_respects_percent_units_and_complete_numeric_tokens(text, expected
 ])
 def test_parse_rejects_invalid_probability_values(text):
     assert predict.parse(text)[0] is None
+
+
+def test_accuracy_distinguishes_neutral_and_missing_from_directional_picks(games):
+    picks = {"w1a": {"prob": 0.75}, "w1b": {"prob": 0.5}, "w2a": {"prob": None},
+             "w2b": {"prob": 0.99}, "w3a": {"prob": 0.99}}
+    m = score.metrics(picks, games)
+    assert m["games"] == 3
+    assert m["accuracy"] == 0.333  # legacy all-scored-game denominator
+    assert m["unusable"] == 1
+    assert m["neutral_picks"] == 1
+    assert m["decided_games"] == 1
+    assert m["decided_coverage"] == 0.333
+    assert m["accuracy_when_decided"] == 1.0
+    assert score.metrics({}, games)["accuracy_when_decided"] is None
+
+
+def test_week_bootstrap_resamples_whole_paired_week_totals(games):
+    picks = {"w1a": {"prob": 0.75}, "w1b": {"prob": 0.25}, "w2a": {"prob": 0.25}}
+    result = score.bootstrap_vs(picks, {}, games, n=1000, unit="week")
+    # Week 1 earns +37.5 and week 2 earns -31.25 against blank picks.
+    assert result["diff"] == 6.2
+    assert result["ci95"] == (-62.5, 75.0)
+    assert result["resampling_units"] == 2
+    assert result["resampling_unit"] == "week"
+    same = score.bootstrap_vs(picks, picks, games, n=1000, unit="week")
+    assert same["ci95"] == (0, 0)
+
+
+def test_week_bootstrap_does_not_merge_week_numbers_across_seasons(games):
+    other = game("other", 1, "SEA", "BUF", 10, 20, season=2025)
+    result = score.bootstrap_vs({}, {}, [*games, other], unit="week", n=100)
+    assert result["resampling_units"] == 3

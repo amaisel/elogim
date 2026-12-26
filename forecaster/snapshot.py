@@ -51,7 +51,7 @@ INJURY_COLUMNS = [
 ]
 
 
-def _get(url: str) -> str:
+def fetch_csv(url: str) -> str:
     resp = requests.get(url, timeout=60)
     resp.raise_for_status()
     return resp.text
@@ -67,21 +67,23 @@ def _write(path: Path, rows: list[dict], columns: list[str]) -> None:
 DEFAULT_SEASONS = (2024, 2025, 2026)
 
 
+def write_games(path: Path, csv_text: str, first_season: int, last_season: int) -> int:
+    """Filter the nflverse games CSV to the snapshot's seasons and columns."""
+    games = [row for row in csv.DictReader(io.StringIO(csv_text))
+             if first_season <= int(row["season"]) <= last_season]
+    _write(path, games, GAME_COLUMNS)
+    return len(games)
+
+
 def freeze(seasons: tuple[int, ...] = DEFAULT_SEASONS, first_season: int = 2021) -> dict[str, int]:
     """Download and write the snapshot. Returns row counts per file."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    last = max(seasons)
-
-    games = [
-        row for row in csv.DictReader(io.StringIO(_get(GAMES_URL)))
-        if first_season <= int(row["season"]) <= last
-    ]
-    _write(DATA_DIR / "games.csv", games, GAME_COLUMNS)
-    sources, rows = {"games.csv": GAMES_URL}, {"games.csv": len(games)}
+    game_count = write_games(DATA_DIR / "games.csv", fetch_csv(GAMES_URL), first_season, max(seasons))
+    sources, rows = {"games.csv": GAMES_URL}, {"games.csv": game_count}
 
     for season in sorted(seasons):
         url = INJURIES_URL.format(season=season)
-        injuries = [row for row in csv.DictReader(io.StringIO(_get(url))) if row.get("report_status")]
+        injuries = [row for row in csv.DictReader(io.StringIO(fetch_csv(url))) if row.get("report_status")]
         name = f"injuries_{season}.csv"
         _write(DATA_DIR / name, injuries, INJURY_COLUMNS)
         sources[name], rows[name] = url, len(injuries)

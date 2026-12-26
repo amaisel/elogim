@@ -68,7 +68,13 @@ are not usable forecasts. The 1% to 99% clipping rule is unchanged.
 **Scoring.** Each pick earns the league's own points, `25 - 100 * (p - outcome)^2`:
 up to +25 for a confident right pick, down to -75 for a confident wrong one,
 and 0 for a coin flip. The report also gives the plain Brier score, log
-loss, how often the favourite won, and a calibration table.
+loss, winner-pick accuracy, and a calibration table. The historical
+"Picked winner" column divides correct directional picks by all scored games,
+including neutral (exactly 50%) and missing picks in the denominator.
+New reports also show directional coverage and accuracy conditional on a
+directional pick; a missing or neutral pick is not a selected winner.
+The legacy favourite calibration uses the home team as its reference at
+exactly 50%; directional coverage is reported separately.
 
 **Baselines.**
 
@@ -80,7 +86,23 @@ loss, how often the favourite won, and a calibration table.
 
 **Uncertainty.** Each comparison with Elo is paired by game: take the
 per-game point difference, resample the games with replacement 2,000
-times, and read off the middle 95% of the totals.
+times, and read off the middle 95% of the totals. New reports retain that
+interval and also resample whole season-weeks as a sensitivity check:
+sum the paired differences within each season-week, then draw the same
+number of week blocks with replacement. This keeps within-week dependence
+intact and allows the number of games in a draw to vary. It does not capture
+cross-week dependence (including repeated teams), and intervals based on few
+weeks are unstable. The historical tables below use game resampling.
+
+For the 750 scored games in 50 season weeks, the week intervals for point
+differences against Elo are −91.7 to +521.2 for the model given Elo,
+−764.5 to +540.1 for facts alone, and +142.0 to +1,181.0 for the market.
+Replacing the first pass with the five pass average for 2026 weeks 1 to 13
+gives −151.3 to +440.2 for the model given Elo. Only the market interval
+excludes zero. These checks use the saved predictions and the games.csv
+hash in data/MANIFEST.json, reconstructed with the snapshot column filter
+from [nflverse history](https://github.com/nflverse/nfldata/commit/cba7ef9fc30e80cfaf9d7cce5539910db63506c5).
+They verify scoring. They cannot establish what the models knew at prediction time.
 
 ## Keeping it honest
 
@@ -315,12 +337,19 @@ branch, so picks have a public timestamp before kickoff.
 ## Running it
 
 Run these from the repository root. To score the saved picks, you only
-need the install, `snapshot` and `report` steps. For new forecasts, choose
-a backend below. Configure the `llm` CLI for the named model before using
-the `llm` examples.
+need the install and `frozen-report` steps for the 750-game comparisons.
+The report verifies the filtered games CSV against the published snapshot
+hash and prints the pooled scores and both bootstrap intervals as JSON. It
+uses the saved predictions, including the five-pass replacement for 2026
+weeks 1 to 13. The exact 2026 injury snapshot is still needed to recreate
+those prompts. For new forecasts, choose a backend below. Configure the
+`llm` CLI for the named model before using the `llm` examples.
 
 ```bash
 pip install -e '.[test]'
+python -m forecaster frozen-report       # fetch the pinned games CSV and score the saved runs
+# For a local copy, use frozen-report --games-source /path/to/games.csv
+
 python -m forecaster snapshot            # download CSVs into forecaster/data/ and update MANIFEST.json
 python -m forecaster baselines
 python -m forecaster probe --backend llm --model gpt-oss-120b --out forecaster/results/fresh-probe.json
@@ -363,11 +392,14 @@ through the `llm` CLI (`--model gpt-oss-120b`, `--model gpt-6.1-terra`,
 
 `report --weeks 1-6` and `--weeks 7-13` give the half-season splits, and
 `report --json` includes each comparison's share of resamples ahead of Elo.
-`report` takes one season at a time; the three-season totals pool the same
-saved picks, in kickoff order, through `bootstrap_vs` in `score.py`.
+`report` takes one season at a time. `frozen-report` pools the three seasons'
+saved picks in kickoff order through `bootstrap_vs` in `score.py`. It reads the
+published Elo and market picks from `results/frozen-baselines/`, so regenerating
+baselines for a season leaves those inputs intact.
 The size of each model's change from Elo's line was counted from the saved
 picks in `results/`.
 
-A fresh `snapshot` will record new hashes once nflverse adds later weeks,
-but the scored weeks reproduce the numbers above exactly. The nflverse files
-themselves stay off the repository; see [NOTICE.md](../NOTICE.md).
+A fresh `snapshot` records new hashes when nflverse updates its data.
+`frozen-report` uses a temporary copy of the pinned games file, leaving the
+active snapshot untouched. The [data attributions](../NOTICE.md) describe
+how the nflverse files are used.

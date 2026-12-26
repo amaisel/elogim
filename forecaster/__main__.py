@@ -1,4 +1,4 @@
-"""Command line: python -m forecaster <snapshot|baselines|run|probe|report|stability|live>."""
+"""Command line for the offline forecaster study. See --help for subcommands."""
 
 from __future__ import annotations
 
@@ -67,6 +67,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--misses", type=int, default=0)
     r.add_argument("--json", action="store_true")
 
+    frozen = sub.add_parser("frozen-report", help="reproduce the pooled comparisons from saved forecasts")
+    frozen.add_argument("--games-source", type=Path, help="local copy of the pinned nflverse games CSV")
+
     st = sub.add_parser("stability", help="score repeated runs of one model and condition")
     st.add_argument("paths", nargs="+")
     st.add_argument("--weeks", default="1-13")
@@ -96,6 +99,16 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "snapshot":
         from forecaster.snapshot import freeze
         print(freeze(tuple(int(s) for s in a.seasons.split(","))))
+        return 0
+
+    if a.cmd == "frozen-report":
+        from forecaster import frozen_report
+
+        try:
+            report = frozen_report.run(RESULTS, a.games_source)
+        except (OSError, ValueError) as exc:
+            ap.error(f"frozen-report: {exc}")
+        print(json.dumps(report, indent=2))
         return 0
 
     if a.cmd == "baselines":
@@ -153,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         entry = {"model": meta["model"], "condition": meta["condition"], **score.metrics(picks, games)}
         if against is not None and Path(path).resolve() != Path(a.against).resolve():
             entry["vs_elo"] = score.bootstrap_vs(picks, against, games)
+            entry["vs_elo_week"] = score.bootstrap_vs(picks, against, games, unit="week")
         entry["calibration"] = score.calibration(picks, games)
         if a.misses:
             entry["misses"] = score.misses(picks, games, a.misses)
@@ -162,15 +176,23 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0
 
-    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc':>7}  vs Elo (95% CI)")
+    print(f"{'model':<34}{'cond':<10}{'games':>6}{'538 pts':>9}{'brier':>8}{'logloss':>9}{'acc/all':>8}  vs Elo (game 95% CI)")
     for e in sorted(report, key=lambda e: -e["points_538"]):
         vs = e.get("vs_elo")
         vs_s = f"{vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f})" if vs else ""
         print(f"{e['model']:<34}{e['condition']:<10}{e['games']:>6}{e['points_538']:>9.1f}"
-              f"{e['brier']:>8.4f}{e['log_loss']:>9.4f}{e['accuracy']:>7.1%}  {vs_s}"
+              f"{e['brier']:>8.4f}{e['log_loss']:>9.4f}{e['accuracy']:>8.1%}  {vs_s}"
               + (f"  [{e['unusable']} unusable]" if e["unusable"] else ""))
     for e in report:
         print(f"\nCalibration, {e['model']} {e['condition']} (favourite's chance said vs won):")
+        decided = e["accuracy_when_decided"]
+        conditional = f"{decided:.1%}" if decided is not None else "n/a"
+        print(f"  directional picks: {e['decided_games']}/{e['games']} ({e['decided_coverage']:.1%}); "
+              f"accuracy among these {conditional}; {e['neutral_picks']} neutral, {e['unusable']} unusable")
+        week = e.get("vs_elo_week")
+        if week:
+            print(f"  vs Elo, week sensitivity ({week['resampling_units']} season-weeks):"
+                  f" {week['diff']:+.1f} ({week['ci95'][0]:+.1f}, {week['ci95'][1]:+.1f})")
         for c in e["calibration"]:
             if c["n"]:
                 print(f"  {c['range']:<9} n={c['n']:<4} said {c['said']:.0%}  won {c['won']:.0%}")
@@ -205,6 +227,9 @@ def _stability(a: argparse.Namespace) -> int:
     print(f"  averaged probability: {av['points_538']:.1f} pts  brier {av['brier']:.4f}  log loss {av['log_loss']:.4f}"
           f"  vs Elo {vs['diff']:+.1f} ({vs['ci95'][0]:+.1f}, {vs['ci95'][1]:+.1f}),"
           f" ahead in {vs['share_better']:.0%} of resamples")
+    week = result["averaged_vs_week"]
+    print(f"  week sensitivity ({week['resampling_units']} season-weeks): "
+          f"{week['diff']:+.1f} ({week['ci95'][0]:+.1f}, {week['ci95'][1]:+.1f})")
     return 0
 
 

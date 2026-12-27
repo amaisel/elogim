@@ -47,19 +47,20 @@ each player with a 4-digit code. This repository is the code, not a way in.
 
 ## Engineering decisions
 
-- **Keep newer picks when a retry arrives late.** A failed phone save can
-  arrive after a newer pick from a laptop. The app rejects the stale update,
-  returns the current value and explains the conflict. A retry of an already
+- **Keep newer picks when a retry arrives late.** A browser pick carries the saved pick
+  it was based on. If a newer pick from another device now exists, the app
+  rejects the stale edit, returns the current value and explains the conflict.
+  Legacy updates without a base retain last-write-wins behavior. A retry of an already
   saved pick can also be acknowledged after kickoff. See [PR #26](https://github.com/amaisel/elogim/pull/26).
 - **Isolate player sessions and preserve game deadlines.** [Multiplayer
   browser tests](tests/e2e/test_multiplayer.py) drive two signed-in sessions
   against the same slate to check separate picks and reveal behavior.
 - **Keep the deployed database consistent with the code.** The
-  [reconciliation command](elogim/reconcile.py) reports schema drift before
-  making changes. Applying migrations and deleting retired model data are
-  separate opt-in actions.
-- **Make synchronization observable.** The schedule watchdog addresses
-  unreliable cron execution. The freshness alarm is currently paused after
+  [reconciliation command](elogim/reconcile.py) reports schema drift by default.
+  Applying migrations requires `--apply`, and deleting retired prediction
+  rows also requires `--drop-retired-models`.
+- **Make synchronization observable.** The daily watchdog can
+  re-enable an external sync job disabled after repeated failures. The freshness alarm is currently paused after
   excessive false alerts; [DEPLOY.md](DEPLOY.md) records the deployment
   tradeoffs.
 
